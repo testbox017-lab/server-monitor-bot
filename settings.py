@@ -22,7 +22,7 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "probes", "probe_fail_count", "ssl_alerts", "ssl_warn_days",
             "anomaly_alerts", "ram_trend_alerts", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
-            "offsite_max_age_h", "verify_backups", "weekly_report", "lang", "server_name")
+            "offsite_max_age_h", "verify_backups", "weekly_report", "daily_report", "lang", "server_name")
 
 DEFAULTS = {
     "check_interval_sec": 60,
@@ -37,6 +37,7 @@ DEFAULTS = {
     "remind_min": 60,           # 0 = не напоминать
     "daily_summary": None,      # "09:00"
     "weekly_report": "09:00",   # недельный отчёт по понедельникам (None = выкл)
+    "daily_report": None,       # отчёт о серверах за сутки каждый день в это время, "08:30" (None = выкл)
     "tz": "Europe/Kyiv",
     "lang": "ru",               # язык интерфейса: ru, uk, en (меняется в «Настройки → Язык» или /lang)
     "containers_auto": False,   # отслеживать все контейнеры, которые бот видел работающими

@@ -11,6 +11,7 @@ import hashlib
 import html
 import json
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -323,6 +324,8 @@ def settings_text() -> str:
         _('Ежедневная сводка: в {summary}', summary=summary) if summary else _('Ежедневная сводка: выкл'),
         _('Недельный отчёт: по понедельникам в {weekly_report}',
           weekly_report=CFG['weekly_report']) if CFG.get("weekly_report") else _('Недельный отчёт: выкл'),
+        _('Отчёт о серверах за сутки: каждый день в {t}', t=CFG['daily_report']) if CFG.get("daily_report")
+        else _('Отчёт о серверах за сутки: выкл'),
         _('Служб: {len}, контейнеров: {len2}, процессов: {len3}',
           len=len(CFG.get('services') or []), len2=len(CFG.get('containers') or []), len3=len(CFG.get('processes') or [])),
         "Docker: " + (_('все контейнеры') if CFG.get("containers_auto") else _('только из списка'))
@@ -513,7 +516,8 @@ def summary_view() -> tuple[str, InlineKeyboardMarkup]:
               'Недельная (по понедельникам): инциденты и простой, доступность сайтов, нагрузка, события, бэкапы и '
               'график за 7 дней.'),
             kb([Btn(_('Каждый день:'), callback_data="noop")], btns, [Btn(_('По понедельникам:'), callback_data="noop")],
-               wbtns, [Btn(_('📅 Прислать недельный отчёт сейчас'), callback_data="wk:now")], [back()]))
+               wbtns, [Btn(_('📅 Прислать недельный отчёт сейчас'), callback_data="wk:now")],
+               [Btn(report_sched_btn(), callback_data="rep:sched")], [back()]))
 
 
 def docker_view() -> tuple[str, InlineKeyboardMarkup]:
@@ -998,7 +1002,98 @@ REPORT_ARGS = {"d": "d", "day": "d", "24h": "d", "w": "w", "week": "w", "7d": "w
 def report_kb() -> InlineKeyboardMarkup:
     return kb([Btn(_('За сутки'), callback_data="rep:d"), Btn(_('За неделю'), callback_data="rep:w"),
                Btn(_('За месяц'), callback_data="rep:m")],
-              [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday")])
+              [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday")],
+              [Btn(report_sched_btn(), callback_data="rep:sched")])
+
+
+# Расписание: отчёт за сутки каждый день в daily_report. Время выбирают кнопкой или присылают сообщением.
+REPORT_TIMES = (None, "08:00", "09:00", "20:00")
+WAIT_TIME_SEC = 300
+WAIT_TIME: dict[int, float] = {}  # чат → до какого времени ждём от него время сообщением
+
+
+def parse_hm(text: str) -> str | None:
+    """«8:30», «08.30», «0830» → «08:30»; иначе None."""
+    m = re.fullmatch(r"([01]?\d|2[0-3])[:.\s]?([0-5]\d)", (text or "").strip())
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
+
+
+def is_off(text: str) -> bool:
+    t = (text or "").strip().lower().rstrip(".")
+    return t in {"off", "0", "-"} | {v.lower().rstrip(".") for v in i18n.variants(N_('Выкл'))}
+
+
+def report_sched_btn() -> str:
+    t = CFG.get("daily_report")
+    return _('⏰ Каждый день в {t}', t=t) if t else _('⏰ Присылать каждый день…')
+
+
+def quiet_at(hm: str) -> bool:
+    """Попадает ли время HH:MM (сегодня, в часовом поясе бота) в тихие часы."""
+    h, m = map(int, hm.split(":"))
+    t = dt.datetime.now(checks.tz(CFG)).replace(hour=h, minute=m, second=0, microsecond=0)
+    return checks.in_quiet_hours(CFG, t.timestamp())
+
+
+def report_sched_view() -> tuple[str, InlineKeyboardMarkup]:
+    cur = CFG.get("daily_report")
+    text = _('⏰ <b>Отчёт за сутки по расписанию</b>\n'
+             'Сейчас: {v}\n'
+             'Выберите время или нажмите «✏️ Своё время» и пришлите его сообщением, например <code>07:45</code>. '
+             'Можно и командой: <code>/report time 07:45</code>, <code>/report time off</code>.\n'
+             'Время — по часовому поясу {tz}.',
+             v=_('каждый день в {t}', t=cur) if cur else _('выкл'), tz=html.escape(str(CFG.get("tz") or "Europe/Kyiv")))
+    if cur and quiet_at(cur):
+        text += "\n" + _('🌙 Это время попадает в тихие часы: отчёт придёт без звука.')
+    btns = [Btn(("• " if cur == t else "") + (t or _('Выкл')), callback_data=f"rep:time:{t or 'off'}")
+            for t in REPORT_TIMES]
+    if cur and cur not in REPORT_TIMES:
+        btns.append(Btn(f"• {cur}", callback_data="noop"))
+    return text, kb(btns, [Btn(_('✏️ Своё время'), callback_data="rep:time:ask")],
+                    [Btn(_('⬅️ Назад'), callback_data="rep:menu")])
+
+
+def set_report_time(value: str | None, app) -> str:
+    S.set("daily_report", value)
+    if app is not None:
+        reschedule(app)
+    if not value:
+        return _('⏰ Ежедневный отчёт выключен')
+    out = _('⏰ Отчёт за сутки будет приходить каждый день в {t}', t=value)
+    if quiet_at(value):
+        out += "\n" + _('🌙 Это время попадает в тихие часы: отчёт придёт без звука.')
+    return out
+
+
+async def report_daily_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    silent = checks.in_quiet_hours(CFG, time.time())
+    for chat_id in CFG["allowed_chats"]:
+        try:
+            await send_report(ctx.bot, chat_id, "d", silent=silent)
+        except Exception:
+            log.exception("Не удалось отправить ежедневный отчёт в %s", chat_id)
+
+
+async def take_time_input(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """Ответ на «✏️ Своё время». True — сообщение было временем (или отказом), дальше не разбираем."""
+    chat = update.effective_chat.id
+    until = WAIT_TIME.get(chat)
+    if until is None:
+        return False
+    if time.time() > until:
+        WAIT_TIME.pop(chat, None)
+        return False
+    if is_off(text):
+        value = None
+    else:
+        value = parse_hm(text)
+        if value is None:
+            await send(update, _('Не понял время. Пришлите в формате ЧЧ:ММ, например <code>07:45</code>, '
+                                 'или «выкл».'))
+            return True
+    WAIT_TIME.pop(chat, None)
+    await send(update, set_report_time(value, getattr(ctx, "application", None)), report_kb())
+    return True
 
 
 def today_local(now: float | None = None) -> dt.date:
@@ -1033,10 +1128,10 @@ def report_live(server: str) -> dict | None:
     return report.local_snapshot(CFG, STATE, S.dir, banned_fn=banned_ips)
 
 
-async def send_report(bot, chat_id: int, kind: str, day: dt.date | None = None) -> None:
+async def send_report(bot, chat_id: int, kind: str, day: dt.date | None = None, silent: bool = False) -> None:
     texts = await asyncio.to_thread(report.build, CFG, STATE, INC, HIST, REP, kind, None, day, S.dir, report_live)
     for i, t in enumerate(texts):
-        await bot.send_message(chat_id, t, parse_mode=ParseMode.HTML,
+        await bot.send_message(chat_id, t, parse_mode=ParseMode.HTML, disable_notification=silent,
                                reply_markup=report_kb() if i == len(texts) - 1 else None)
 
 
@@ -1048,6 +1143,18 @@ async def cmd_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     arg = str(args[0]).lower() if args else ""
     if not arg:
         await send(update, report.menu_text(), report_kb())
+        return
+    if arg == "time":
+        val = str(args[1]) if len(args) > 1 else ""
+        if not val:
+            await send(update, *report_sched_view())
+            return
+        value = None if is_off(val) else parse_hm(val)
+        if value is None and not is_off(val):
+            await send(update, _('Не понял время. Пришлите в формате ЧЧ:ММ, например <code>07:45</code>, '
+                                 'или «выкл».'))
+            return
+        await send(update, set_report_time(value, getattr(ctx, "application", None)), report_kb())
         return
     if arg in REPORT_ARGS:
         await send_report(ctx.bot, update.effective_chat.id, REPORT_ARGS[arg])
@@ -1073,6 +1180,22 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
     if sub == "cal":
         await edit(update, *calendar_view(parts[2] if len(parts) > 2 else None))
         return ""
+    if sub == "sched":
+        await edit(update, *report_sched_view())
+        return ""
+    if sub == "time":
+        val = ":".join(parts[2:])
+        if val == "ask":
+            WAIT_TIME[update.effective_chat.id] = time.time() + WAIT_TIME_SEC
+            await send(update, _('✏️ Пришлите время отчёта в формате ЧЧ:ММ, например <code>07:45</code> '
+                                 '(или «выкл», чтобы выключить).'))
+            return ""
+        value = None if val == "off" else parse_hm(val)
+        if value is None and val != "off":
+            return _('Не понял время')
+        set_report_time(value, ctx.application)
+        await edit(update, *report_sched_view())
+        return _('Сохранено')
     if sub in ("d", "w", "m", "yday", "day"):
         day = None
         if sub == "yday":
@@ -1183,7 +1306,11 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = (update.effective_message.text or "").strip()
     fn = next((f for b, f in TEXT_BUTTONS.items() if text in i18n.variants(b)), None)
     if fn:
+        WAIT_TIME.pop(update.effective_chat.id, None)  # нажал кнопку клавиатуры — время уже не ждём
         await fn(update, ctx)
+        return
+    if allowed(update):
+        await take_time_input(update, ctx, text)
 
 
 # ---------- Inline-кнопки ----------
@@ -2151,7 +2278,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "summary", "backup", "verify", "weekly", "report"):
+    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -2163,6 +2290,9 @@ def reschedule(app: Application) -> None:
     if CFG.get("backup_time"):
         h, m = map(int, CFG["backup_time"].split(":"))
         jq.run_daily(backup_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="backup")
+    if CFG.get("daily_report"):
+        h, m = map(int, CFG["daily_report"].split(":"))
+        jq.run_daily(report_daily_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="report_daily")
     if CFG.get("weekly_report"):  # понедельник (в PTB 1 = понедельник)
         h, m = map(int, CFG["weekly_report"].split(":"))
         jq.run_daily(weekly_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), days=(1,), name="weekly")

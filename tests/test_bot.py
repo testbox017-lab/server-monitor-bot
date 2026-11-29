@@ -4358,5 +4358,122 @@ class ReportBotTest(unittest.TestCase):
         self.assertIn("Отчёт о состоянии серверов", upd.effective_message.reply_text.await_args.args[0])
 
 
+class ReportScheduleTest(unittest.TestCase):
+    """Отчёт за сутки по расписанию: время кнопкой, сообщением и командой."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.argv = ["bot.py", str(CONF)]
+        import bot
+        cls.bot = bot
+
+    def tearDown(self):
+        self.bot.S.reset()
+        self.bot.WAIT_TIME.clear()
+
+    def msg(self, text):
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.text = text
+        upd.effective_message.reply_text = mock.AsyncMock()
+        return upd
+
+    def test_parse(self):
+        b = self.bot
+        self.assertEqual(b.parse_hm("8:30"), "08:30")
+        self.assertEqual(b.parse_hm("0745"), "07:45")
+        self.assertEqual(b.parse_hm("21.05"), "21:05")
+        self.assertIsNone(b.parse_hm("24:00"))
+        self.assertIsNone(b.parse_hm("7:5"))
+        self.assertTrue(b.is_off("выкл"))
+        self.assertTrue(b.is_off("Вимк"))
+        self.assertTrue(b.is_off("off"))
+        self.assertFalse(b.is_off("08:00"))
+
+    def test_buttons_and_schedule(self):
+        b = self.bot
+        b.S.reset()
+        press = BotButtonsTest.press.__get__(self)
+        q, __ = press("rep:sched")
+        self.assertIn("Отчёт за сутки по расписанию", q.edit_message_text.await_args.args[0])
+        cbs = [x.callback_data for row in b.report_sched_view()[1].inline_keyboard for x in row]
+        self.assertIn("rep:time:08:00", cbs)
+        self.assertIn("rep:time:ask", cbs)
+        self.assertIn("rep:sched", [x.callback_data for row in b.report_kb().inline_keyboard for x in row])
+        self.assertIn("rep:sched", [x.callback_data for row in b.summary_view()[1].inline_keyboard for x in row])
+        app = mock.MagicMock()
+        b.reschedule(app)
+        names = [c.kwargs.get("name") for c in app.job_queue.run_daily.call_args_list]
+        self.assertNotIn("report_daily", names)
+        press("rep:time:20:00")
+        self.assertEqual(b.CFG["daily_report"], "20:00")
+        self.assertIn("• 20:00", [x.text for row in b.report_sched_view()[1].inline_keyboard for x in row])
+        app = mock.MagicMock()
+        b.reschedule(app)
+        call = next(c for c in app.job_queue.run_daily.call_args_list if c.kwargs.get("name") == "report_daily")
+        self.assertEqual((call.kwargs["time"].hour, call.kwargs["time"].minute), (20, 0))
+        self.assertEqual(str(call.kwargs["time"].tzinfo), "Europe/Kyiv")
+        press("rep:time:off")
+        self.assertIsNone(b.CFG["daily_report"])
+
+    def test_typed_time(self):
+        b = self.bot
+        b.S.reset()
+        press = BotButtonsTest.press.__get__(self)
+        q, upd = press("rep:time:ask")
+        self.assertIn("Пришлите время отчёта", upd.effective_message.reply_text.await_args.args[0])
+        ctx = mock.MagicMock()
+        upd = self.msg("абв")
+        asyncio.run(b.on_text(upd, ctx))
+        self.assertIn("Не понял время", upd.effective_message.reply_text.await_args.args[0])
+        upd = self.msg("7:45")
+        asyncio.run(b.on_text(upd, ctx))
+        self.assertEqual(b.CFG["daily_report"], "07:45")
+        self.assertIn("каждый день в 07:45", upd.effective_message.reply_text.await_args.args[0])
+        upd = self.msg("8:00")  # больше не ждём: обычный текст не трогает настройку
+        asyncio.run(b.on_text(upd, ctx))
+        self.assertEqual(b.CFG["daily_report"], "07:45")
+        upd.effective_message.reply_text.assert_not_awaited()
+        b.WAIT_TIME[42] = time.time() - 1   # ожидание истекло
+        asyncio.run(b.on_text(self.msg("9:00"), ctx))
+        self.assertEqual(b.CFG["daily_report"], "07:45")
+        b.WAIT_TIME[42] = time.time() + 60
+        asyncio.run(b.on_text(self.msg("выкл"), ctx))
+        self.assertIsNone(b.CFG["daily_report"])
+
+    def test_quiet_hours_note_and_command(self):
+        b = self.bot
+        b.S.reset()
+        b.S.set("quiet_hours", {"start": "23:00", "end": "06:00"})
+        upd = self.msg("")
+        ctx = mock.MagicMock()
+        ctx.args = ["time", "23:30"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertEqual(b.CFG["daily_report"], "23:30")
+        self.assertIn("тихие часы", upd.effective_message.reply_text.await_args.args[0])
+        ctx.args = ["time", "nope"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIn("Не понял время", upd.effective_message.reply_text.await_args.args[0])
+        ctx.args = ["time", "off"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIsNone(b.CFG["daily_report"])
+        ctx.args = ["time"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIn("по расписанию", upd.effective_message.reply_text.await_args.args[0])
+
+    def test_daily_job_sends_silently_in_quiet_hours(self):
+        b = self.bot
+        ctx = mock.MagicMock()
+        ctx.bot.send_message = mock.AsyncMock()
+        with mock.patch.object(b.report, "local_snapshot", return_value={}), \
+             mock.patch.object(b.checks, "in_quiet_hours", return_value=True):
+            asyncio.run(b.report_daily_job(ctx))
+        call = ctx.bot.send_message.await_args
+        self.assertEqual(call.args[0], 42)
+        self.assertIn("Отчёт за сутки", call.args[1])
+        self.assertTrue(call.kwargs["disable_notification"])
+
+
 if __name__ == "__main__":
     unittest.main()

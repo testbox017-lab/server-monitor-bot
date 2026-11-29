@@ -90,7 +90,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 277 тестов, ~25 с
+python -m unittest discover tests      # сейчас 282 теста, ~25 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -173,7 +173,11 @@ python -m unittest discover tests      # сейчас 277 тестов, ~25 с
   вчера/дата из календаря). Таблицы `snap` (снимок раз в час: службы, failed, контейнеры, NTP, обновления, баны,
   fail2ban total, бэкапы, счётчик `ssh_fail_total`; 14 дней все, дальше последний за день, 400 дней) и `daily`
   (итоги метрик за день, 400 дней) в `metrics.db`. История метрик 32 дня. События другого сервера без ключа
-  теперь пишутся в журнал с ключом `имя|event` (`checks.event_key`). Помощник и агент не менялись.
+  теперь пишутся в журнал с ключом `имя|event` (`checks.event_key`). Помощник и агент не менялись. PR #52,
+  выложен 2026-11-29.
+- 2026-11-29 — отчёт за сутки по расписанию: настройка `daily_report` («ЧЧ:ММ»/None), задача `report_daily`,
+  кнопки «⏰» в меню отчёта и в «Сводках», своё время сообщением (`WAIT_TIME`, 5 мин) или `/report time 07:45|off`.
+  В тихие часы приходит без звука.
 
 ## Что осталось
 

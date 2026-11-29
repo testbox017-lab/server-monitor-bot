@@ -28,7 +28,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 с откатом). Один бот следит и за **вторым сервером** через ограниченного SSH-агента.
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
-`/status /procs /mem /services /servers /alerts /incidents /settings /logs /chart /probe /backup /net /updates
+`/status /procs /mem /services /servers /alerts /incidents /report /settings /logs /chart /probe /backup /net /updates
 /ban /actions /mute /unmute /maint /lang /name`.
 
 ## Инфраструктура (без адресов)
@@ -67,8 +67,9 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `security.py` | Входы SSH, подбор пароля, автобан, порты, обновления безопасности, heartbeat |
 | `pkgupdates.py` | Список обновлений apt (phasing — «⏸ отложено»), установка через помощник, общее окно `view_text` |
 | `updater.py` | Версия (`VERSION`), проверка `main` на GitHub, запуск обновления через помощник |
-| `history.py` | SQLite `metrics.db` (30 дней), графики matplotlib, прогноз заполнения диска |
+| `history.py` | SQLite `metrics.db` (32 дня), графики matplotlib, прогноз заполнения диска |
 | `incidents.py` | Журнал инцидентов (180 дней) и недельный отчёт |
+| `report.py` | Отчёт о состоянии серверов (сутки/неделя/месяц/дата): снимки состояния раз в час (`snap`), дневные итоги метрик (`daily`), текст по серверам, календарь |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `smart.py` | Аномалии «необычно для этого часа» и прогноз роста RAM |
 | `network.py` | `/net`: скорость интерфейсов, трафик, соединения, io-top |
@@ -89,7 +90,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 264 теста, ~25 с
+python -m unittest discover tests      # сейчас 277 тестов, ~25 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -168,6 +169,11 @@ python -m unittest discover tests      # сейчас 264 теста, ~25 с
 - #51 — `access.py`: изменения доступа (норма в `state.access`/`remote_access`; помощник `access-audit`,
   агент v5 поле `access`) и порты контейнеров наружу мимо ufw (`docker-poll` отдаёт `ports`, агент — `ports`
   у контейнера; сообщаем один раз на порт). Со старым помощником/агентом проверки молча пропускаются.
+- 2026-11-29 — `report.py`: отчёт о состоянии серверов (кнопка «📋 Отчёт», `/report`, периоды сутки/неделя/месяц/
+  вчера/дата из календаря). Таблицы `snap` (снимок раз в час: службы, failed, контейнеры, NTP, обновления, баны,
+  fail2ban total, бэкапы, счётчик `ssh_fail_total`; 14 дней все, дальше последний за день, 400 дней) и `daily`
+  (итоги метрик за день, 400 дней) в `metrics.db`. История метрик 32 дня. События другого сервера без ключа
+  теперь пишутся в журнал с ключом `имя|event` (`checks.event_key`). Помощник и агент не менялись.
 
 ## Что осталось
 
@@ -188,4 +194,6 @@ python -m unittest discover tests      # сейчас 264 теста, ~25 с
 - Если упадёт весь главный сервер, бот ничего не пришлёт — для этого `heartbeat_url`.
 - Со старым помощником новые кнопки отвечают «помощник на сервере не обновлён» — это значит, что после мержа нужна
   ручная замена помощника.
+- Отчёт за дату до установки снимков (до 2026-11-29) — только метрики и журнал; входы по SSH на OVH до этой
+  версии записаны в журнал без имени сервера и попадают в раздел Hetzner.
 - `bot.py` и `locales.py` большие (по ~2 тыс. строк): ищите по имени обработчика/строки, а не читайте целиком.

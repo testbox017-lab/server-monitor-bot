@@ -4096,5 +4096,267 @@ class AccessTest(unittest.TestCase):
         self.assertIn("SHA256:bbb", out[0].text)
 
 
+class ReportTest(unittest.TestCase):
+    """Отчёт о состоянии серверов: снимки, период, разделы своего и другого сервера."""
+
+    def setUp(self):
+        import incidents
+        import report
+        self.r = report
+        db = Path(tempfile.mkdtemp()) / "metrics.db"
+        self.inc = incidents.Incidents(db)
+        self.store = report.Store(db)
+        self.hist = history.History(db)
+        self.cfg = {"tz": "UTC", "thresholds": {"ram": 90, "disk": 90}, "server_name": "hetzner",
+                    "offsite_max_age_h": 48}
+        self.utc = ZoneInfo("UTC")
+
+    def test_store_keeps_last_snapshot_per_day(self):
+        for i in range(48):  # 2 суток по часу, 20 дней назад
+            self.store.add_snapshot("", {"i": i}, T0 - 20 * 86400 + i * 3600, self.utc)
+        self.store.add_snapshot("ovh", {"i": 100}, T0, self.utc)
+        self.store.cleanup(T0, self.utc, force=True)
+        old = self.store.snapshots("", 0, T0)
+        self.assertLessEqual(len(old), 3)                     # от каждого дня остался последний
+        self.assertEqual(old[-1][1], {"i": 47})
+        self.assertEqual(self.store.snapshot_before("ovh", T0)[1], {"i": 100})
+        self.assertIsNone(self.store.snapshot_before("ovh", T0 - 1))
+
+    def test_parse_date(self):
+        from datetime import date
+        today = date(2026, 11, 29)
+        self.assertEqual(self.r.parse_date("25.11", today), date(2026, 11, 25))
+        self.assertEqual(self.r.parse_date("30.12", today), date(2025, 12, 30))  # ещё не было — прошлый год
+        self.assertEqual(self.r.parse_date("2026-11-01", today), date(2026, 11, 1))
+        self.assertEqual(self.r.parse_date("01.11.2026", today), date(2026, 11, 1))
+        self.assertIsNone(self.r.parse_date("вчера", today))
+        self.assertIsNone(self.r.parse_date("32.13", today))
+
+    def test_sections_separate_servers_and_attention(self):
+        now = T0
+        for i in range(100):
+            self.hist.record(fake_sample(10 + i % 5, 50 + i % 40, 40, i * 1000, i * 500), now - 86000 + i * 600)
+        self.inc.open("ctr:web", "❌ web", now - 5000)
+        self.inc.close("ctr:web", now - 4000)
+        self.inc.open("ovh|down", "[ovh] 📡", now - 3000)
+        self.inc.close("ovh|down", now - 2400)
+        self.inc.open("ovh|failed:x.service", "x", now - 1000)    # ещё идёт
+        self.inc.event("log:web", "🔁 Контейнер web перезапустился", now - 3900)
+        self.inc.event("log:web", "⚠️ Ошибки в логах web: 3 строк", now - 3000)
+        self.inc.event("deploy:web", "🚀 Деплой: web", now - 2000)
+        self.inc.event("autoban", "🚫 Автобан: 1.2.3.4 (12 попыток); 5.6.7.8 (10 попыток)", now - 100)
+        self.inc.event("ovh|log:bot", "🔁 Контейнер bot перезапустился", now - 500)
+        self.inc.event("ovh|event", "🔐 Вход по SSH: root 1.1.1.1 (publickey)", now - 400)
+        self.store.add_snapshot("ovh", {"f2b_total": 10, "ssh_fail": 100}, now - 90000, self.utc)
+        live = {"boot": now - 3 * 86400, "load": [0.1, 0.2, 0.3], "disks": {"/": [41, 10 ** 10]},
+                "failed": [], "services": {"ssh": "running"}, "ntp": True,
+                "ctrs": {"web": {"state": "running", "health": ""}},
+                "upd": {"n": 3, "sec": 1, "held": 1}, "reboot": False, "banned": 7,
+                "baks": [{"path": "/var/backups/w", "age_h": 5, "max_age_h": 26, "bad": False}], "pc_age_h": 60}
+        own = self.r.server_section(self.cfg, "hetzner", "", now - 86400, now, now, inc=self.inc, hist=self.hist,
+                                    store=self.store, live=live)
+        self.assertIn("🖥 <b>hetzner</b>", own)
+        self.assertIn("Аптайм: 3 д 0 ч 0 мин", own)
+        self.assertIn("CPU: в среднем", own)
+        self.assertIn("Инцидентов: 1", own)                          # ovh|down — не наш
+        self.assertIn("Перезапуски (сбои): web — 1", own)
+        self.assertIn("Деплои и ручные перезапуски: web — 1", own)
+        self.assertIn("Ошибки в логах: web — 1", own)
+        self.assertIn("автобан 2 IP; заблокировано сейчас: 7", own)
+        self.assertIn("Обновления: 3", own)
+        self.assertIn("NTP синхронизирован", own)
+        self.assertNotIn("Вход по SSH", own)
+        att = own.split("На что обратить внимание")[1]
+        self.assertIn("обновления безопасности: 1", att)
+        self.assertIn("ПК давно не забирал копии: 60 ч", att)
+        self.assertIn("ошибки в логах: web", att)
+
+        rlive = {"failed": ["x.service"], "ctrs": {"bot": {"state": "exited", "health": ""}},
+                 "f2b_total": 14, "banned": 2, "ssh_fail": 130, "ntp": False}
+        ovh = self.r.server_section(self.cfg, "ovh", "ovh", now - 86400, now, now, inc=self.inc, hist=None,
+                                    store=self.store, live=rlive)
+        self.assertIn("Метрик за этот период нет", ovh)
+        self.assertIn("Инцидентов: 2", ovh)
+        self.assertIn("Перезапуски (сбои): bot — 1", ovh)
+        self.assertIn("Входов по SSH (о которых сообщал бот): 1", ovh)
+        self.assertIn("Неудачных попыток входа: 30", ovh)
+        self.assertIn("fail2ban 4 IP; заблокировано сейчас: 2", ovh)
+        att = ovh.split("На что обратить внимание")[1]
+        self.assertIn("сервер был недоступен: 10 мин", att)
+        self.assertIn("не решено сейчас: x.service", att)
+        self.assertIn("службы не работают: x.service", att)
+        self.assertIn("контейнеры не в порядке: bot (exited)", att)
+        self.assertIn("часы не синхронизируются", att)
+
+    def test_past_date_uses_snapshot_and_daily(self):
+        from datetime import date, datetime
+        day = date(2026, 11, 20)
+        since, until = self.r.day_bounds(day, self.utc)
+        self.store.add_snapshot("", {"boot": since - 3600, "ntp": True, "upd": {"n": 0}}, until - 600, self.utc)
+        self.store.set_daily("", "2026-11-20", {"points": 1000, "first": since, "last": until - 60, "rx": 0, "tx": 0,
+                                                 "cpu_avg": 7.0, "cpu_max": 80.0, "cpu_max_ts": since + 3600})
+        texts = self.r.build(self.cfg, checks.AlertState(), self.inc, self.hist, self.store, "date", until + 86400,
+                             day, None, live_fn=mock.Mock(side_effect=AssertionError("не нужно")))
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Отчёт за 20.11.2026", texts[0])
+        self.assertIn("CPU: в среднем 7%, пик 80% (20.11 01:00)", texts[0])
+        self.assertIn("Состояние — на 20.11 23:50", texts[0])
+        self.assertIn("Обновления: нет", texts[0])
+        texts = self.r.build(self.cfg, checks.AlertState(), self.inc, self.hist, self.store, "date",
+                             since - 10, day, None)
+        self.assertIn("ещё не наступила", texts[0])
+        empty = self.r.build(self.cfg, checks.AlertState(), self.inc, self.hist, self.store, "date",
+                             until + 86400, date(2026, 10, 1), None)[0]
+        self.assertIn("Снимка состояния на этот момент нет", empty)
+        self.assertIn("Метрик за этот период нет", empty)
+
+    def test_long_text_is_cut(self):
+        self.assertLessEqual(len(self.r._fit("строка\n" * 2000)), self.r.MSG_MAX)
+
+    def test_month_grid(self):
+        from datetime import date
+        rows = self.r.month_grid(2026, 11, date(2026, 11, 29), date(2026, 10, 15))
+        cbs = [d for row in rows for __, d in row]
+        self.assertIn("rep:cal:202610", cbs)                  # назад можно: в октябре данные есть
+        self.assertNotIn("rep:cal:202612", cbs)               # вперёд — нет
+        self.assertIn("rep:day:20261129", cbs)
+        self.assertNotIn("rep:day:20261130", cbs)            # будущее
+        self.assertTrue(all(len(row) == 7 for row in rows[1:]))
+        self.assertTrue(all(len(d.encode()) <= 64 for d in cbs))
+        oct_rows = self.r.month_grid(2026, 10, date(2026, 11, 29), date(2026, 10, 15))
+        oct_cbs = [d for row in oct_rows for __, d in row]
+        self.assertNotIn("rep:day:20261014", oct_cbs)
+        self.assertIn("rep:day:20261015", oct_cbs)
+
+    def test_local_snapshot_and_record(self):
+        st = checks.AlertState()
+        st.ssh_fail_total = {"": 12}
+        old = checks.LAST_SAMPLE
+        checks.LAST_SAMPLE = dict(fake_sample(5, 30, 40, 0, 0), uptime=7200,
+                                  disks={"/": NS(percent=40.0, free=5 * 2 ** 30)})
+        try:
+            with mock.patch.object(checks, "service_state", return_value="running"), \
+                 mock.patch.object(checks, "container_states", return_value={"web": "running"}), \
+                 mock.patch.object(checks, "container_info", return_value={"web": {"health": "healthy", "restarts": 1}}):
+                cfg = dict(self.cfg, services=["ssh"], containers=["web"])
+                snap = self.r.local_snapshot(cfg, st, None, T0, banned_fn=lambda: ["1.2.3.4"],
+                                             watched_fn=lambda now: [], offsite_fn=lambda: {"ts": T0 - 3600})
+                self.r.record(self.store, cfg, st, self.hist, None, T0, banned_fn=lambda: None)
+        finally:
+            checks.LAST_SAMPLE = old
+        self.assertEqual(snap["boot"], T0 - 7200)
+        self.assertEqual(snap["banned"], 1)
+        self.assertEqual(snap["ctrs"]["web"]["health"], "healthy")
+        self.assertEqual(snap["pc_age_h"], 1)
+        self.assertEqual(snap["ssh_fail"], 12)
+        self.assertEqual(snap["services"], {"ssh": "running"})
+        self.assertIsNotNone(self.store.snapshot_before("", T0))
+
+    def test_remote_snapshot(self):
+        import remote
+        cfg = dict(self.cfg, remote_servers=[{"name": "ovh", "host": "h", "containers_auto": True}])
+        st = checks.AlertState()
+        data = {"time": T0, "uptime": 3600, "failed_units": ["cloud-init.service", "x.service"], "ntp_synced": True,
+                "containers": {"bot": {"state": "running", "restarts": 2}},
+                "fail2ban": {"sshd": {"banned": 3, "total": 40}},
+                "backups": [{"path": "/b", "max_age_h": 26, "exists": True, "newest": ["f", 1, T0 - 7200]}]}
+        with mock.patch.dict(remote.LAST, {"ovh": {"ts": T0, "data": data}}, clear=True):
+            snap = self.r.remote_snapshot("ovh", cfg, st, T0)
+            self.assertIsNone(self.r.remote_snapshot("ovh", cfg, st, T0 + 3600))   # ответ устарел
+        self.assertEqual(snap["failed"], ["x.service"])                            # cloud-init в исключениях
+        self.assertEqual((snap["banned"], snap["f2b_total"]), (3, 40))
+        self.assertEqual(snap["baks"][0]["age_h"], 2)
+        self.assertEqual(snap["ctrs"]["bot"]["state"], "running")
+
+    def test_remote_event_without_key_keeps_server(self):
+        self.assertEqual(checks.event_key(checks.Alert("🔐 x", None, "event", server="ovh")), "ovh|event")
+        self.assertEqual(checks.event_key(checks.Alert("🔁 x", "ovh|log:bot", "event", server="ovh")), "ovh|log:bot")
+        self.assertIsNone(checks.event_key(checks.Alert("🔐 x", None, "event")))
+
+    def test_ssh_fail_counter(self):
+        import security
+        st = checks.AlertState()
+        security.record_failures(st, {"1.2.3.4": 3, "5.6.7.8": 2}, T0)
+        security.record_failures(st, {"1.2.3.4": 1}, T0 + 60)
+        self.assertEqual(st.ssh_fail_total[""], 6)
+
+
+class ReportBotTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.argv = ["bot.py", str(CONF)]
+        import bot
+        cls.bot = bot
+
+    def test_keyboard_menu_and_buttons(self):
+        b = self.bot
+        b.S.reset()
+        texts = [x.text for row in b.main_kb().keyboard for x in row]
+        self.assertIn("📋 Отчёт", texts)
+        self.assertIn("report", [c for c, __ in b.COMMANDS])
+        press = BotButtonsTest.press.__get__(self)
+        q, upd = press("rep:menu")
+        self.assertIn("Отчёт о состоянии серверов", q.edit_message_text.await_args.args[0])
+        q, upd = press("rep:cal")
+        markup = q.edit_message_text.await_args.kwargs["reply_markup"]
+        cbs = [x.callback_data for row in markup.inline_keyboard for x in row]
+        self.assertIn("rep:menu", cbs)
+        self.assertTrue(any(c.startswith("rep:day:") for c in cbs))
+        live = {"ntp": True, "upd": {"n": 0, "sec": 0, "held": 0}}
+        with mock.patch.object(b.report, "local_snapshot", return_value=live) as ls:
+            press("rep:d")
+            ls.assert_called()
+        sent = self.ctx.bot.send_message.await_args_list
+        self.assertTrue(sent)
+        self.assertIn("Отчёт за сутки", sent[0].args[1])
+        self.assertIn("NTP синхронизирован", sent[0].args[1])
+        day = b.today_local() - b.dt.timedelta(days=3)
+        with mock.patch.object(b.report, "local_snapshot", side_effect=AssertionError("прошлая дата")):
+            press(f"rep:day:{day:%Y%m%d}")
+            self.assertIn(f"Отчёт за {day:%d.%m.%Y}", self.ctx.bot.send_message.await_args.args[1])
+            press("rep:yday")
+            press("rep:day:bad")
+
+    def test_report_command(self):
+        b = self.bot
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.reply_text = mock.AsyncMock()
+        ctx = mock.MagicMock()
+        ctx.bot.send_message = mock.AsyncMock()
+        ctx.args = []
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIn("Отчёт о состоянии серверов", upd.effective_message.reply_text.await_args.args[0])
+        with mock.patch.object(b.report, "local_snapshot", return_value={}):
+            ctx.args = ["week"]
+            asyncio.run(b.cmd_report(upd, ctx))
+            self.assertIn("Отчёт за неделю", ctx.bot.send_message.await_args.args[1])
+        ctx.args = ["2020-01-01"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIn("Отчёт за 01.01.2020", ctx.bot.send_message.await_args.args[1])
+        ctx.args = ["abc"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIn("Не понял дату", upd.effective_message.reply_text.await_args.args[0])
+        ctx.args = ["2099-01-01"]
+        asyncio.run(b.cmd_report(upd, ctx))
+        self.assertIn("ещё не наступила", upd.effective_message.reply_text.await_args.args[0])
+
+    def test_report_job_and_text_button(self):
+        b = self.bot
+        with mock.patch.object(b.report, "record") as rec:
+            asyncio.run(b.report_job(mock.MagicMock()))
+            rec.assert_called_once()
+        with mock.patch.object(b.report, "record", side_effect=RuntimeError("x")):
+            asyncio.run(b.report_job(mock.MagicMock()))  # ошибка не роняет задачу
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.text = "📋 Report"
+        upd.effective_message.reply_text = mock.AsyncMock()
+        asyncio.run(b.on_text(upd, mock.MagicMock()))
+        self.assertIn("Отчёт о состоянии серверов", upd.effective_message.reply_text.await_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

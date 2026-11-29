@@ -435,6 +435,7 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
                 state.log.append([now, f"{name}{SEP}ssh:{ip}"])
             fl = state.remote_ssh_failed.setdefault(name, [])
             fl += [[now, ip, n] for ip, n in failed.items()]
+            state.ssh_fail_total[name] = state.ssh_fail_total.get(name, 0) + sum(failed.values())
         fl = [x for x in state.remote_ssh_failed.get(name, []) if now - x[0] < 3600]
         state.remote_ssh_failed[name] = fl
         recent = [x for x in fl if now - x[0] < 600]

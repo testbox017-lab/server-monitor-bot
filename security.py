@@ -278,6 +278,7 @@ def record_failures(state, failed: dict[str, int], now: float) -> None:
         state.fail_ips[ip] = [total + n, now]
     state.fail_ips = {ip: v for ip, v in state.fail_ips.items() if now - v[1] < 86400}
     if failed:
+        state.ssh_fail_total[""] = state.ssh_fail_total.get("", 0) + sum(failed.values())  # для отчёта за период
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         d = state.ssh_daily.setdefault(day, {})
         for ip, n in failed.items():

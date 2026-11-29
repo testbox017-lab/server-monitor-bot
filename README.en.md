@@ -23,7 +23,7 @@ The **Settings** menu (saved to `settings.json`, previous version in `settings.j
 
 **🐳 Docker** in settings: watch all containers automatically, alert on errors in container logs.
 
-Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
+Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
 
 ## Language
 
@@ -57,6 +57,12 @@ Once a minute the bot writes CPU, RAM, disk usage and network counters to `metri
 
 - `/incidents`: the last 15 incidents with start time and duration, and downtime over 7 days. Incidents are always logged, even during quiet hours or when notifications are muted. Stored in `metrics.db` for 180 days.
 - **Weekly report** every Monday at 09:00: incidents and downtime by problem compared with last week, uptime of each external check, average and peak load, disk, traffic, events by type, backups, number of IPs blocked by the bot, and a 7-day chart.
+
+## Server health report
+
+The **📋 Report** button at the bottom of the chat, or `/report` in the command menu. Periods: last 24 hours, last week, last month, yesterday, or any date from the calendar ("📅 For a date…"); also `/report 25.11`, `/report 2026-11-25`, `/report week`. You get one message per server (this one and every server in `remote_servers`): uptime and reboots; CPU, load average, RAM (average and peak with time), disk, traffic; incidents and downtime, failed systemd units; containers with failure restarts, deploys, log errors and network errors; SSH logins, failed attempts, autoban and fail2ban, IPs blocked now; clock (NTP), package updates and reboot needed, backup and PC copy freshness; and a short "👀 Needs attention" list.
+
+For past dates the bot saves a state snapshot every hour (services, containers, updates, backups, bans, clock, failed login counter) and daily metric totals in `metrics.db`: every snapshot for 14 days, then one per day, 400 days in total. Per-minute metrics are kept for 32 days. A report for a date before this version was installed only has metrics and the incident log.
 
 ## Other servers
 

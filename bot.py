@@ -31,6 +31,7 @@ import network
 import pkgupdates
 import probes
 import remote
+import report
 import security
 import updater
 from settings import Settings
@@ -49,6 +50,7 @@ STATE = checks.AlertState.load(S.dir / "state.json")
 HIST = history.History(S.dir / "metrics.db")
 ACT = actions.Actions(S.dir / "actions.log")
 INC = incidents.Incidents(S.dir / "metrics.db")
+REP = report.Store(S.dir / "metrics.db")  # снимки состояния и дневные итоги для отчёта за прошлые даты
 remote.setup(CFG, S.dir)  # действия и история других серверов
 
 
@@ -60,13 +62,14 @@ def host() -> str:
 # ---------- Клавиатуры ----------
 
 B_STATUS, B_PROCS, B_SERVICES, B_ALERTS, B_SETTINGS = N_('📊 Статус'), N_('🔝 Процессы'), N_('⚙️ Службы'), N_('🚨 Алерты'), N_('🛠 Настройки')
+B_REPORT = N_('📋 Отчёт')
 
 def main_kb() -> ReplyKeyboardMarkup:
     """Клавиатура внизу чата на текущем языке. После смены языка её присылают заново."""
     return ReplyKeyboardMarkup(
         [[KeyboardButton(_(B_STATUS)), KeyboardButton(_(B_PROCS))],
          [KeyboardButton(_(B_SERVICES)), KeyboardButton(_(B_ALERTS))],
-         [KeyboardButton(_(B_SETTINGS))]],
+         [KeyboardButton(_(B_REPORT)), KeyboardButton(_(B_SETTINGS))]],
         resize_keyboard=True, is_persistent=True)
 
 
@@ -862,7 +865,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await update.effective_message.reply_text(
         _('👋 Бот мониторинга сервера. Управляйте кнопками внизу или командами:\n'
-          '/status /procs /mem /services /alerts /settings /logs /chart /actions /probe /backup\n'
+          '/status /procs /mem /services /alerts /report /settings /logs /chart /actions /probe /backup\n'
           '/mute 2h — выключить уведомления, /unmute — включить\n'
           '/lang — язык / мова / language'), reply_markup=main_kb())
 
@@ -983,7 +986,113 @@ async def cmd_incidents(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 def inc_kb() -> InlineKeyboardMarkup:
-    return kb([Btn(_('🔄 Обновить'), callback_data="inc:r"), Btn(_('📅 Отчёт за неделю'), callback_data="wk:now")])
+    return kb([Btn(_('🔄 Обновить'), callback_data="inc:r"), Btn(_('📅 Отчёт за неделю'), callback_data="wk:now")],
+              [Btn(_('📋 Отчёт о серверах'), callback_data="rep:menu")])
+
+
+# ---------- Отчёт о состоянии серверов ----------
+
+REPORT_ARGS = {"d": "d", "day": "d", "24h": "d", "w": "w", "week": "w", "7d": "w", "m": "m", "month": "m", "30d": "m"}
+
+
+def report_kb() -> InlineKeyboardMarkup:
+    return kb([Btn(_('За сутки'), callback_data="rep:d"), Btn(_('За неделю'), callback_data="rep:w"),
+               Btn(_('За месяц'), callback_data="rep:m")],
+              [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday")])
+
+
+def today_local(now: float | None = None) -> dt.date:
+    return dt.datetime.fromtimestamp(now or time.time(), checks.tz(CFG)).date()
+
+
+def oldest_report_day(now: float | None = None) -> dt.date:
+    """С какой даты есть хоть какие-то данные: метрики, снимки или журнал (не дальше MAX_BACK_DAYS)."""
+    today = today_local(now)
+    starts = [x for x in (HIST.first_ts(), REP.first_snapshot()) if x]
+    first = dt.datetime.fromtimestamp(min(starts), checks.tz(CFG)).date() if starts else today
+    return max(first, today - dt.timedelta(days=report.MAX_BACK_DAYS))
+
+
+def calendar_view(ym: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
+    today, oldest = today_local(), oldest_report_day()
+    try:
+        year, month = (int(ym[:4]), int(ym[4:6])) if ym else (today.year, today.month)
+        dt.date(year, month, 1)
+    except (ValueError, TypeError):
+        year, month = today.year, today.month
+    grid = report.month_grid(year, month, today, oldest)
+    rows = [[Btn(t, callback_data=d) for t, d in row] for row in grid]
+    rows.append([Btn(_('⬅️ Назад'), callback_data="rep:menu")])
+    return (_('📅 Выберите дату отчёта. Данные есть с {d}.', d=oldest.strftime("%d.%m.%Y")),
+            InlineKeyboardMarkup(rows))
+
+
+def report_live(server: str) -> dict | None:
+    if server:
+        return report.remote_snapshot(server, CFG, STATE)
+    return report.local_snapshot(CFG, STATE, S.dir, banned_fn=banned_ips)
+
+
+async def send_report(bot, chat_id: int, kind: str, day: dt.date | None = None) -> None:
+    texts = await asyncio.to_thread(report.build, CFG, STATE, INC, HIST, REP, kind, None, day, S.dir, report_live)
+    for i, t in enumerate(texts):
+        await bot.send_message(chat_id, t, parse_mode=ParseMode.HTML,
+                               reply_markup=report_kb() if i == len(texts) - 1 else None)
+
+
+async def cmd_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/report — меню; /report day|week|month; /report 25.11 или 2026-11-25 — за дату."""
+    if not allowed(update):
+        return
+    args = ctx.args if isinstance(getattr(ctx, "args", None), list) else []  # с кнопки клавиатуры args нет
+    arg = str(args[0]).lower() if args else ""
+    if not arg:
+        await send(update, report.menu_text(), report_kb())
+        return
+    if arg in REPORT_ARGS:
+        await send_report(ctx.bot, update.effective_chat.id, REPORT_ARGS[arg])
+        return
+    day = report.parse_date(arg, today_local())
+    if day is None:
+        await send(update, _('Не понял дату. Примеры: <code>/report 25.11</code>, <code>/report 2026-11-25</code>, '
+                             '<code>/report week</code>'), report_kb())
+        return
+    if day > today_local():
+        await send(update, _('Эта дата ещё не наступила'), report_kb())
+        return
+    await send_report(ctx.bot, update.effective_chat.id, "date", day)
+
+
+async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: list[str]) -> str | None:
+    """Кнопки rep:… Возвращает текст всплывающей подсказки (или None, если уже ответили)."""
+    q = update.callback_query
+    sub = parts[1] if len(parts) > 1 else "menu"
+    if sub == "menu":
+        await edit(update, report.menu_text(), report_kb())
+        return ""
+    if sub == "cal":
+        await edit(update, *calendar_view(parts[2] if len(parts) > 2 else None))
+        return ""
+    if sub in ("d", "w", "m", "yday", "day"):
+        day = None
+        if sub == "yday":
+            day = today_local() - dt.timedelta(days=1)
+        elif sub == "day":
+            try:
+                day = dt.datetime.strptime(parts[2], "%Y%m%d").date()
+            except (IndexError, ValueError):
+                return _('Не понял дату')
+        await q.answer(_('Собираю отчёт…'))
+        await send_report(ctx.bot, update.effective_chat.id, "date" if day else sub, day)
+        return None
+    return ""
+
+
+async def report_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        await asyncio.to_thread(report.record, REP, CFG, STATE, HIST, S.dir, None, banned_ips)
+    except Exception:
+        log.exception("Не удалось записать снимок состояния для отчёта")
 
 
 async def cmd_backup(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1066,7 +1175,7 @@ def set_mute(until: float) -> str:
 
 
 TEXT_BUTTONS = {B_STATUS: cmd_status, B_PROCS: cmd_procs, B_SERVICES: cmd_services,
-                B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings}
+                B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings, B_REPORT: cmd_report}
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1402,6 +1511,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await edit(update, text, inc_kb())
             else:
                 await send(update, text, inc_kb())
+        elif cmd == "rep":
+            res = await handle_report(update, ctx, parts)
+            if res is None:
+                answered = True
+            else:
+                note = res or None
         elif cmd == "wk":
             if parts[1] == "now":
                 await q.answer(_('Собираю отчёт…'))
@@ -2036,11 +2151,12 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "summary", "backup", "verify", "weekly"):
+    for name in ("monitor", "summary", "backup", "verify", "weekly", "report"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
     jq.run_repeating(monitor_job, interval=interval, first=10, name="monitor")
+    jq.run_repeating(report_job, interval=report.SNAP_EVERY, first=300, name="report")  # снимки для отчёта
     if CFG.get("daily_summary"):
         h, m = map(int, CFG["daily_summary"].split(":"))
         jq.run_daily(summary_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="summary")
@@ -2056,7 +2172,7 @@ def reschedule(app: Application) -> None:
 
 
 COMMANDS = [("status", N_('📊 Состояние сервера')), ("procs", N_('🔝 Процессы по CPU')), ("mem", N_('💾 Процессы по памяти')),
-            ("services", N_('⚙️ Службы и контейнеры')), ("servers", N_('🖥 Другие серверы')),("net", N_('🌐 Сеть и диск')), ("alerts", N_('🚨 Активные алерты')), ("incidents", N_('📒 Журнал инцидентов')), ("chart", N_('📈 График за сутки')),
+            ("services", N_('⚙️ Службы и контейнеры')), ("servers", N_('🖥 Другие серверы')),("net", N_('🌐 Сеть и диск')), ("alerts", N_('🚨 Активные алерты')), ("incidents", N_('📒 Журнал инцидентов')), ("report", N_('📋 Отчёт о серверах: сутки, неделя, месяц, дата')), ("chart", N_('📈 График за сутки')),
             ("logs", N_('📜 Логи контейнера')), ("probe", N_('🌐 Сайты и порты')), ("backup", N_('🗄 Резервные копии')),
             ("actions", N_('🧰 Действия с сервером')), ("updates", N_('📦 Обновления пакетов')), ("settings", N_('🛠 Настройки')), ("name", N_('🏷 Имя сервера')), ("mute", N_('🔕 Выключить уведомления на 1 ч')),
             ("unmute", N_('🔔 Включить уведомления')),
@@ -2098,7 +2214,7 @@ def build_app() -> Application:
     for name, fn in [("start", cmd_start), ("help", cmd_start), ("menu", cmd_start), ("status", cmd_status),
                      ("procs", cmd_procs), ("mem", cmd_mem), ("services", cmd_services), ("servers", cmd_servers),
                      ("alerts", cmd_alerts), ("settings", cmd_settings), ("mute", cmd_mute), ("logs", cmd_logs), ("chart", cmd_chart), ("actions", cmd_actions),
-                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("net", cmd_net), ("ban", cmd_ban),
+                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("net", cmd_net), ("ban", cmd_ban),
                      ("unmute", cmd_unmute), ("maint", cmd_maint), ("lang", cmd_lang), ("name", cmd_name)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from i18n import N_, _
 
-RETENTION_DAYS = 30
+RETENTION_DAYS = 32  # отчёт за месяц (30 дней) целиком по поминутным точкам
 PERIODS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400}
 PERIOD_NAMES = {"1h": N_('1 час'), "24h": N_('24 часа'), "7d": N_('7 дней')}
 

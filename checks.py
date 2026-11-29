@@ -770,6 +770,7 @@ class AlertState:
     docker_exposed: list[str] = field(default_factory=list)    # «контейнер порт», о которых уже писали
     remote_access: dict[str, dict] = field(default_factory=dict)  # другой сервер → норма доступа
     remote_docker_exposed: dict[str, list] = field(default_factory=dict)
+    ssh_fail_total: dict[str, int] = field(default_factory=dict)  # «» (свой) или имя сервера → неудачных входов всего
 
     path: Path | None = field(default=None, repr=False, compare=False)
     load_error: str = field(default="", repr=False, compare=False)  # state.json был повреждён (текст для бота)
@@ -1084,10 +1085,16 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
         if a.key and "|" in a.key:
             a.server = a.key.split("|", 1)[0]
         if a.kind == "event":
-            _journal(inc, "event", a.key, a.text, now)
+            _journal(inc, "event", event_key(a), a.text, now)
     state.log = [x for x in state.log if now - x[0] < 48 * 3600]
     state.save()
     return out
+
+
+def event_key(a: Alert) -> str | None:
+    """Ключ события в журнале. У события другого сервера без ключа (вход по SSH) — «имя|event»,
+    чтобы отчёт знал, чьё оно."""
+    return a.key or (f"{a.server}|event" if a.server else None)
 
 
 def _journal(inc, op: str, *args) -> None:

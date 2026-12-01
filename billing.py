@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from i18n import _
+from i18n import N_, _
 
 HETZNER_API = "https://api.hetzner.cloud/v1"
 OVH_ENDPOINTS = {"ovh-eu": "https://eu.api.ovh.com/1.0", "ovh-ca": "https://ca.api.ovh.com/1.0",
@@ -278,7 +278,33 @@ def ovh_fetch(client: Ovh, now: float) -> dict:
         debt = client.get("/me/debtAccount")
     except ApiError:
         pass
-    return {"vps": vps, "bills": bills, "debt": debt}
+    return {"vps": vps, "bills": bills, "debt": debt, "balances": ovh_balances(client)}
+
+
+def ovh_balances(client: Ovh) -> list[dict] | None:
+    """Деньги на счёте OVH: кредитные балансы (/me/credit/balance: предоплата, ваучеры, бонусы) и OVH-счёт
+    (/me/ovhAccount). [{"name", "type", "amount": {...}}]; None — API не ответил (нет прав и т.п.)."""
+    out, ok = [], False
+    try:
+        for name in client.get("/me/credit/balance") or []:
+            b = client.get(f"/me/credit/balance/{urllib.parse.quote(str(name), safe='')}") or {}
+            out.append({"name": str(name), "type": str(b.get("type") or b.get("balanceName") or name),
+                        "amount": b.get("amount") or {}})
+        ok = True
+    except ApiError:
+        pass
+    try:
+        for acc in client.get("/me/ovhAccount") or []:
+            a = client.get(f"/me/ovhAccount/{urllib.parse.quote(str(acc), safe='')}") or {}
+            out.append({"name": str(acc), "type": "OVH_ACCOUNT", "amount": a.get("balance") or {}})
+        ok = True
+    except ApiError:
+        pass
+    return out if ok else None
+
+
+BALANCE_TYPES = {"PREPAID_ACCOUNT": N_('предоплата'), "VOUCHER": N_('ваучер'), "BONUS": N_('бонус'),
+                 "DEPOSIT": N_('депозит'), "OVH_ACCOUNT": N_('счёт OVH')}
 
 
 def _price_text(p) -> str | None:
@@ -379,6 +405,16 @@ def ovh_text(data: dict, now: float, today: dt.date) -> list[str]:
     if b:
         amount = _price_text(b.get("priceWithTax")) or "?"
         lines.append(_('Последний счёт OVH: {d} — {a}', d=fmt_date(parse_date(b["date"])), a=html.escape(amount)))
+    bal = data.get("balances")
+    if bal is not None:
+        money_left = [b for b in bal if num((b.get("amount") or {}).get("value")) != 0]
+        if money_left:
+            lines.append(_('Остаток на счёте OVH: {list}', list=", ".join(
+                html.escape(_price_text(b["amount"]) or "?") + " (" + html.escape(
+                    _(BALANCE_TYPES[b["type"]]) if b["type"] in BALANCE_TYPES else b["type"]) + ")"
+                for b in money_left)))
+        else:
+            lines.append(_('Остаток на счёте OVH: 0 — списания идут с привязанного способа оплаты'))
     debt = data.get("debt") or {}
     due = (debt.get("dueAmount") or {}) if isinstance(debt, dict) else {}
     if num(due.get("value")) > 0:
@@ -445,6 +481,8 @@ class Billing:
         if c["hetzner"]:
             try:
                 lines += hetzner_text(hetzner_summary(self.hetzner(c["hetzner"]), now), now)
+                lines.insert(len(lines) - 1, _('Остаток на счёте Hetzner API не показывает: счёт списывается со '
+                                               'способа оплаты в аккаунте'))
             except ApiError as e:
                 lines += [_('<b>Hetzner</b>: не удалось узнать: {e}', e=html.escape(str(e))), ""]
         if c["ovh"]:

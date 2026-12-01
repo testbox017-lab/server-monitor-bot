@@ -67,7 +67,7 @@ For past dates the bot saves a state snapshot every hour (services, containers, 
 ## Server billing
 The **💰 Billing** button at the bottom of the chat (also under "Status") or `/billing`. For each server the bot shows the plan, the monthly price and the next charge:
 - **Hetzner** (Hetzner Cloud API): plan, location, monthly price with VAT (server, IPv4, backups, volumes), the amount so far this month at the hourly price (capped at the monthly price), outgoing traffic out of the included amount. The Cloud API has no invoices: Hetzner bills a month at the start of the next one.
-- **OVH** (OVH API): VPS plan, price, next charge date and days left, whether auto-renewal is on (a warning if it is off), the last invoice with VAT, and any amount due. If the VPS is paid a year ahead, the monthly price is followed by "billed once a year ≈ amount".
+- **OVH** (OVH API): VPS plan, price, next charge date and days left, whether auto-renewal is on (a warning if it is off), the last invoice with VAT, the OVH account balance (prepaid, vouchers, bonuses) and any amount due. Hetzner's API has no balance. If the VPS is paid a year ahead, the monthly price is followed by "billed once a year ≈ amount".
 - **OVH charge reminder**: at 10:00, 7 days and 1 day before the charge date, the bot says how much will be charged (or, with auto-renewal off, that you need to pay manually). Days: `billing_remind_days: [7, 1]`; `[]` turns it off.
 
 The keys are **read-only**: the bot pays for nothing and changes nothing. `/billing setup` shows the steps.

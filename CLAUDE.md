@@ -91,7 +91,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 292 теста, ~30 с
+python -m unittest discover tests      # сейчас 293 теста, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -189,6 +189,8 @@ python -m unittest discover tests      # сейчас 292 теста, ~30 с
   Аккаунт OVH пользователя — **канадский регион** (`endpoint: ovh-ca`, ссылки `ca.api.ovh.com`); VPS оплачен
   на год. Затем: «оплата раз в год ≈ сумма» (`renew.period` или год между счётом и датой списания) и
   напоминание `billing_remind_days` (по умолчанию за 7 и 1 день, задача `billing` в 10:00).
+  PR #56 — годовая оплата по году между счётом и списанием (API OVH отдаёт period 1). Затем остаток на счёте OVH
+  (`/me/credit/balance`, `/me/ovhAccount`, права те же `GET /me/*`); у Hetzner Cloud API баланса нет.
 
 ## Что осталось
 

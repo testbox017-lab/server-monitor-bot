@@ -26,8 +26,11 @@ from i18n import _
 HETZNER_API = "https://api.hetzner.cloud/v1"
 OVH_ENDPOINTS = {"ovh-eu": "https://eu.api.ovh.com/1.0", "ovh-ca": "https://ca.api.ovh.com/1.0",
                  "ovh-us": "https://api.us.ovhcloud.com/1.0"}
-OVH_TOKEN_PAGE = {"ovh-eu": "https://eu.api.ovh.com/createToken/", "ovh-ca": "https://ca.api.ovh.com/createToken/",
+OVH_TOKEN_PAGE = {"ovh-eu": "https://api.eu.ovhcloud.com/createToken/", "ovh-ca": "https://api.ca.ovhcloud.com/createToken/",
                   "ovh-us": "https://api.us.ovhcloud.com/createToken/"}
+# Сервисный аккаунт (OAuth2 client credentials) — если старая страница ключей не пускает новый аккаунт
+OVH_OAUTH = {"ovh-eu": "https://www.ovh.com/auth/oauth2/token", "ovh-ca": "https://ca.ovh.com/auth/oauth2/token",
+             "ovh-us": "https://us.ovhcloud.com/auth/oauth2/token"}
 OVH_RIGHTS = ("GET=/me", "GET=/me/*", "GET=/vps", "GET=/vps/*", "GET=/services/*")
 CACHE_SEC = 1800
 TIMEOUT = 15
@@ -38,8 +41,11 @@ class ApiError(Exception):
     """Ошибка API, текст уже для человека (без токенов и ключей)."""
 
 
-def http_json(method: str, url: str, headers: dict, timeout: int = TIMEOUT):
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": "monitor-bot", **headers})
+def http_json(method: str, url: str, headers: dict, timeout: int = TIMEOUT, form: dict | None = None):
+    data = urllib.parse.urlencode(form).encode() if form is not None else None
+    if data is not None:
+        headers = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
+    req = urllib.request.Request(url, data=data, method=method, headers={"User-Agent": "monitor-bot", **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
@@ -201,21 +207,39 @@ def hetzner_text(items: list[dict], now: float) -> list[str]:
 # ---------- OVH ----------
 
 class Ovh:
-    """Мини-клиент OVH API с подписью запросов (как в официальной библиотеке python-ovh)."""
+    """Мини-клиент OVH API (как официальная библиотека python-ovh): ключи приложения с подписью запросов
+    или сервисный аккаунт (client_id/client_secret, OAuth2 client credentials, токен на час)."""
 
     def __init__(self, conf: dict, http=http_json):
-        self.base = OVH_ENDPOINTS.get(conf.get("endpoint") or "ovh-eu")
+        ep = conf.get("endpoint") or "ovh-eu"
+        self.base = OVH_ENDPOINTS.get(ep)
         if not self.base:
             raise ApiError(_('неизвестный endpoint OVH: {e}', e=conf.get("endpoint")))
+        self.oauth_url = OVH_OAUTH[ep]
         self.ak, self.as_, self.ck = (str(conf.get(k) or "") for k in ("app_key", "app_secret", "consumer_key"))
+        self.client_id, self.client_secret = (str(conf.get(k) or "") for k in ("client_id", "client_secret"))
         self.http = http
         self.delta: int | None = None
+        self.token: tuple[str, float] | None = None
+
+    def bearer(self) -> str:
+        if not self.token or self.token[1] <= time.time():
+            r = self.http("POST", self.oauth_url, {}, form={"grant_type": "client_credentials", "scope": "all",
+                                                            "client_id": self.client_id,
+                                                            "client_secret": self.client_secret})
+            if not isinstance(r, dict) or not r.get("access_token"):
+                raise ApiError(_('OVH не выдал токен сервисного аккаунта'))
+            self.token = (str(r["access_token"]), time.time() + max(60, int(num(r.get("expires_in")) or 3600) - 60))
+        return self.token[0]
 
     def sign(self, method: str, url: str, body: str, ts: int) -> str:
         raw = "+".join([self.as_, self.ck, method, url, body, str(ts)])
         return "$1$" + hashlib.sha1(raw.encode()).hexdigest()
 
     def get(self, path: str, params: dict | None = None):
+        if self.client_id:
+            url = f"{self.base}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+            return self.http("GET", url, {"Authorization": f"Bearer {self.bearer()}"})
         if self.delta is None:  # подпись проверяет время, поэтому сверяем часы с OVH
             self.delta = int(self.http("GET", f"{self.base}/auth/time", {})) - int(time.time())
         url = f"{self.base}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
@@ -327,7 +351,8 @@ def configured(cfg: dict) -> dict:
     b = cfg.get("billing") or {}
     tok = str(b.get("hetzner_token") or "").strip()
     o = b.get("ovh") or {}
-    has_ovh = all(str(o.get(k) or "").strip() for k in ("app_key", "app_secret", "consumer_key"))
+    has_ovh = (all(str(o.get(k) or "").strip() for k in ("app_key", "app_secret", "consumer_key"))
+               or all(str(o.get(k) or "").strip() for k in ("client_id", "client_secret")))
     return {"hetzner": tok or None, "ovh": o if has_ovh else None}
 
 
@@ -349,7 +374,10 @@ def setup_text(cfg: dict) -> str:
                     'заполнены (только GET). Полученные три ключа вписать в config.yaml:'),
                   f"<a href=\"{html.escape(ovh_token_url())}\">{_('создать ключи OVH')}</a>",
                   "<code>billing:\n  ovh:\n    endpoint: ovh-eu\n    app_key: \"…\"\n    app_secret: \"…\"\n"
-                  "    consumer_key: \"…\"</code>", ""]
+                  "    consumer_key: \"…\"</code>",
+                  _('Если страница не пускает (так бывает с новыми аккаунтами OVH), подойдёт сервисный аккаунт: '
+                    'вместо трёх ключей <code>client_id</code> и <code>client_secret</code>, как его создать — '
+                    'в README, раздел «Оплата серверов».'), ""]
     lines.append(_('После правки config.yaml: <code>sudo systemctl restart monitor-bot</code>'))
     return "\n".join(lines)
 

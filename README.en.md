@@ -71,7 +71,11 @@ The **💰 Billing** button at the bottom of the chat (also under "Status") or `
 
 The keys are **read-only**: the bot pays for nothing and changes nothing. `/billing setup` shows the steps.
 - Hetzner: Cloud Console → project → Security → API tokens → Generate API token, permission **Read**.
-- OVH: open `https://eu.api.ovh.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`, sign in, Validity: Unlimited. The rights are pre-filled (GET only). The page gives you the Application key, Application secret and Consumer key.
+- OVH: open `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`, sign in, Validity: Unlimited. The rights are pre-filled (GET only). The page gives you the Application key, Application secret and Consumer key.
+- OVH, if that page rejects your email and password (happens with new accounts): a **service account**.
+  1. Open the API console `https://eu.api.ovh.com/console/` (same sign-in as the control panel), find `POST /me/api/oauth2/client` and run it with `{"callbackUrls": [], "flow": "CLIENT_CREDENTIALS", "name": "monitor-bot", "description": "billing read-only"}`. The answer has `clientId` and `clientSecret` (the secret is shown once, save it).
+  2. OVH control panel → Identity and Access Management → Policies → Create a policy: identity is the `monitor-bot` service account; product types VPS and Account (your VPS and your account); actions: **read only**.
+  3. In `config.yaml`, use `client_id` and `client_secret` instead of the three keys.
 
 ```yaml
 billing:
@@ -81,6 +85,9 @@ billing:
     app_key: "…"
     app_secret: "…"
     consumer_key: "…"
+    # or a service account instead of the three keys above:
+    # client_id: "…"
+    # client_secret: "…"
 ```
 Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes; "🔄 Refresh" asks again. You can connect just one of the providers.
 

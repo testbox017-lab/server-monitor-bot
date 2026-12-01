@@ -118,6 +118,27 @@ class BillingTest(unittest.TestCase):
         self.assertEqual(h["X-Ovh-Application"], "AK")
         self.assertNotIn("AS", h.values())  # секрет не уходит в заголовках
 
+    def test_ovh_service_account(self):
+        calls = []
+
+        def http(method, url, headers, form=None):
+            calls.append((method, url, headers, form))
+            if url.endswith("/oauth2/token"):
+                return {"access_token": "TOK", "expires_in": 3599}
+            return ["vps-x"] if url.endswith("/vps") else {}
+
+        conf = {"client_id": "ID", "client_secret": "SEC"}
+        self.assertTrue(billing.configured({"billing": {"ovh": conf}})["ovh"])
+        c = billing.Ovh(conf, http=http)
+        self.assertEqual(c.get("/vps"), ["vps-x"])
+        c.get("/me/debtAccount")
+        tok = [x for x in calls if x[1].endswith("/oauth2/token")]
+        self.assertEqual(len(tok), 1)  # токен берётся один раз и живёт час
+        self.assertEqual(tok[0][0], "POST")
+        self.assertEqual(tok[0][3]["grant_type"], "client_credentials")
+        self.assertEqual(calls[1][2], {"Authorization": "Bearer TOK"})
+        self.assertNotIn("/auth/time", " ".join(x[1] for x in calls))
+
     def test_text_cache_errors_and_setup(self):
         cfg = {"billing": {"hetzner_token": "t", "ovh": {"app_key": "a", "app_secret": "s", "consumer_key": "c"}}}
         n = {"h": 0}

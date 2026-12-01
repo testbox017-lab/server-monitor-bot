@@ -1481,6 +1481,10 @@ UK = {
         '💰 Оплата серверів',
     '🔑 Как подключить':
         '🔑 Як підключити',
+    'Если страница не пускает (так бывает с новыми аккаунтами OVH), подойдёт сервисный аккаунт: вместо трёх ключей <code>client_id</code> и <code>client_secret</code>, как его создать — в README, раздел «Оплата серверов».':
+        'Якщо сторінка не пускає (так буває з новими акаунтами OVH), підійде сервісний акаунт: замість трьох ключів <code>client_id</code> і <code>client_secret</code>, як його створити — у README, розділ «Оплата серверів».',
+    'OVH не выдал токен сервисного аккаунта':
+        'OVH не видав токен сервісного акаунта',
 }
 
 EN = {
@@ -2961,4 +2965,8 @@ EN = {
         '💰 Server billing',
     '🔑 Как подключить':
         '🔑 How to connect',
+    'Если страница не пускает (так бывает с новыми аккаунтами OVH), подойдёт сервисный аккаунт: вместо трёх ключей <code>client_id</code> и <code>client_secret</code>, как его создать — в README, раздел «Оплата серверов».':
+        'If the page will not let you in (this happens with new OVH accounts), use a service account instead: <code>client_id</code> and <code>client_secret</code> instead of the three keys; how to create one is in the README, section "Server billing".',
+    'OVH не выдал токен сервисного аккаунта':
+        'OVH did not issue a service account token',
 }

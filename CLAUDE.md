@@ -91,7 +91,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 289 тестов, ~30 с
+python -m unittest discover tests      # сейчас 290 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -147,7 +147,8 @@ python -m unittest discover tests      # сейчас 289 тестов, ~30 с
   — не авария (PR #40).
 - Служба посреди перезапуска — не падение: переходные состояния перепроверяются (PR #32).
 - **Оплата — только чтение и прямо с главного сервера** (не через агента): токен Hetzner Cloud с правами Read,
-  ключи OVH с правами только GET (`/me`, `/vps`, `/services`). Ключи в `config.yaml` → `billing`, из Telegram не
+  ключи OVH с правами только GET (`/me`, `/vps`, `/services`) или сервисный аккаунт OVH (OAuth2 client credentials,
+  `client_id`/`client_secret`, IAM-политика только на чтение) — старая страница createToken не пускает новые аккаунты. Ключи в `config.yaml` → `billing`, из Telegram не
   меняются. В Hetzner Cloud API нет счетов — «с начала месяца» считается по почасовой цене с потолком месячной.
 - Вход по SSH с IP GitHub Actions ключом деплоя (`deploy_keys`) после мержа в weather-bot/alerts_bot — ожидаем,
   это «🚀 Деплой», а не взлом.

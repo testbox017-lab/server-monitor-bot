@@ -121,9 +121,17 @@ Telegram-бот следит за CPU, RAM, swap, дисками, темпера
 
 Ключи нужны **только на чтение**, бот ничего не оплачивает и не меняет. `/billing setup` показывает инструкцию.
 - Hetzner: Cloud Console → проект → Security → API tokens → Generate API token, права **Read**.
-- OVH: откройте `https://eu.api.ovh.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`,
+- OVH: откройте `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`,
   войдите, Validity — Unlimited. Права уже заполнены (только GET). Страница выдаст Application key,
   Application secret и Consumer key.
+- OVH, если эта страница не принимает почту и пароль (бывает с новыми аккаунтами) — **сервисный аккаунт**:
+  1. Откройте API-консоль `https://eu.api.ovh.com/console/` (вход как в панель), найдите
+     `POST /me/api/oauth2/client` и выполните с телом
+     `{"callbackUrls": [], "flow": "CLIENT_CREDENTIALS", "name": "monitor-bot", "description": "billing read-only"}`.
+     Ответ: `clientId` и `clientSecret` (секрет показывается один раз — сохраните).
+  2. Панель OVH → Identity and Access Management → Policies → Create a policy: идентичность — сервисный аккаунт
+     `monitor-bot`; типы продуктов — VPS и Account (ваш VPS и ваш аккаунт); действия — **только чтение (Read)**.
+  3. В `config.yaml` вместо трёх ключей: `client_id` и `client_secret`.
 
 ```yaml
 billing:
@@ -133,6 +141,9 @@ billing:
     app_key: "…"
     app_secret: "…"
     consumer_key: "…"
+    # или сервисный аккаунт вместо трёх ключей выше:
+    # client_id: "…"
+    # client_secret: "…"
 ```
 После правки `config.yaml` перезапустите бота. Ответ API запоминается на 30 минут, «🔄 Обновить» спрашивает заново.
 Можно подключить только один из провайдеров.

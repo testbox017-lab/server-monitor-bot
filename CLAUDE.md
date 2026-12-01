@@ -89,6 +89,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/monitor-agent` | **Агент второго сервера** (stdlib, root): `status`, действия, `pull-stream` |
 | `deploy/monitor-bot.service`, `deploy/sudoers-monitor-bot` | systemd-юнит и sudoers |
 | `deploy/allowed-services`, `deploy/backup-watch` | Примеры файлов для `/etc/monitor-bot/` |
+| `deploy/bankinfo-bot-backup`, `deploy/bankinfo-bot-backup.cron` | Ежедневная копия базы `BankInfo_bot` (`pg_dump`, 14 копий, 03:40 UTC); ставится вручную |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
 | `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
@@ -215,7 +216,8 @@ python -m unittest discover tests      # сейчас 293 теста, ~30 с
   `apt-get -s -f install` их достаточно донастроить, ничего не удаляя; Docker может перезапуститься вместе
   с контейнерами. Обычное обновление пакетов (`apt-get -s upgrade`) тоже донастроит их, поэтому сначала это,
   потом `/updates`. Делать только с согласия пользователя.
-- **Резервная копия базы `BankInfo_bot`**: `pg_dump` по расписанию, папка копий — в `/etc/monitor-bot/backup-watch`
+- **Резервная копия базы `BankInfo_bot`**: скрипт и cron готовы (`deploy/bankinfo-bot-backup*`), на сервер не
+  поставлены. При установке добавить `/var/backups/bankinfo_bot 26` в `/etc/monitor-bot/backup-watch`
   (тогда бот следит за свежестью, а ПК забирает копии через `pull-stream`). Ставить только с согласия пользователя.
 - **1 декабря 2026**: удалить на Hetzner архив `/root/migrated-to-ovh-2026-11-23.tgz` (только с согласия пользователя).
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

@@ -101,6 +101,9 @@ class BillingTest(unittest.TestCase):
                                         "info": {"expiration": "2027-11-23", "renew": {"automatic": True}}}]}
         no_period["vps"][0]["service"] = {"billing": {"pricing": {"price": {"text": "$8.50 USD"}}}}
         self.assertIn("оплата раз в год ≈ $102.00 USD", "\n".join(billing.ovh_text(no_period, NOW, TODAY)))
+        monthly_field = {**yearly, "vps": [{**yearly["vps"][0],
+                                            "info": {"expiration": "2027-11-23", "renew": {"automatic": True, "period": 1}}}]}
+        self.assertIn("оплата раз в год ≈ 102.00 $", "\n".join(billing.ovh_text(monthly_field, NOW, TODAY)))
         self.assertNotIn("раз в год", "\n".join(billing.ovh_text(OVH, NOW, TODAY)))  # помесячно — как было
 
         cfg = {"billing": {"ovh": {"app_key": "a", "app_secret": "s", "consumer_key": "c"}}}

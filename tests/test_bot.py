@@ -4342,6 +4342,31 @@ class ReportBotTest(unittest.TestCase):
         asyncio.run(b.cmd_report(upd, ctx))
         self.assertIn("ещё не наступила", upd.effective_message.reply_text.await_args.args[0])
 
+    def test_billing_button_and_command(self):
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        cbs = [x.callback_data for row in b.status_kb().inline_keyboard for x in row]
+        self.assertIn("bill:new", cbs)
+        q, upd = press("bill:new")  # ключей нет — инструкция, в сеть не ходим
+        self.assertIn("API tokens", upd.effective_message.reply_text.await_args.args[0])
+        with mock.patch.object(b.BILL, "text", return_value="💰 цена") as t:
+            q, upd = press("bill:r")
+            self.assertTrue(t.call_args.args[2])  # «Обновить» — мимо кэша
+            self.assertEqual(q.edit_message_text.await_args.args[0], "💰 цена")
+            upd = mock.MagicMock()
+            upd.effective_chat.id = 42
+            upd.effective_chat.type = "private"
+            upd.effective_message.text = "💰 Billing"
+            upd.effective_message.reply_text = mock.AsyncMock()
+            asyncio.run(b.on_text(upd, mock.MagicMock()))
+            self.assertEqual(upd.effective_message.reply_text.await_args.args[0], "💰 цена")
+        ctx = mock.MagicMock()
+        ctx.args = ["setup"]
+        asyncio.run(b.cmd_billing(upd, ctx))
+        self.assertIn("createToken", upd.effective_message.reply_text.await_args.args[0])
+        q, upd = press("bill:setup")
+        self.assertIn("config.yaml", upd.effective_message.reply_text.await_args.args[0])
+
     def test_report_job_and_text_button(self):
         b = self.bot
         with mock.patch.object(b.report, "record") as rec:

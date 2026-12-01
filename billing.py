@@ -1,0 +1,391 @@
+"""Оплата серверов: тариф, цена в месяц, сколько набежало, дата следующего списания (кнопка «💰 Оплата», /billing).
+
+Hetzner Cloud API (токен проекта только на чтение) и OVH API (ключи приложения с правами только GET).
+Ключи лежат в config.yaml, раздел billing, и из Telegram не меняются. Бот только читает: ничего не оплачивает
+и не меняет. Ответ кэшируется на CACHE_SEC, чтобы не дёргать API на каждое нажатие.
+
+У Hetzner Cloud API нет счетов, поэтому сумма «с начала месяца» считается по почасовой цене (так Hetzner и
+списывает: почасово, но не больше месячной цены), а счёт приходит в начале следующего месяца.
+У OVH есть срок продления услуги и выставленные счета: показываем дату списания и последний счёт.
+"""
+from __future__ import annotations
+
+import calendar
+import datetime as dt
+import hashlib
+import html
+import json
+import math
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from i18n import _
+
+HETZNER_API = "https://api.hetzner.cloud/v1"
+OVH_ENDPOINTS = {"ovh-eu": "https://eu.api.ovh.com/1.0", "ovh-ca": "https://ca.api.ovh.com/1.0",
+                 "ovh-us": "https://api.us.ovhcloud.com/1.0"}
+OVH_TOKEN_PAGE = {"ovh-eu": "https://eu.api.ovh.com/createToken/", "ovh-ca": "https://ca.api.ovh.com/createToken/",
+                  "ovh-us": "https://api.us.ovhcloud.com/createToken/"}
+OVH_RIGHTS = ("GET=/me", "GET=/me/*", "GET=/vps", "GET=/vps/*", "GET=/services/*")
+CACHE_SEC = 1800
+TIMEOUT = 15
+CURRENCY = {"EUR": "€", "USD": "$", "GBP": "£"}
+
+
+class ApiError(Exception):
+    """Ошибка API, текст уже для человека (без токенов и ключей)."""
+
+
+def http_json(method: str, url: str, headers: dict, timeout: int = TIMEOUT):
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "monitor-bot", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise ApiError(_('ключ не принят или у него нет прав (HTTP {status})', status=e.code)) from None
+        raise ApiError(_('API ответил ошибкой HTTP {status}', status=e.code)) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ApiError(_('нет связи с API: {e}', e=getattr(e, "reason", e))) from None
+    except ValueError:
+        raise ApiError(_('API прислал непонятный ответ')) from None
+
+
+def num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def money(v: float, cur: str) -> str:
+    sign = CURRENCY.get(cur or "", cur or "")
+    return f"{v:.2f} {sign}".strip()
+
+
+def fmt_date(d: dt.date | None) -> str:
+    return d.strftime("%d.%m.%Y") if d else "—"
+
+
+def parse_date(s) -> dt.date | None:
+    if not s:
+        return None
+    try:
+        return dt.date.fromisoformat(str(s)[:10])
+    except ValueError:
+        return None
+
+
+def gb(n) -> str:
+    n = num(n)
+    if n >= 1e12:
+        return _('{v:.1f} ТБ', v=n / 1e12)
+    return _('{v:.1f} ГБ', v=n / 1e9)
+
+
+# ---------- Hetzner Cloud ----------
+
+def _price(prices: list, location: str | None, kind: str) -> float:
+    """Цена с НДС (gross) для локации; если локации нет в списке — первая."""
+    for p in prices or []:
+        if p.get("location") == location:
+            return num((p.get(kind) or {}).get("gross"))
+    return num(((prices or [{}])[0].get(kind) or {}).get("gross")) if prices else 0.0
+
+
+def _location(obj: dict) -> str | None:
+    """С июля 2026 у серверов и Primary IP поле location, раньше было datacenter.location."""
+    loc = obj.get("location") or (obj.get("datacenter") or {}).get("location") or {}
+    return loc.get("name") if isinstance(loc, dict) else loc
+
+
+def hetzner_fetch(token: str, get=None) -> dict:
+    """Серверы проекта, Primary IP, тома и цены. get(path) -> dict подменяется в тестах."""
+    if get is None:
+        def get(path):
+            return http_json("GET", f"{HETZNER_API}/{path}", {"Authorization": f"Bearer {token}"})
+    return {"servers": get("servers?per_page=50").get("servers") or [],
+            "primary_ips": get("primary_ips?per_page=50").get("primary_ips") or [],
+            "volumes": get("volumes?per_page=50").get("volumes") or [],
+            "pricing": get("pricing").get("pricing") or {}}
+
+
+def month_hours(now: float, created: str | None) -> tuple[int, int]:
+    """(часов с начала месяца или с создания сервера, часов в месяце) по UTC — так считает Hetzner."""
+    t = dt.datetime.fromtimestamp(now, dt.timezone.utc)
+    start = t.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    try:
+        c = dt.datetime.fromisoformat(str(created).replace("Z", "+00:00")) if created else None
+    except ValueError:
+        c = None
+    if c and c.tzinfo and c > start:
+        start = c
+    days = calendar.monthrange(t.year, t.month)[1]
+    return max(1, math.ceil((t - start).total_seconds() / 3600)), days * 24
+
+
+def hetzner_summary(data: dict, now: float) -> list[dict]:
+    pr = data.get("pricing") or {}
+    cur = pr.get("currency") or "EUR"
+    backup_pct = num((pr.get("server_backup") or {}).get("percentage")) / 100
+    ip_prices = {p.get("type"): p.get("prices") or [] for p in pr.get("primary_ips") or []}
+    vol_gb = num(((pr.get("volume") or {}).get("price_per_gb_month") or {}).get("gross"))
+    out = []
+    for s in data.get("servers") or []:
+        st = s.get("server_type") or {}
+        loc = _location(s)
+        monthly = _price(st.get("prices"), loc, "price_monthly")
+        hourly = _price(st.get("prices"), loc, "price_hourly")
+        ips = [ip for ip in data.get("primary_ips") or []
+               if ip.get("assignee_id") == s.get("id") and ip.get("assignee_type") in ("server", None)]
+        if not ips:  # assignee_type может быть "unassigned" у свободных; ищем и по public_net
+            ids = {(s.get("public_net") or {}).get(k, {}).get("id") for k in ("ipv4", "ipv6")
+                   if isinstance((s.get("public_net") or {}).get(k), dict)}
+            ips = [ip for ip in data.get("primary_ips") or [] if ip.get("id") in ids - {None}]
+        ip_m = sum(_price(ip_prices.get(ip.get("type")), _location(ip) or loc, "price_monthly") for ip in ips)
+        ip_h = sum(_price(ip_prices.get(ip.get("type")), _location(ip) or loc, "price_hourly") for ip in ips)
+        backups_on = bool(s.get("backup_window"))
+        bk_m, bk_h = (monthly * backup_pct, hourly * backup_pct) if backups_on else (0.0, 0.0)
+        vols = [v for v in data.get("volumes") or [] if v.get("server") == s.get("id")]
+        vol_m = sum(num(v.get("size")) * vol_gb for v in vols)
+        hours, hours_month = month_hours(now, s.get("created"))
+        total_m = monthly + ip_m + bk_m + vol_m
+        total_h = hourly + ip_h + bk_h + (vol_m / hours_month if hours_month else 0)
+        out.append({
+            "name": s.get("name") or str(s.get("id")), "type": (st.get("name") or "").upper(),
+            "cores": st.get("cores"), "memory": st.get("memory"), "disk": st.get("disk"), "location": loc,
+            "currency": cur, "server": monthly, "ipv4": ip_m, "backups": bk_m, "volumes": vol_m,
+            "monthly": total_m, "so_far": min(total_m, total_h * hours), "hours": hours,
+            "traffic_out": s.get("outgoing_traffic"), "traffic_incl": s.get("included_traffic"),
+        })
+    return out
+
+
+def next_month_first(now: float) -> dt.date:
+    d = dt.datetime.fromtimestamp(now, dt.timezone.utc).date()
+    return dt.date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+
+
+def hetzner_text(items: list[dict], now: float) -> list[str]:
+    if not items:
+        return [_('<b>Hetzner</b>: в проекте токена нет серверов')]
+    lines = []
+    for x in items:
+        cur = x["currency"]
+        spec = ", ".join(v for v in (
+            _('{n} vCPU', n=x['cores']) if x.get("cores") else "",
+            _('{n:g} ГБ RAM', n=num(x['memory'])) if x.get("memory") else "",
+            _('{n} ГБ диск', n=x['disk']) if x.get("disk") else "",
+            x.get("location") or "") if v)
+        parts = [_('сервер {v}', v=f"{x['server']:.2f}")]
+        if x["ipv4"]:
+            parts.append(_('IP {v}', v=f"{x['ipv4']:.2f}"))
+        if x["backups"]:
+            parts.append(_('бэкапы {v}', v=f"{x['backups']:.2f}"))
+        if x["volumes"]:
+            parts.append(_('диски {v}', v=f"{x['volumes']:.2f}"))
+        lines += [f"<b>Hetzner</b> · {html.escape(x['name'])}",
+                  _('Тариф: {t} ({spec})', t=html.escape(x['type']), spec=html.escape(spec)),
+                  _('Цена: {m} в месяц', m=money(x['monthly'], cur))
+                  + (f" ({', '.join(parts)})" if len(parts) > 1 else ""),
+                  _('С начала месяца: {v} ({h} ч)', v=money(x['so_far'], cur), h=x['hours']),
+                  _('Счёт за месяц Hetzner выставит в начале следующего, ≈ {d}', d=fmt_date(next_month_first(now)))]
+        if x.get("traffic_incl"):
+            lines.append(_('Трафик наружу: {used} из {incl}', used=gb(x.get('traffic_out')), incl=gb(x['traffic_incl'])))
+        lines.append("")
+    return lines
+
+
+# ---------- OVH ----------
+
+class Ovh:
+    """Мини-клиент OVH API с подписью запросов (как в официальной библиотеке python-ovh)."""
+
+    def __init__(self, conf: dict, http=http_json):
+        self.base = OVH_ENDPOINTS.get(conf.get("endpoint") or "ovh-eu")
+        if not self.base:
+            raise ApiError(_('неизвестный endpoint OVH: {e}', e=conf.get("endpoint")))
+        self.ak, self.as_, self.ck = (str(conf.get(k) or "") for k in ("app_key", "app_secret", "consumer_key"))
+        self.http = http
+        self.delta: int | None = None
+
+    def sign(self, method: str, url: str, body: str, ts: int) -> str:
+        raw = "+".join([self.as_, self.ck, method, url, body, str(ts)])
+        return "$1$" + hashlib.sha1(raw.encode()).hexdigest()
+
+    def get(self, path: str, params: dict | None = None):
+        if self.delta is None:  # подпись проверяет время, поэтому сверяем часы с OVH
+            self.delta = int(self.http("GET", f"{self.base}/auth/time", {})) - int(time.time())
+        url = f"{self.base}{path}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+        ts = int(time.time()) + self.delta
+        return self.http("GET", url, {"X-Ovh-Application": self.ak, "X-Ovh-Consumer": self.ck,
+                                      "X-Ovh-Timestamp": str(ts), "X-Ovh-Signature": self.sign("GET", url, "", ts)})
+
+
+def ovh_fetch(client: Ovh, now: float) -> dict:
+    vps = []
+    for name in client.get("/vps") or []:
+        q = urllib.parse.quote(str(name), safe="")
+        info = client.get(f"/vps/{q}/serviceInfos") or {}
+        item = {"name": name, "info": info, "vps": {}, "service": {}}
+        try:
+            item["vps"] = client.get(f"/vps/{q}") or {}
+        except ApiError:
+            pass
+        if info.get("serviceId"):
+            try:
+                item["service"] = client.get(f"/services/{int(info['serviceId'])}") or {}
+            except ApiError:  # нет права GET /services/* — покажем то, что есть
+                pass
+        vps.append(item)
+    bills = []
+    try:
+        since = (dt.datetime.fromtimestamp(now, dt.timezone.utc) - dt.timedelta(days=100)).date().isoformat()
+        ids = client.get("/me/bill", {"date.from": since}) or []
+        for bid in sorted(ids, reverse=True)[:3]:
+            bills.append(client.get(f"/me/bill/{urllib.parse.quote(str(bid), safe='')}") or {})
+    except ApiError:
+        pass
+    debt = None
+    try:
+        debt = client.get("/me/debtAccount")
+    except ApiError:
+        pass
+    return {"vps": vps, "bills": bills, "debt": debt}
+
+
+def _price_text(p) -> str | None:
+    if isinstance(p, dict):
+        if p.get("text"):
+            return str(p["text"])
+        if p.get("value") is not None:
+            return money(num(p["value"]), p.get("currencyCode") or "")
+    return None
+
+
+def period_text(iso: str | None) -> str:
+    """P1M → «в месяц», P12M/P1Y → «в год», остальное как есть."""
+    if iso in (None, "", "P1M"):
+        return _('в месяц')
+    if iso in ("P1Y", "P12M"):
+        return _('в год')
+    return _('за период {p}', p=iso)
+
+
+def ovh_text(data: dict, now: float, today: dt.date) -> list[str]:
+    lines = []
+    if not data.get("vps"):
+        lines += [_('<b>OVH</b>: у аккаунта нет VPS'), ""]
+    for v in data.get("vps") or []:
+        info, svc, model = v["info"], v["service"], (v["vps"].get("model") or {})
+        billing = svc.get("billing") or {}
+        plan = (billing.get("plan") or {}).get("invoiceName") or model.get("offer") or model.get("name") or ""
+        lines.append(f"<b>OVH</b> · {html.escape(str(v['vps'].get('displayName') or v['name']))}")
+        if plan:
+            spec = ", ".join(x for x in (_('{n} vCPU', n=model['vcore']) if model.get("vcore") else "",
+                                         _('{n:g} ГБ RAM', n=num(model['memory']) / 1024) if model.get("memory") else "",
+                                         _('{n} ГБ диск', n=model['disk']) if model.get("disk") else "") if x)
+            lines.append(_('Тариф: {t}', t=html.escape(str(plan))) + (f" ({spec})" if spec else ""))
+        pricing = billing.get("pricing") or {}
+        price = _price_text(pricing.get("price"))
+        if price:
+            lines.append(_('Цена: {p} {per}', p=html.escape(price), per=period_text(pricing.get("duration"))))
+        nxt = parse_date(billing.get("nextBillingDate") or (billing.get("renew") or {}).get("current", {}).get("nextDate")
+                         or info.get("expiration"))
+        if nxt:
+            left = (nxt - today).days
+            lines.append(_('Следующее списание: {d} (через {n} дн.)', d=fmt_date(nxt), n=max(0, left)))
+        mode = ((billing.get("renew") or {}).get("current") or {}).get("mode")
+        auto = (info.get("renew") or {}).get("automatic") if mode is None else mode == "automatic"
+        if auto is True:
+            lines.append(_('Автопродление: ✅ включено'))
+        elif auto is False:
+            exp = parse_date(info.get("expiration") or billing.get("expirationDate"))
+            lines.append(_('⚠️ Автопродление выключено: услуга закончится {d}, если не оплатить вручную',
+                           d=fmt_date(exp)))
+        lines.append("")
+    bills = sorted((b for b in data.get("bills") or [] if b.get("date")), key=lambda b: b["date"], reverse=True)
+    if bills:
+        b = bills[0]
+        amount = _price_text(b.get("priceWithTax")) or "?"
+        lines.append(_('Последний счёт OVH: {d} — {a}', d=fmt_date(parse_date(b["date"])), a=html.escape(amount)))
+    debt = data.get("debt") or {}
+    due = (debt.get("dueAmount") or {}) if isinstance(debt, dict) else {}
+    if num(due.get("value")) > 0:
+        lines.append(_('❗ Долг OVH: {a}', a=html.escape(_price_text(due) or "?")))
+    if lines and lines[-1] != "":
+        lines.append("")
+    return lines
+
+
+# ---------- Вместе ----------
+
+def configured(cfg: dict) -> dict:
+    """Что настроено: {"hetzner": token|None, "ovh": dict|None}."""
+    b = cfg.get("billing") or {}
+    tok = str(b.get("hetzner_token") or "").strip()
+    o = b.get("ovh") or {}
+    has_ovh = all(str(o.get(k) or "").strip() for k in ("app_key", "app_secret", "consumer_key"))
+    return {"hetzner": tok or None, "ovh": o if has_ovh else None}
+
+
+def ovh_token_url(endpoint: str | None = None) -> str:
+    return OVH_TOKEN_PAGE.get(endpoint or "ovh-eu", OVH_TOKEN_PAGE["ovh-eu"]) + "?" + "&".join(OVH_RIGHTS)
+
+
+def setup_text(cfg: dict) -> str:
+    c = configured(cfg)
+    lines = [_('💰 <b>Оплата серверов</b>'),
+             _('Бот может показывать тариф, цену в месяц и дату следующего списания. Для этого нужны ключи '
+               'API только на чтение: бот ничего не оплачивает и не меняет.'), ""]
+    if not c["hetzner"]:
+        lines += [_('<b>Hetzner</b>: Cloud Console → ваш проект → Security → API tokens → Generate API token, '
+                    'права <b>Read</b>. Токен вписать в config.yaml:'),
+                  "<code>billing:\n  hetzner_token: \"…\"</code>", ""]
+    if not c["ovh"]:
+        lines += [_('<b>OVH</b>: откройте ссылку, войдите в аккаунт OVH, срок (Validity) — Unlimited, права уже '
+                    'заполнены (только GET). Полученные три ключа вписать в config.yaml:'),
+                  f"<a href=\"{html.escape(ovh_token_url())}\">{_('создать ключи OVH')}</a>",
+                  "<code>billing:\n  ovh:\n    endpoint: ovh-eu\n    app_key: \"…\"\n    app_secret: \"…\"\n"
+                  "    consumer_key: \"…\"</code>", ""]
+    lines.append(_('После правки config.yaml: <code>sudo systemctl restart monitor-bot</code>'))
+    return "\n".join(lines)
+
+
+class Billing:
+    """Собирает текст и помнит его CACHE_SEC секунд."""
+
+    def __init__(self, hetzner=hetzner_fetch, ovh=None):
+        self.hetzner = hetzner
+        self.ovh = ovh or (lambda conf, now: ovh_fetch(Ovh(conf), now))
+        self.cache: tuple[float, str] | None = None
+
+    def text(self, cfg: dict, today: dt.date, force: bool = False, now: float | None = None, tz=None) -> str:
+        now = now or time.time()
+        if not force and self.cache and now - self.cache[0] < CACHE_SEC:
+            return self.cache[1]
+        c = configured(cfg)
+        if not c["hetzner"] and not c["ovh"]:
+            return setup_text(cfg)
+        lines = [_('💰 <b>Оплата серверов</b>'), ""]
+        if c["hetzner"]:
+            try:
+                lines += hetzner_text(hetzner_summary(self.hetzner(c["hetzner"]), now), now)
+            except ApiError as e:
+                lines += [_('<b>Hetzner</b>: не удалось узнать: {e}', e=html.escape(str(e))), ""]
+        if c["ovh"]:
+            try:
+                lines += ovh_text(self.ovh(c["ovh"], now), now, today)
+            except ApiError as e:
+                lines += [_('<b>OVH</b>: не удалось узнать: {e}', e=html.escape(str(e))), ""]
+        missing = [n for n in ("hetzner", "ovh") if not c[n]]
+        if missing:
+            lines.append(_('Не настроено: {names} — как подключить: /billing setup',
+                           names=", ".join(n.capitalize() if n == "hetzner" else n.upper() for n in missing)))
+        lines.append(_('Hetzner: цены с НДС по данным API. OVH: цена тарифа из API, последний счёт — с НДС. Обновлено {t}',
+                       t=dt.datetime.fromtimestamp(now, tz).strftime("%H:%M")))
+        text = "\n".join(lines).strip()
+        self.cache = (now, text)
+        return text

@@ -8,7 +8,7 @@ Python 3, python-telegram-bot 22, psutil, SQLite, matplotlib. Interface in Russi
 
 ## Controls
 
-A persistent keyboard at the bottom of the chat: **Status**, **Processes**, **Services**, **Alerts**, **Settings**. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
+A persistent keyboard at the bottom of the chat: **Status**, **Processes**, **Services**, **Alerts**, **Report**, **Billing**, **Settings**. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
 
 The **Settings** menu (saved to `settings.json`, previous version in `settings.json.bak`):
 - CPU / RAM / disk thresholds (±5%) and how long a breach must last (1 / 5 / 15 min);
@@ -23,7 +23,7 @@ The **Settings** menu (saved to `settings.json`, previous version in `settings.j
 
 **🐳 Docker** in settings: watch all containers automatically, alert on errors in container logs.
 
-Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
+Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/billing`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
 
 ## Language
 
@@ -63,6 +63,26 @@ Once a minute the bot writes CPU, RAM, disk usage and network counters to `metri
 The **📋 Report** button at the bottom of the chat, or `/report` in the command menu. Periods: last 24 hours, last week, last month, yesterday, or any date from the calendar ("📅 For a date…"); also `/report 25.11`, `/report 2026-11-25`, `/report week`. **Daily on a schedule:** "📋 Report → ⏰ Send every day…" (or "Settings → 📋 Summaries and report"): 08:00, 09:00, 20:00, or your own time: press "✏️ Custom time" and send it as a message (`07:45`), or use `/report time 07:45`; turn it off with `/report time off`. The time follows the `tz` time zone (Kyiv by default). If the time falls within quiet hours, the report arrives silently. In `config.yaml` this is `daily_report: "08:30"`. You get one message per server (this one and every server in `remote_servers`): uptime and reboots; CPU, load average, RAM (average and peak with time), disk, traffic; incidents and downtime, failed systemd units; containers with failure restarts, deploys, log errors and network errors; SSH logins, failed attempts, autoban and fail2ban, IPs blocked now; clock (NTP), package updates and reboot needed, backup and PC copy freshness; and a short "👀 Needs attention" list.
 
 For past dates the bot saves a state snapshot every hour (services, containers, updates, backups, bans, clock, failed login counter) and daily metric totals in `metrics.db`: every snapshot for 14 days, then one per day, 400 days in total. Per-minute metrics are kept for 32 days. A report for a date before this version was installed only has metrics and the incident log.
+
+## Server billing
+The **💰 Billing** button at the bottom of the chat (also under "Status") or `/billing`. For each server the bot shows the plan, the monthly price and the next charge:
+- **Hetzner** (Hetzner Cloud API): plan, location, monthly price with VAT (server, IPv4, backups, volumes), the amount so far this month at the hourly price (capped at the monthly price), outgoing traffic out of the included amount. The Cloud API has no invoices: Hetzner bills a month at the start of the next one.
+- **OVH** (OVH API): VPS plan, price, next charge date and days left, whether auto-renewal is on (a warning if it is off), the last invoice with VAT, and any amount due.
+
+The keys are **read-only**: the bot pays for nothing and changes nothing. `/billing setup` shows the steps.
+- Hetzner: Cloud Console → project → Security → API tokens → Generate API token, permission **Read**.
+- OVH: open `https://eu.api.ovh.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`, sign in, Validity: Unlimited. The rights are pre-filled (GET only). The page gives you the Application key, Application secret and Consumer key.
+
+```yaml
+billing:
+  hetzner_token: "…"          # Hetzner Cloud project token with Read permission
+  ovh:
+    endpoint: ovh-eu          # ovh-eu, ovh-ca or ovh-us
+    app_key: "…"
+    app_secret: "…"
+    consumer_key: "…"
+```
+Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes; "🔄 Refresh" asks again. You can connect just one of the providers.
 
 ## Other servers
 

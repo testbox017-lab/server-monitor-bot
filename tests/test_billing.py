@@ -117,6 +117,29 @@ class BillingTest(unittest.TestCase):
         yearly["vps"][0]["info"]["renew"]["automatic"] = False
         self.assertIn("автопродление выключено", b.reminders(cfg, dt.date(2027, 11, 16))[0])
 
+    def test_ovh_balance(self):
+        with_money = {**OVH, "balances": [{"name": "P", "type": "PREPAID_ACCOUNT", "amount": {"value": 12.5, "text": "$12.50"}},
+                                          {"name": "V", "type": "VOUCHER", "amount": {"value": 0, "text": "$0.00"}}]}
+        text = "\n".join(billing.ovh_text(with_money, NOW, TODAY))
+        self.assertIn("Остаток на счёте OVH: $12.50 (предоплата)", text)
+        self.assertNotIn("ваучер", text)
+        self.assertIn("Остаток на счёте OVH: 0", "\n".join(billing.ovh_text({**OVH, "balances": []}, NOW, TODAY)))
+        self.assertNotIn("Остаток", "\n".join(billing.ovh_text(OVH, NOW, TODAY)))  # API не ответил — молчим
+
+        def http(method, url, headers):
+            if url.endswith("/auth/time"):
+                return 1_800_000_000
+            if url.endswith("/me/credit/balance"):
+                return ["PREPAID_ACCOUNT"]
+            if "/me/credit/balance/" in url:
+                return {"type": "PREPAID_ACCOUNT", "amount": {"value": 3, "text": "$3.00"}}
+            if url.endswith("/me/ovhAccount"):
+                raise billing.ApiError("нет")
+            return []
+        c = billing.Ovh({"app_key": "a", "app_secret": "s", "consumer_key": "c"}, http=http)
+        self.assertEqual(billing.ovh_balances(c), [{"name": "PREPAID_ACCOUNT", "type": "PREPAID_ACCOUNT",
+                                                     "amount": {"value": 3, "text": "$3.00"}}])
+
     def test_ovh_signature_and_requests(self):
         calls = []
 

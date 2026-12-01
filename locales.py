@@ -1485,6 +1485,14 @@ UK = {
         'Якщо сторінка не пускає (так буває з новими акаунтами OVH), підійде сервісний акаунт: замість трьох ключів <code>client_id</code> і <code>client_secret</code>, як його створити — у README, розділ «Оплата серверів».',
     'OVH не выдал токен сервисного аккаунта':
         'OVH не видав токен сервісного акаунта',
+    ', оплата раз в год ≈ {a}':
+        ', оплата раз на рік ≈ {a}',
+    ', оплата раз в {n} мес. ≈ {a}':
+        ', оплата раз на {n} міс. ≈ {a}',
+    '⚠️ <b>OVH</b>: через {n} дн. ({d}) закончится оплаченный срок {name}, автопродление выключено — оплатите вручную ≈ {a}':
+        '⚠️ <b>OVH</b>: через {n} дн. ({d}) закінчиться оплачений термін {name}, автопродовження вимкнено — оплатіть вручну ≈ {a}',
+    '💰 <b>OVH</b>: через {n} дн. ({d}) спишет ≈ {a} за {name}. Проверьте, что на карте хватает денег.':
+        '💰 <b>OVH</b>: через {n} дн. ({d}) спише ≈ {a} за {name}. Перевірте, що на картці вистачає грошей.',
 }
 
 EN = {
@@ -2969,4 +2977,12 @@ EN = {
         'If the page will not let you in (this happens with new OVH accounts), use a service account instead: <code>client_id</code> and <code>client_secret</code> instead of the three keys; how to create one is in the README, section "Server billing".',
     'OVH не выдал токен сервисного аккаунта':
         'OVH did not issue a service account token',
+    ', оплата раз в год ≈ {a}':
+        ', billed once a year ≈ {a}',
+    ', оплата раз в {n} мес. ≈ {a}':
+        ', billed every {n} months ≈ {a}',
+    '⚠️ <b>OVH</b>: через {n} дн. ({d}) закончится оплаченный срок {name}, автопродление выключено — оплатите вручную ≈ {a}':
+        '⚠️ <b>OVH</b>: in {n} days ({d}) the paid period of {name} ends and auto-renewal is off. Pay manually ≈ {a}',
+    '💰 <b>OVH</b>: через {n} дн. ({d}) спишет ≈ {a} за {name}. Проверьте, что на карте хватает денег.':
+        '💰 <b>OVH</b>: in {n} days ({d}) it will charge ≈ {a} for {name}. Check that your card has enough money.',
 }

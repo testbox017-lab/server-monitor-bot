@@ -91,7 +91,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 290 тестов, ~30 с
+python -m unittest discover tests      # сейчас 292 теста, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -185,14 +185,16 @@ python -m unittest discover tests      # сейчас 290 тестов, ~30 с
   В тихие часы приходит без звука.
 - 2026-12-01 — `billing.py`: кнопка «💰 Оплата» (клавиатура, под «Статусом») и `/billing`, `/billing setup` —
   тариф, цена в месяц, набежало с начала месяца, дата списания/автопродление OVH, последний счёт и долг.
-  Помощник и агент не менялись. Ключи пользователь вписывает в `config.yaml` сам.
+  Помощник и агент не менялись. Ключи пользователь вписывает в `config.yaml` сам. PR #54, выложен 2026-12-01.
+  Аккаунт OVH пользователя — **канадский регион** (`endpoint: ovh-ca`, ссылки `ca.api.ovh.com`); VPS оплачен
+  на год. Затем: «оплата раз в год ≈ сумма» (`renew.period` или год между счётом и датой списания) и
+  напоминание `billing_remind_days` (по умолчанию за 7 и 1 день, задача `billing` в 10:00).
 
 ## Что осталось
 
 - **1 декабря 2026**: удалить на Hetzner архив `/root/migrated-to-ovh-2026-11-23.tgz` (только с согласия пользователя).
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`
   на серверах можно удалить после подтверждения пользователя (для кода бота есть кнопка «🧽 Удалить старые копии кода»).
-- Оплата: можно добавить алерт за N дней до окончания услуги OVH, если автопродление выключено.
 - Идеи из обсуждения 2026-11-27, ещё не взятые: устаревшие образы контейнеров; ужесточение `monitor-bot.service`
   (ProtectSystem и т.п.); разбить `bot.py` на модули.
 

@@ -4367,6 +4367,17 @@ class ReportBotTest(unittest.TestCase):
         q, upd = press("bill:setup")
         self.assertIn("config.yaml", upd.effective_message.reply_text.await_args.args[0])
 
+    def test_billing_remind_job(self):
+        b = self.bot
+        ctx = mock.MagicMock()
+        ctx.bot.send_message = mock.AsyncMock()
+        with mock.patch.object(b.BILL, "reminders", return_value=["💰 скоро"]) as r:
+            asyncio.run(b.billing_remind_job(ctx))
+            self.assertEqual(r.call_args.args[2], (7, 1))
+        self.assertEqual(ctx.bot.send_message.await_args.args[1], "💰 скоро")
+        with mock.patch.object(b.BILL, "reminders", side_effect=RuntimeError("нет связи")):
+            asyncio.run(b.billing_remind_job(ctx))  # ошибка API не роняет задачу
+
     def test_report_job_and_text_button(self):
         b = self.bot
         with mock.patch.object(b.report, "record") as rec:

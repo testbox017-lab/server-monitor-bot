@@ -1321,6 +1321,18 @@ async def cmd_billing(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await send(update, await billing_text(), billing_kb())
 
 
+async def billing_remind_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в день в 10:00: за 7 и за 1 день до списания OVH (billing_remind_days)."""
+    try:
+        days = tuple(int(d) for d in CFG.get("billing_remind_days") or ())
+        texts = await asyncio.to_thread(BILL.reminders, CFG, today_local(), days)
+    except Exception:  # API недоступен — напомним завтра (за 1 день), алерт не нужен
+        log.exception("Не удалось проверить даты оплаты")
+        return
+    for text in texts:
+        await broadcast(ctx.bot, text, billing_kb())
+
+
 async def handle_billing(update: Update, parts: list[str]) -> None:
     sub = parts[1] if len(parts) > 1 else ""
     if sub == "setup":
@@ -2314,12 +2326,14 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily"):
+    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
     jq.run_repeating(monitor_job, interval=interval, first=10, name="monitor")
     jq.run_repeating(report_job, interval=report.SNAP_EVERY, first=300, name="report")  # снимки для отчёта
+    if billing.configured(CFG)["ovh"] and CFG.get("billing_remind_days"):  # напоминание о списании OVH
+        jq.run_daily(billing_remind_job, time=dt.time(10, 0, tzinfo=checks.tz(CFG)), name="billing")
     if CFG.get("daily_summary"):
         h, m = map(int, CFG["daily_summary"].split(":"))
         jq.run_daily(summary_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="summary")

@@ -1,0 +1,3 @@
+# /etc/cron.d/bankinfo-bot-backup  (root:root, 644)
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+40 3 * * * root /usr/local/bin/bankinfo-bot-backup >> /var/log/bankinfo-bot-backup.log 2>&1

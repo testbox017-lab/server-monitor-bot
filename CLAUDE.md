@@ -43,11 +43,12 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
   `app`, healthcheck нет) и `bankinfo_bot-db-1` (healthcheck `pg_isready`), оба `restart: unless-stopped`.
   База в томе `bankinfo_bot_db-data`, порт 5432 на хост не опубликован, секреты в `.env` рядом с compose-файлом.
   Монитор видит оба контейнера через `containers_auto`, в `config.yaml` ничего добавлять не пришлось.
-  **Резервной копии базы пока нет** (см. «Что осталось»).
+  Копия базы — каждый день в 03:40 UTC (`/usr/local/bin/bankinfo-bot-backup`, `/etc/cron.d/bankinfo-bot-backup`),
+  хранятся 14 в `/var/backups/bankinfo_bot`, папка есть в `backup-watch`.
 - **Docker на Hetzner — из репозитория Docker** (`docker-ce`, `containerd.io`), с 2026-12-01 вместо пакетов Ubuntu
   (`docker.io`, `containerd`, `runc`). Службы по-прежнему `docker` и `containerd`, поэтому `services` и
   `allowed-services` не менялись, `docker-poll` помощника работает. `docker compose` — прежний
-  `docker-compose-v2` из Ubuntu. Установка не завершена, см. «Что осталось».
+  `docker-compose-v2` из Ubuntu; `docker-compose-plugin` не ставить: конфликт за один и тот же файл.
 - `monitor` **не в группе docker** (она равна root) и имеет sudo **только** на `/usr/local/sbin/monitor-bot-action`
   (`deploy/sudoers-monitor-bot`). Состоит в `systemd-journal` (чтение журнала sshd и служб).
 - Файлы помощника на сервере: `/etc/monitor-bot/allowed-services`, `/etc/monitor-bot/backup-watch`,
@@ -89,6 +90,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/monitor-agent` | **Агент второго сервера** (stdlib, root): `status`, действия, `pull-stream` |
 | `deploy/monitor-bot.service`, `deploy/sudoers-monitor-bot` | systemd-юнит и sudoers |
 | `deploy/allowed-services`, `deploy/backup-watch` | Примеры файлов для `/etc/monitor-bot/` |
+| `deploy/bankinfo-bot-backup`, `deploy/bankinfo-bot-backup.cron` | Ежедневная копия базы `BankInfo_bot` (`pg_dump`, 14 копий, 03:40 UTC); ставится вручную |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
 | `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
@@ -202,22 +204,15 @@ python -m unittest discover tests      # сейчас 293 теста, ~30 с
   PR #56 — годовая оплата по году между счётом и списанием (API OVH отдаёт period 1). Затем остаток на счёте OVH
   (`/me/credit/balance`, `/me/ovhAccount`, права те же `GET /me/*`); у Hetzner Cloud API баланса нет.
 - 2026-12-01 — изменения на Hetzner (сделаны не из этого проекта, здесь только описаны): запущен `BankInfo_bot`
-  с PostgreSQL, Docker заменён на `docker-ce` 29.10.1 (установка прервалась, см. «Что осталось»), через apt поставлены `git`, `python3-venv`, `python3-pip`
+  с PostgreSQL, Docker заменён на `docker-ce` 29.10.1 (установка прервалась), через apt поставлены `git`, `python3-venv`, `python3-pip`
   и `nano` с зависимостями. `hetzner-bot` в 11:04 UTC обновлён и перезапущен, тогда же записан его юнит (в нём
   `WatchdogSec=600`, `Restart=always`). Код монитора, помощник и агент этими изменениями не затронуты.
+- 2026-12-01 (после PR #59, с согласия пользователя): шесть пакетов docker-ce донастроены (`dpkg --configure -a`,
+  контейнеры не перезапускались), поставлен бэкап `BankInfo_bot` из PR #60 и сделана первая копия
+  (старый список — `backup-watch.bak-bankinfo`), архив переезда на OVH удалён.
 
 ## Что осталось
 
-- **Завершить установку docker-ce на Hetzner** (состояние на 2026-12-01): `docker-compose-plugin` не установился —
-  его файл `/usr/libexec/docker/cli-plugins/docker-compose` уже принадлежит `docker-compose-v2`. Из-за этого шесть
-  пакетов (`containerd.io`, `docker-ce`, `docker-ce-cli`, `docker-ce-rootless-extras`, `docker-buildx-plugin`,
-  `docker-model-plugin`) распакованы, но не настроены (`dpkg --audit`). Docker при этом работает. По симуляции
-  `apt-get -s -f install` их достаточно донастроить, ничего не удаляя; Docker может перезапуститься вместе
-  с контейнерами. Обычное обновление пакетов (`apt-get -s upgrade`) тоже донастроит их, поэтому сначала это,
-  потом `/updates`. Делать только с согласия пользователя.
-- **Резервная копия базы `BankInfo_bot`**: `pg_dump` по расписанию, папка копий — в `/etc/monitor-bot/backup-watch`
-  (тогда бот следит за свежестью, а ПК забирает копии через `pull-stream`). Ставить только с согласия пользователя.
-- **1 декабря 2026**: удалить на Hetzner архив `/root/migrated-to-ovh-2026-11-23.tgz` (только с согласия пользователя).
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`
   на серверах можно удалить после подтверждения пользователя (для кода бота есть кнопка «🧽 Удалить старые копии кода»).
 - Идеи из обсуждения 2026-11-27, ещё не взятые: устаревшие образы контейнеров; ужесточение `monitor-bot.service`

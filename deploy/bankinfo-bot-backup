@@ -1,0 +1,32 @@
+#!/bin/bash
+# /usr/local/bin/bankinfo-bot-backup  (root:root, 755)
+# Ежедневная копия базы BankInfo_bot: pg_dump из контейнера, проверка, хранение последних 14 копий.
+set -euo pipefail
+umask 077
+
+DIR="${BACKUP_DIR:-/var/backups/bankinfo_bot}"
+CONTAINER="${DB_CONTAINER:-bankinfo_bot-db-1}"
+KEEP=14
+
+install -d -m 700 "$DIR"
+# Недописанная копия лежит в подпапке: монитор и выгрузка на ПК видят только готовые файлы.
+tmp="$(mktemp -d "$DIR/.tmp.XXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+
+name="bankinfo-$(date -u +%Y-%m-%d_%H%M%S).sql.gz"
+docker exec "$CONTAINER" pg_dump -U bankinfo -d bankinfo | gzip > "$tmp/$name"
+gzip -t "$tmp/$name"
+# pg_dump пишет эту строку в конце только полной копии; после неё может идти \unrestrict.
+tail_text="$(gzip -dc "$tmp/$name" | tail -n 10)"
+if [[ "$tail_text" != *"PostgreSQL database dump complete"* ]]; then
+    echo "$(date -u +%FT%TZ) ошибка: копия неполная" >&2
+    exit 1
+fi
+mv -- "$tmp/$name" "$DIR/$name"
+
+# Имена содержат дату, поэтому сортировка по имени — это сортировка по времени.
+mapfile -t files < <(find "$DIR" -maxdepth 1 -type f -name 'bankinfo-*.sql.gz' | sort -r)
+for old in "${files[@]:KEEP}"; do
+    rm -f -- "$old"
+done
+echo "$(date -u +%FT%TZ) готово: $DIR/$name"

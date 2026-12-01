@@ -1,0 +1,181 @@
+"""Оплата серверов (billing.py): разбор ответов Hetzner Cloud API и OVH API. В сеть тесты не ходят."""
+import datetime as dt
+import hashlib
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import billing  # noqa: E402
+import i18n  # noqa: E402
+
+NOW = dt.datetime(2026, 12, 10, 12, 30, tzinfo=dt.timezone.utc).timestamp()
+TODAY = dt.date(2026, 12, 10)
+
+
+def price(loc, m, h):
+    return {"location": loc, "price_monthly": {"net": "0", "gross": str(m)}, "price_hourly": {"net": "0", "gross": str(h)}}
+
+
+HETZNER = {
+    "servers": [{"id": 7, "name": "ubuntu-cx23", "created": "2026-11-01T10:00:00+00:00", "backup_window": "22-02",
+                 "location": {"name": "hel1"}, "outgoing_traffic": 2_500_000_000, "included_traffic": 20_000_000_000_000,
+                 "server_type": {"name": "cx23", "cores": 2, "memory": 4.0, "disk": 40,
+                                 "prices": [price("fsn1", 9, 0.1), price("hel1", 4.0, 0.0064)]}}],
+    "primary_ips": [{"id": 1, "type": "ipv4", "assignee_id": 7, "assignee_type": "server",
+                     "datacenter": {"location": {"name": "hel1"}}},
+                    {"id": 2, "type": "ipv4", "assignee_id": 99, "assignee_type": "server"}],
+    "volumes": [],
+    "pricing": {"currency": "EUR", "server_backup": {"percentage": "20.000000"},
+                "primary_ips": [{"type": "ipv4", "prices": [price("hel1", 0.6, 0.001)]}],
+                "volume": {"price_per_gb_month": {"gross": "0.05"}}},
+}
+
+OVH = {
+    "vps": [{"name": "vps-x.vps.ovh.net",
+             "info": {"serviceId": 5, "expiration": "2026-12-23", "renew": {"automatic": True}},
+             "vps": {"displayName": "vps-x", "model": {"offer": "VPS-1", "vcore": 4, "memory": 8192, "disk": 75}},
+             "service": {"billing": {"nextBillingDate": "2026-12-23", "plan": {"invoiceName": "VPS-1 2025"},
+                                     "pricing": {"price": {"value": 5.49, "currencyCode": "EUR", "text": "5.49 €"},
+                                                 "duration": "P1M"},
+                                     "renew": {"current": {"mode": "automatic"}}}}}],
+    "bills": [{"date": "2026-10-23T10:00:00+02:00", "priceWithTax": {"text": "6.00 €"}},
+              {"date": "2026-11-23T10:00:00+01:00", "priceWithTax": {"text": "6.59 €"}}],
+    "debt": {"dueAmount": {"value": 0, "text": "0.00 €"}},
+}
+
+
+class BillingTest(unittest.TestCase):
+    def setUp(self):
+        i18n.set_lang("ru")
+
+    def test_hetzner_summary(self):
+        x = billing.hetzner_summary(HETZNER, NOW)[0]
+        self.assertEqual(x["type"], "CX23")
+        self.assertAlmostEqual(x["server"], 4.0)
+        self.assertAlmostEqual(x["ipv4"], 0.6)  # только IP этого сервера
+        self.assertAlmostEqual(x["backups"], 0.8)  # 20% цены сервера
+        self.assertAlmostEqual(x["monthly"], 5.4)
+        hours = 9 * 24 + 13  # с 1 декабря 00:00 UTC до 12:30 — 12,5 ч, округляется вверх
+        self.assertEqual(x["hours"], hours)
+        self.assertAlmostEqual(x["so_far"], hours * (0.0064 + 0.001 + 0.0064 * 0.2))
+        text = "\n".join(billing.hetzner_text([x], NOW))
+        self.assertIn("5.40 € в месяц", text)
+        self.assertIn("01.01.2027", text)
+        self.assertIn("2.5 ГБ из 20.0 ТБ", text)
+
+    def test_hourly_capped_by_monthly_and_created_this_month(self):
+        late = dt.datetime(2026, 12, 31, 23, 0, tzinfo=dt.timezone.utc).timestamp()
+        x = billing.hetzner_summary(HETZNER, late)[0]
+        self.assertAlmostEqual(x["so_far"], x["monthly"])
+        data = {**HETZNER, "servers": [{**HETZNER["servers"][0], "created": "2026-12-10T10:00:00Z"}]}
+        self.assertEqual(billing.hetzner_summary(data, NOW)[0]["hours"], 3)
+
+    def test_ovh_text(self):
+        text = "\n".join(billing.ovh_text(OVH, NOW, TODAY))
+        self.assertIn("VPS-1 2025", text)
+        self.assertIn("5.49 € в месяц", text)
+        self.assertIn("23.12.2026 (через 13 дн.)", text)
+        self.assertIn("✅ включено", text)
+        self.assertIn("Последний счёт OVH: 23.11.2026 — 6.59 €", text)
+        self.assertNotIn("Долг", text)
+        manual = {"vps": [{**OVH["vps"][0], "service": {},
+                           "info": {"serviceId": 5, "expiration": "2026-12-23", "renew": {"automatic": False}}}],
+                  "debt": {"dueAmount": {"value": 6.59, "text": "6.59 €"}}}
+        text = "\n".join(billing.ovh_text(manual, NOW, TODAY))
+        self.assertIn("Автопродление выключено: услуга закончится 23.12.2026", text)
+        self.assertIn("Долг OVH: 6.59 €", text)
+
+    def test_ovh_signature_and_requests(self):
+        calls = []
+
+        def http(method, url, headers):
+            calls.append((url, headers))
+            if url.endswith("/auth/time"):
+                return 1_800_000_000
+            if url.endswith("/vps"):
+                return ["vps-x.vps.ovh.net"]
+            if "/me/bill?" in url:
+                return ["FR1", "FR2"]
+            if "/me/bill/" in url:
+                return {"date": "2026-11-23", "priceWithTax": {"text": "1 €"}}
+            if url.endswith("/serviceInfos"):
+                return {"serviceId": 5}
+            if "/services/" in url:
+                raise billing.ApiError("нет прав")
+            return {}
+
+        c = billing.Ovh({"app_key": "AK", "app_secret": "AS", "consumer_key": "CK"}, http=http)
+        data = billing.ovh_fetch(c, NOW)
+        self.assertEqual(len(data["vps"]), 1)
+        self.assertEqual(data["vps"][0]["service"], {})  # без прав на /services/* не падаем
+        self.assertEqual(len(data["bills"]), 2)
+        url, h = calls[1]
+        self.assertEqual(url, "https://eu.api.ovh.com/1.0/vps")
+        raw = "+".join(["AS", "CK", "GET", url, "", h["X-Ovh-Timestamp"]])
+        self.assertEqual(h["X-Ovh-Signature"], "$1$" + hashlib.sha1(raw.encode()).hexdigest())
+        self.assertEqual(h["X-Ovh-Application"], "AK")
+        self.assertNotIn("AS", h.values())  # секрет не уходит в заголовках
+
+    def test_ovh_service_account(self):
+        calls = []
+
+        def http(method, url, headers, form=None):
+            calls.append((method, url, headers, form))
+            if url.endswith("/oauth2/token"):
+                return {"access_token": "TOK", "expires_in": 3599}
+            return ["vps-x"] if url.endswith("/vps") else {}
+
+        conf = {"client_id": "ID", "client_secret": "SEC"}
+        self.assertTrue(billing.configured({"billing": {"ovh": conf}})["ovh"])
+        c = billing.Ovh(conf, http=http)
+        self.assertEqual(c.get("/vps"), ["vps-x"])
+        c.get("/me/debtAccount")
+        tok = [x for x in calls if x[1].endswith("/oauth2/token")]
+        self.assertEqual(len(tok), 1)  # токен берётся один раз и живёт час
+        self.assertEqual(tok[0][0], "POST")
+        self.assertEqual(tok[0][3]["grant_type"], "client_credentials")
+        self.assertEqual(calls[1][2], {"Authorization": "Bearer TOK"})
+        self.assertNotIn("/auth/time", " ".join(x[1] for x in calls))
+
+    def test_text_cache_errors_and_setup(self):
+        cfg = {"billing": {"hetzner_token": "t", "ovh": {"app_key": "a", "app_secret": "s", "consumer_key": "c"}}}
+        n = {"h": 0}
+
+        def het(token):
+            n["h"] += 1
+            self.assertEqual(token, "t")
+            return HETZNER
+
+        def ovh(conf, now):
+            raise billing.ApiError("ключ не принят")
+
+        b = billing.Billing(hetzner=het, ovh=ovh)
+        text = b.text(cfg, TODAY, now=NOW)
+        self.assertIn("ubuntu-cx23", text)
+        self.assertIn("OVH</b>: не удалось узнать: ключ не принят", text)
+        b.text(cfg, TODAY, now=NOW + 60)
+        self.assertEqual(n["h"], 1)  # из кэша
+        b.text(cfg, TODAY, force=True, now=NOW + 60)
+        self.assertEqual(n["h"], 2)
+        setup = billing.Billing(hetzner=het, ovh=ovh).text({}, TODAY, now=NOW)
+        self.assertIn("API tokens", setup)
+        self.assertIn("GET=/vps/%2A", setup)
+        self.assertEqual(n["h"], 2)  # без ключей в API не ходим
+        only_h = billing.Billing(hetzner=het, ovh=ovh).text({"billing": {"hetzner_token": "t"}}, TODAY, now=NOW)
+        self.assertIn("Не настроено: OVH", only_h)
+
+    def test_http_errors_hide_details(self):
+        import urllib.error
+        from unittest import mock
+        err = urllib.error.HTTPError("https://x", 401, "Unauthorized", {}, None)
+        with mock.patch.object(billing.urllib.request, "urlopen", side_effect=err):
+            with self.assertRaises(billing.ApiError) as e:
+                billing.http_json("GET", "https://x", {"Authorization": "Bearer SECRET"})
+        self.assertIn("401", str(e.exception))
+        self.assertNotIn("SECRET", str(e.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

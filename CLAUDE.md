@@ -28,7 +28,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 с откатом). Один бот следит и за **вторым сервером** через ограниченного SSH-агента.
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
-`/status /procs /mem /services /servers /alerts /incidents /report /settings /logs /chart /probe /backup /net /updates
+`/status /procs /mem /services /servers /alerts /incidents /report /billing /settings /logs /chart /probe /backup /net /updates
 /ban /actions /mute /unmute /maint /lang /name`.
 
 ## Инфраструктура (без адресов)
@@ -70,6 +70,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `history.py` | SQLite `metrics.db` (32 дня), графики matplotlib, прогноз заполнения диска |
 | `incidents.py` | Журнал инцидентов (180 дней) и недельный отчёт |
 | `report.py` | Отчёт о состоянии серверов (сутки/неделя/месяц/дата): снимки состояния раз в час (`snap`), дневные итоги метрик (`daily`), текст по серверам, календарь |
+| `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `smart.py` | Аномалии «необычно для этого часа» и прогноз роста RAM |
 | `network.py` | `/net`: скорость интерфейсов, трафик, соединения, io-top |
@@ -80,7 +81,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/allowed-services`, `deploy/backup-watch` | Примеры файлов для `/etc/monitor-bot/` |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `tests/test_bot.py`, `tests/test_i18n.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -90,7 +91,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 282 теста, ~25 с
+python -m unittest discover tests      # сейчас 290 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -145,6 +146,10 @@ python -m unittest discover tests      # сейчас 282 теста, ~25 с
 - Монитор на Hetzner следит за всеми контейнерами (`containers_auto`); удалённый авто-контейнер, который убрали,
   — не авария (PR #40).
 - Служба посреди перезапуска — не падение: переходные состояния перепроверяются (PR #32).
+- **Оплата — только чтение и прямо с главного сервера** (не через агента): токен Hetzner Cloud с правами Read,
+  ключи OVH с правами только GET (`/me`, `/vps`, `/services`) или сервисный аккаунт OVH (OAuth2 client credentials,
+  `client_id`/`client_secret`, IAM-политика только на чтение) — старая страница createToken не пускает новые аккаунты. Ключи в `config.yaml` → `billing`, из Telegram не
+  меняются. В Hetzner Cloud API нет счетов — «с начала месяца» считается по почасовой цене с потолком месячной.
 - Вход по SSH с IP GitHub Actions ключом деплоя (`deploy_keys`) после мержа в weather-bot/alerts_bot — ожидаем,
   это «🚀 Деплой», а не взлом.
 
@@ -178,12 +183,16 @@ python -m unittest discover tests      # сейчас 282 теста, ~25 с
 - 2026-11-29 — отчёт за сутки по расписанию: настройка `daily_report` («ЧЧ:ММ»/None), задача `report_daily`,
   кнопки «⏰» в меню отчёта и в «Сводках», своё время сообщением (`WAIT_TIME`, 5 мин) или `/report time 07:45|off`.
   В тихие часы приходит без звука.
+- 2026-12-01 — `billing.py`: кнопка «💰 Оплата» (клавиатура, под «Статусом») и `/billing`, `/billing setup` —
+  тариф, цена в месяц, набежало с начала месяца, дата списания/автопродление OVH, последний счёт и долг.
+  Помощник и агент не менялись. Ключи пользователь вписывает в `config.yaml` сам.
 
 ## Что осталось
 
 - **1 декабря 2026**: удалить на Hetzner архив `/root/migrated-to-ovh-2026-11-23.tgz` (только с согласия пользователя).
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`
   на серверах можно удалить после подтверждения пользователя (для кода бота есть кнопка «🧽 Удалить старые копии кода»).
+- Оплата: можно добавить алерт за N дней до окончания услуги OVH, если автопродление выключено.
 - Идеи из обсуждения 2026-11-27, ещё не взятые: устаревшие образы контейнеров; ужесточение `monitor-bot.service`
   (ProtectSystem и т.п.); разбить `bot.py` на модули.
 

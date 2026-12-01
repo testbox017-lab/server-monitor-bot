@@ -464,8 +464,8 @@ UK = {
         "{body}\n\nБот перевіряє цілі кожні {check_interval_sec} с. Падіння сайту надходить і в тихі години. SSL: попередження за 14, 7, 3 і 1 день до закінчення.\nНатисніть на ціль, щоб видалити її.\n\n{PROBES_HELP}",
     "Доступ закрыт. Ваш chat_id: <code>{id}</code>\nДобавьте его в allowed_chats в config.yaml и перезапустите бота.":
         "Доступ закрито. Ваш chat_id: <code>{id}</code>\nДодайте його в allowed_chats у config.yaml і перезапустіть бота.",
-    "👋 Бот мониторинга сервера. Управляйте кнопками внизу или командами:\n/status /procs /mem /services /alerts /report /settings /logs /chart /actions /probe /backup\n/mute 2h — выключить уведомления, /unmute — включить\n/lang — язык / мова / language":
-        "👋 Бот моніторингу сервера. Керуйте кнопками внизу або командами:\n/status /procs /mem /services /alerts /report /settings /logs /chart /actions /probe /backup\n/mute 2h — вимкнути сповіщення, /unmute — увімкнути\n/lang — мова / язык / language",
+    "👋 Бот мониторинга сервера. Управляйте кнопками внизу или командами:\n/status /procs /mem /services /alerts /report /billing /settings /logs /chart /actions /probe /backup\n/mute 2h — выключить уведомления, /unmute — включить\n/lang — язык / мова / language":
+        "👋 Бот моніторингу сервера. Керуйте кнопками внизу або командами:\n/status /procs /mem /services /alerts /report /billing /settings /logs /chart /actions /probe /backup\n/mute 2h — вимкнути сповіщення, /unmute — увімкнути\n/lang — мова / язык / language",
     "Чьи логи показать? Или /logs имя_контейнера":
         "Чиї логи показати? Або /logs ім'я_контейнера",
     "Неверное имя контейнера: {escape}":
@@ -1393,6 +1393,98 @@ UK = {
         "Не зрозумів час. Надішліть у форматі ГГ:ХХ, наприклад <code>07:45</code>, або «вимк».",
     "✏️ Пришлите время отчёта в формате ЧЧ:ММ, например <code>07:45</code> (или «выкл», чтобы выключить).":
         "✏️ Надішліть час звіту у форматі ГГ:ХХ, наприклад <code>07:45</code> (або «вимк», щоб вимкнути).",
+    '{v:.1f} ГБ':
+        '{v:.1f} ГБ',
+    '{v:.1f} ТБ':
+        '{v:.1f} ТБ',
+    'за период {p}':
+        'за період {p}',
+    'в месяц':
+        'на місяць',
+    'в год':
+        'на рік',
+    '💰 <b>Оплата серверов</b>':
+        '💰 <b>Оплата серверів</b>',
+    'Бот может показывать тариф, цену в месяц и дату следующего списания. Для этого нужны ключи API только на чтение: бот ничего не оплачивает и не меняет.':
+        'Бот може показувати тариф, ціну на місяць і дату наступного списання. Для цього потрібні ключі API лише на читання: бот нічого не оплачує і не змінює.',
+    'После правки config.yaml: <code>sudo systemctl restart monitor-bot</code>':
+        'Після зміни config.yaml: <code>sudo systemctl restart monitor-bot</code>',
+    '<b>Hetzner</b>: в проекте токена нет серверов':
+        '<b>Hetzner</b>: у проєкті токена немає серверів',
+    'сервер {v}':
+        'сервер {v}',
+    'Тариф: {t} ({spec})':
+        'Тариф: {t} ({spec})',
+    'С начала месяца: {v} ({h} ч)':
+        'З початку місяця: {v} ({h} год)',
+    'Счёт за месяц Hetzner выставит в начале следующего, ≈ {d}':
+        'Рахунок за місяць Hetzner виставить на початку наступного, ≈ {d}',
+    '<b>OVH</b>: у аккаунта нет VPS':
+        '<b>OVH</b>: в акаунті немає VPS',
+    'Последний счёт OVH: {d} — {a}':
+        'Останній рахунок OVH: {d} — {a}',
+    '❗ Долг OVH: {a}':
+        '❗ Борг OVH: {a}',
+    '<b>Hetzner</b>: Cloud Console → ваш проект → Security → API tokens → Generate API token, права <b>Read</b>. Токен вписать в config.yaml:':
+        '<b>Hetzner</b>: Cloud Console → ваш проєкт → Security → API tokens → Generate API token, права <b>Read</b>. Токен вписати в config.yaml:',
+    '<b>OVH</b>: откройте ссылку, войдите в аккаунт OVH, срок (Validity) — Unlimited, права уже заполнены (только GET). Полученные три ключа вписать в config.yaml:':
+        '<b>OVH</b>: відкрийте посилання, увійдіть в акаунт OVH, термін (Validity) — Unlimited, права вже заповнені (лише GET). Отримані три ключі вписати в config.yaml:',
+    'Hetzner: цены с НДС по данным API. OVH: цена тарифа из API, последний счёт — с НДС. Обновлено {t}':
+        'Hetzner: ціни з ПДВ за даними API. OVH: ціна тарифу з API, останній рахунок — з ПДВ. Оновлено {t}',
+    'API ответил ошибкой HTTP {status}':
+        'API відповів помилкою HTTP {status}',
+    'нет связи с API: {e}':
+        "немає зв'язку з API: {e}",
+    'API прислал непонятный ответ':
+        'API надіслав незрозумілу відповідь',
+    'IP {v}':
+        'IP {v}',
+    'бэкапы {v}':
+        'бекапи {v}',
+    'диски {v}':
+        'диски {v}',
+    'Цена: {m} в месяц':
+        'Ціна: {m} на місяць',
+    'Трафик наружу: {used} из {incl}':
+        'Трафік назовні: {used} з {incl}',
+    'неизвестный endpoint OVH: {e}':
+        'невідомий endpoint OVH: {e}',
+    'Цена: {p} {per}':
+        'Ціна: {p} {per}',
+    'Следующее списание: {d} (через {n} дн.)':
+        'Наступне списання: {d} (через {n} дн.)',
+    'Автопродление: ✅ включено':
+        'Автопродовження: ✅ увімкнено',
+    'Не настроено: {names} — как подключить: /billing setup':
+        'Не налаштовано: {names} — як підключити: /billing setup',
+    'ключ не принят или у него нет прав (HTTP {status})':
+        'ключ не прийнято або в нього немає прав (HTTP {status})',
+    'Тариф: {t}':
+        'Тариф: {t}',
+    '⚠️ Автопродление выключено: услуга закончится {d}, если не оплатить вручную':
+        '⚠️ Автопродовження вимкнено: послуга закінчиться {d}, якщо не оплатити вручну',
+    'создать ключи OVH':
+        'створити ключі OVH',
+    '<b>Hetzner</b>: не удалось узнать: {e}':
+        '<b>Hetzner</b>: не вдалося дізнатися: {e}',
+    '<b>OVH</b>: не удалось узнать: {e}':
+        '<b>OVH</b>: не вдалося дізнатися: {e}',
+    '{n} vCPU':
+        '{n} vCPU',
+    '{n:g} ГБ RAM':
+        '{n:g} ГБ RAM',
+    '{n} ГБ диск':
+        '{n} ГБ диск',
+    '💰 Оплата':
+        '💰 Оплата',
+    '💰 Оплата серверов':
+        '💰 Оплата серверів',
+    '🔑 Как подключить':
+        '🔑 Як підключити',
+    'Если страница не пускает (так бывает с новыми аккаунтами OVH), подойдёт сервисный аккаунт: вместо трёх ключей <code>client_id</code> и <code>client_secret</code>, как его создать — в README, раздел «Оплата серверов».':
+        'Якщо сторінка не пускає (так буває з новими акаунтами OVH), підійде сервісний акаунт: замість трьох ключів <code>client_id</code> і <code>client_secret</code>, як його створити — у README, розділ «Оплата серверів».',
+    'OVH не выдал токен сервисного аккаунта':
+        'OVH не видав токен сервісного акаунта',
 }
 
 EN = {
@@ -1856,8 +1948,8 @@ EN = {
         "{body}\n\nThe bot checks targets every {check_interval_sec} s. Site outages are sent even during quiet hours. SSL: warnings 14, 7, 3 and 1 day before expiry.\nTap a target to delete it.\n\n{PROBES_HELP}",
     "Доступ закрыт. Ваш chat_id: <code>{id}</code>\nДобавьте его в allowed_chats в config.yaml и перезапустите бота.":
         "Access denied. Your chat_id: <code>{id}</code>\nAdd it to allowed_chats in config.yaml and restart the bot.",
-    "👋 Бот мониторинга сервера. Управляйте кнопками внизу или командами:\n/status /procs /mem /services /alerts /report /settings /logs /chart /actions /probe /backup\n/mute 2h — выключить уведомления, /unmute — включить\n/lang — язык / мова / language":
-        "👋 Server monitoring bot. Use the buttons below or commands:\n/status /procs /mem /services /alerts /report /settings /logs /chart /actions /probe /backup\n/mute 2h to turn notifications off, /unmute to turn them on\n/lang to change the language",
+    "👋 Бот мониторинга сервера. Управляйте кнопками внизу или командами:\n/status /procs /mem /services /alerts /report /billing /settings /logs /chart /actions /probe /backup\n/mute 2h — выключить уведомления, /unmute — включить\n/lang — язык / мова / language":
+        "👋 Server monitoring bot. Use the buttons below or commands:\n/status /procs /mem /services /alerts /report /billing /settings /logs /chart /actions /probe /backup\n/mute 2h to turn notifications off, /unmute to turn them on\n/lang to change the language",
     "Чьи логи показать? Или /logs имя_контейнера":
         "Whose logs should I show? Or /logs container_name",
     "Неверное имя контейнера: {escape}":
@@ -2785,4 +2877,96 @@ EN = {
         "I could not read the time. Send it as HH:MM, for example <code>07:45</code>, or \"off\".",
     "✏️ Пришлите время отчёта в формате ЧЧ:ММ, например <code>07:45</code> (или «выкл», чтобы выключить).":
         "✏️ Send the report time as HH:MM, for example <code>07:45</code> (or \"off\" to turn it off).",
+    '{v:.1f} ГБ':
+        '{v:.1f} GB',
+    '{v:.1f} ТБ':
+        '{v:.1f} TB',
+    'за период {p}':
+        'per period {p}',
+    'в месяц':
+        'per month',
+    'в год':
+        'per year',
+    '💰 <b>Оплата серверов</b>':
+        '💰 <b>Server billing</b>',
+    'Бот может показывать тариф, цену в месяц и дату следующего списания. Для этого нужны ключи API только на чтение: бот ничего не оплачивает и не меняет.':
+        'The bot can show the plan, the monthly price and the next charge date. It needs read-only API keys: the bot pays for nothing and changes nothing.',
+    'После правки config.yaml: <code>sudo systemctl restart monitor-bot</code>':
+        'After editing config.yaml: <code>sudo systemctl restart monitor-bot</code>',
+    '<b>Hetzner</b>: в проекте токена нет серверов':
+        "<b>Hetzner</b>: the token's project has no servers",
+    'сервер {v}':
+        'server {v}',
+    'Тариф: {t} ({spec})':
+        'Plan: {t} ({spec})',
+    'С начала месяца: {v} ({h} ч)':
+        'Since the start of the month: {v} ({h} h)',
+    'Счёт за месяц Hetzner выставит в начале следующего, ≈ {d}':
+        'Hetzner bills the month at the start of the next one, ≈ {d}',
+    '<b>OVH</b>: у аккаунта нет VPS':
+        '<b>OVH</b>: the account has no VPS',
+    'Последний счёт OVH: {d} — {a}':
+        'Last OVH invoice: {d}, {a}',
+    '❗ Долг OVH: {a}':
+        '❗ OVH amount due: {a}',
+    '<b>Hetzner</b>: Cloud Console → ваш проект → Security → API tokens → Generate API token, права <b>Read</b>. Токен вписать в config.yaml:':
+        '<b>Hetzner</b>: Cloud Console → your project → Security → API tokens → Generate API token, permission <b>Read</b>. Put the token in config.yaml:',
+    '<b>OVH</b>: откройте ссылку, войдите в аккаунт OVH, срок (Validity) — Unlimited, права уже заполнены (только GET). Полученные три ключа вписать в config.yaml:':
+        '<b>OVH</b>: open the link, sign in to OVH, set Validity to Unlimited; the rights are already filled in (GET only). Put the three keys you get in config.yaml:',
+    'Hetzner: цены с НДС по данным API. OVH: цена тарифа из API, последний счёт — с НДС. Обновлено {t}':
+        'Hetzner: prices with VAT from the API. OVH: plan price from the API, last invoice with VAT. Updated {t}',
+    'API ответил ошибкой HTTP {status}':
+        'the API returned HTTP {status}',
+    'нет связи с API: {e}':
+        'cannot reach the API: {e}',
+    'API прислал непонятный ответ':
+        'the API sent an unreadable answer',
+    'IP {v}':
+        'IP {v}',
+    'бэкапы {v}':
+        'backups {v}',
+    'диски {v}':
+        'volumes {v}',
+    'Цена: {m} в месяц':
+        'Price: {m} per month',
+    'Трафик наружу: {used} из {incl}':
+        'Outgoing traffic: {used} of {incl}',
+    'неизвестный endpoint OVH: {e}':
+        'unknown OVH endpoint: {e}',
+    'Цена: {p} {per}':
+        'Price: {p} {per}',
+    'Следующее списание: {d} (через {n} дн.)':
+        'Next charge: {d} (in {n} days)',
+    'Автопродление: ✅ включено':
+        'Auto-renewal: ✅ on',
+    'Не настроено: {names} — как подключить: /billing setup':
+        'Not set up: {names}. How to connect: /billing setup',
+    'ключ не принят или у него нет прав (HTTP {status})':
+        'the key was rejected or lacks rights (HTTP {status})',
+    'Тариф: {t}':
+        'Plan: {t}',
+    '⚠️ Автопродление выключено: услуга закончится {d}, если не оплатить вручную':
+        '⚠️ Auto-renewal is off: the service ends on {d} unless paid manually',
+    'создать ключи OVH':
+        'create OVH keys',
+    '<b>Hetzner</b>: не удалось узнать: {e}':
+        '<b>Hetzner</b>: could not fetch: {e}',
+    '<b>OVH</b>: не удалось узнать: {e}':
+        '<b>OVH</b>: could not fetch: {e}',
+    '{n} vCPU':
+        '{n} vCPU',
+    '{n:g} ГБ RAM':
+        '{n:g} GB RAM',
+    '{n} ГБ диск':
+        '{n} GB disk',
+    '💰 Оплата':
+        '💰 Billing',
+    '💰 Оплата серверов':
+        '💰 Server billing',
+    '🔑 Как подключить':
+        '🔑 How to connect',
+    'Если страница не пускает (так бывает с новыми аккаунтами OVH), подойдёт сервисный аккаунт: вместо трёх ключей <code>client_id</code> и <code>client_secret</code>, как его создать — в README, раздел «Оплата серверов».':
+        'If the page will not let you in (this happens with new OVH accounts), use a service account instead: <code>client_id</code> and <code>client_secret</code> instead of the three keys; how to create one is in the README, section "Server billing".',
+    'OVH не выдал токен сервисного аккаунта':
+        'OVH did not issue a service account token',
 }

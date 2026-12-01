@@ -57,6 +57,19 @@ remote_servers: []
 #    services: [ssh]
 #    containers: []                     # или containers_auto: true — следить за всеми контейнерами
 
+# Оплата серверов (кнопка «💰 Оплата», /billing): тариф, цена в месяц, дата следующего списания.
+# Ключи только на чтение, бот ничего не оплачивает. Как получить: /billing setup или README, «Оплата серверов».
+# billing:
+#   hetzner_token: "…"          # Hetzner Cloud → проект → Security → API tokens, права Read
+#   ovh:                        # https://eu.api.ovh.com/createToken/ с правами только GET
+#     endpoint: ovh-eu
+#     app_key: "…"
+#     app_secret: "…"
+#     consumer_key: "…"
+#     # или сервисный аккаунт OVH вместо трёх ключей (README, «Оплата серверов»):
+#     # client_id: "…"
+#     # client_secret: "…"
+
 # ---- Дальше всё можно менять кнопками в боте (меню «Настройки»). ----
 # Изменения из Telegram сохраняются в settings.json и перекрывают значения ниже.
 

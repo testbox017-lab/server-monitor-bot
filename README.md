@@ -121,7 +121,7 @@ Telegram-бот следит за CPU, RAM, swap, дисками, темпера
 
 Ключи нужны **только на чтение**, бот ничего не оплачивает и не меняет. `/billing setup` показывает инструкцию.
 - Hetzner: Cloud Console → проект → Security → API tokens → Generate API token, права **Read**.
-- OVH: откройте `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`,
+- OVH: откройте `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/%2A`,
   войдите, Validity — Unlimited. Права уже заполнены (только GET). Страница выдаст Application key,
   Application secret и Consumer key.
 - Регион OVH — по адресу вашей панели: `ca.ovhcloud.com` (Канада/весь мир) → `endpoint: ovh-ca`, и во всех

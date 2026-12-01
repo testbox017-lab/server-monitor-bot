@@ -71,7 +71,7 @@ The **💰 Billing** button at the bottom of the chat (also under "Status") or `
 
 The keys are **read-only**: the bot pays for nothing and changes nothing. `/billing setup` shows the steps.
 - Hetzner: Cloud Console → project → Security → API tokens → Generate API token, permission **Read**.
-- OVH: open `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`, sign in, Validity: Unlimited. The rights are pre-filled (GET only). The page gives you the Application key, Application secret and Consumer key.
+- OVH: open `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/%2A`, sign in, Validity: Unlimited. The rights are pre-filled (GET only). The page gives you the Application key, Application secret and Consumer key.
 - The OVH region follows your control panel address: `ca.ovhcloud.com` (Canada/world) → `endpoint: ovh-ca`, and use `ca` instead of `eu` in every link (`https://ca.api.ovh.com/createToken/…`, console `https://ca.api.ovh.com/console/`); `ovh.com`/`eu.ovhcloud.com` → `ovh-eu`. A sign-in on another region's page fails ("right site for your region").
 - OVH, if that page rejects your email and password (happens with new accounts): a **service account**.
   1. Open the API console `https://eu.api.ovh.com/console/` (same sign-in as the control panel), find `POST /me/api/oauth2/client` and run it with `{"callbackUrls": [], "flow": "CLIENT_CREDENTIALS", "name": "monitor-bot", "description": "billing read-only"}`. The answer has `clientId` and `clientSecret` (the secret is shown once, save it).

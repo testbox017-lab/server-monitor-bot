@@ -161,7 +161,7 @@ class BillingTest(unittest.TestCase):
         self.assertEqual(n["h"], 2)
         setup = billing.Billing(hetzner=het, ovh=ovh).text({}, TODAY, now=NOW)
         self.assertIn("API tokens", setup)
-        self.assertIn("GET=/vps/*", setup)
+        self.assertIn("GET=/vps/%2A", setup)
         self.assertEqual(n["h"], 2)  # без ключей в API не ходим
         only_h = billing.Billing(hetzner=het, ovh=ovh).text({"billing": {"hetzner_token": "t"}}, TODAY, now=NOW)
         self.assertIn("Не настроено: OVH", only_h)

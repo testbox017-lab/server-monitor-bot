@@ -31,7 +31,7 @@ OVH_TOKEN_PAGE = {"ovh-eu": "https://api.eu.ovhcloud.com/createToken/", "ovh-ca"
 # Сервисный аккаунт (OAuth2 client credentials) — если старая страница ключей не пускает новый аккаунт
 OVH_OAUTH = {"ovh-eu": "https://www.ovh.com/auth/oauth2/token", "ovh-ca": "https://ca.ovh.com/auth/oauth2/token",
              "ovh-us": "https://us.ovhcloud.com/auth/oauth2/token"}
-OVH_RIGHTS = ("GET=/me", "GET=/me/*", "GET=/vps", "GET=/vps/*", "GET=/services/*")
+OVH_RIGHTS = ("GET=/me", "GET=/me/%2A", "GET=/vps", "GET=/vps/%2A", "GET=/services/%2A")  # %2A = *: в конце ссылки звёздочку теряют
 CACHE_SEC = 1800
 TIMEOUT = 15
 CURRENCY = {"EUR": "€", "USD": "$", "GBP": "£"}

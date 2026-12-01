@@ -372,7 +372,7 @@ def setup_text(cfg: dict) -> str:
     if not c["ovh"]:
         lines += [_('<b>OVH</b>: откройте ссылку, войдите в аккаунт OVH, срок (Validity) — Unlimited, права уже '
                     'заполнены (только GET). Полученные три ключа вписать в config.yaml:'),
-                  f"<a href=\"{html.escape(ovh_token_url())}\">{_('создать ключи OVH')}</a>",
+                  f"<a href=\"{html.escape(ovh_token_url(((cfg.get('billing') or {}).get('ovh') or {}).get('endpoint')))}\">{_('создать ключи OVH')}</a>",
                   "<code>billing:\n  ovh:\n    endpoint: ovh-eu\n    app_key: \"…\"\n    app_secret: \"…\"\n"
                   "    consumer_key: \"…\"</code>",
                   _('Если страница не пускает (так бывает с новыми аккаунтами OVH), подойдёт сервисный аккаунт: '

@@ -124,6 +124,9 @@ Telegram-бот следит за CPU, RAM, swap, дисками, темпера
 - OVH: откройте `https://api.eu.ovhcloud.com/createToken/?GET=/me&GET=/me/*&GET=/vps&GET=/vps/*&GET=/services/*`,
   войдите, Validity — Unlimited. Права уже заполнены (только GET). Страница выдаст Application key,
   Application secret и Consumer key.
+- Регион OVH — по адресу вашей панели: `ca.ovhcloud.com` (Канада/весь мир) → `endpoint: ovh-ca`, и во всех
+  ссылках `eu` заменить на `ca` (`https://ca.api.ovh.com/createToken/…`, консоль `https://ca.api.ovh.com/console/`);
+  `ovh.com`/`eu.ovhcloud.com` → `ovh-eu`. На странице чужого региона вход не пройдёт («right site for your region»).
 - OVH, если эта страница не принимает почту и пароль (бывает с новыми аккаунтами) — **сервисный аккаунт**:
   1. Откройте API-консоль `https://eu.api.ovh.com/console/` (вход как в панель), найдите
      `POST /me/api/oauth2/client` и выполните с телом

@@ -329,12 +329,14 @@ def ovh_items(data: dict, today: dt.date) -> list[dict]:
         auto = (info.get("renew") or {}).get("automatic") if mode is None else mode == "automatic"
         per = months(pricing.get("duration")) or 1
         every = months(renew.get("period")) or months((info.get("renew") or {}).get("period"))
+        bdate = parse_date(bill.get("date")) if bill else None
+        # Между прошлым счётом и следующим списанием год — значит, платят раз в год, даже если API не сообщил
+        # период или сообщил помесячный (у OVH поле period бывает 1 и при годовой оплате)
+        if (not every or every <= per) and nxt and bdate and (nxt - bdate).days >= 300:
+            every = 12
         charge = None
         if every and every > per and price.get("value") is not None:
             charge = money(num(price["value"]) * every / per, price.get("currencyCode") or "")
-        bdate = parse_date(bill.get("date")) if bill else None
-        if not every and nxt and bdate and (nxt - bdate).days >= 300:  # период не пришёл, но счёт был год назад
-            every = 12
         if every and every > per and not charge and bill:
             charge = _price_text(bill.get("priceWithTax"))
         out.append({"name": str(v["vps"].get("displayName") or v["name"]),

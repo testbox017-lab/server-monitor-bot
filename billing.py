@@ -16,6 +16,7 @@ import hashlib
 import html
 import json
 import math
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -298,41 +299,82 @@ def period_text(iso: str | None) -> str:
     return _('за период {p}', p=iso)
 
 
+def months(iso) -> int | None:
+    """P1M → 1, P12M/P1Y → 12, число месяцев как есть; непонятное — None."""
+    if isinstance(iso, int) and iso > 0:
+        return iso
+    m = re.fullmatch(r"P(\d+)([MY])", str(iso or ""))
+    if not m:
+        return None
+    return int(m.group(1)) * (12 if m.group(2) == "Y" else 1)
+
+
+def last_bill(data: dict) -> dict | None:
+    bills = sorted((b for b in data.get("bills") or [] if b.get("date")), key=lambda b: b["date"], reverse=True)
+    return bills[0] if bills else None
+
+
+def ovh_items(data: dict, today: dt.date) -> list[dict]:
+    """По каждому VPS: тариф, цена, как часто списывают и сколько, дата списания, автопродление."""
+    out = []
+    bill = last_bill(data)
+    for v in data.get("vps") or []:
+        info, svc, model = v["info"], v["service"], (v["vps"].get("model") or {})
+        billing = svc.get("billing") or {}
+        renew = (billing.get("renew") or {}).get("current") or {}
+        pricing = billing.get("pricing") or {}
+        price = pricing.get("price") if isinstance(pricing.get("price"), dict) else {}
+        nxt = parse_date(billing.get("nextBillingDate") or renew.get("nextDate") or info.get("expiration"))
+        mode = renew.get("mode")
+        auto = (info.get("renew") or {}).get("automatic") if mode is None else mode == "automatic"
+        per = months(pricing.get("duration")) or 1
+        every = months(renew.get("period")) or months((info.get("renew") or {}).get("period"))
+        charge = None
+        if every and every > per and price.get("value") is not None:
+            charge = money(num(price["value"]) * every / per, price.get("currencyCode") or "")
+        bdate = parse_date(bill.get("date")) if bill else None
+        if not every and nxt and bdate and (nxt - bdate).days >= 300:  # период не пришёл, но счёт был год назад
+            every = 12
+        if every and every > per and not charge and bill:
+            charge = _price_text(bill.get("priceWithTax"))
+        out.append({"name": str(v["vps"].get("displayName") or v["name"]),
+                    "plan": (billing.get("plan") or {}).get("invoiceName") or model.get("offer") or model.get("name") or "",
+                    "model": model, "price": _price_text(price), "per": pricing.get("duration"),
+                    "every": every if every and every > per else None, "charge": charge, "next": nxt,
+                    "days": (nxt - today).days if nxt else None, "auto": auto,
+                    "expires": parse_date(info.get("expiration") or billing.get("expirationDate"))})
+    return out
+
+
 def ovh_text(data: dict, now: float, today: dt.date) -> list[str]:
     lines = []
     if not data.get("vps"):
         lines += [_('<b>OVH</b>: у аккаунта нет VPS'), ""]
-    for v in data.get("vps") or []:
-        info, svc, model = v["info"], v["service"], (v["vps"].get("model") or {})
-        billing = svc.get("billing") or {}
-        plan = (billing.get("plan") or {}).get("invoiceName") or model.get("offer") or model.get("name") or ""
-        lines.append(f"<b>OVH</b> · {html.escape(str(v['vps'].get('displayName') or v['name']))}")
-        if plan:
-            spec = ", ".join(x for x in (_('{n} vCPU', n=model['vcore']) if model.get("vcore") else "",
+    for x in ovh_items(data, today):
+        model = x["model"]
+        lines.append(f"<b>OVH</b> · {html.escape(x['name'])}")
+        if x["plan"]:
+            spec = ", ".join(s for s in (_('{n} vCPU', n=model['vcore']) if model.get("vcore") else "",
                                          _('{n:g} ГБ RAM', n=num(model['memory']) / 1024) if model.get("memory") else "",
-                                         _('{n} ГБ диск', n=model['disk']) if model.get("disk") else "") if x)
-            lines.append(_('Тариф: {t}', t=html.escape(str(plan))) + (f" ({spec})" if spec else ""))
-        pricing = billing.get("pricing") or {}
-        price = _price_text(pricing.get("price"))
-        if price:
-            lines.append(_('Цена: {p} {per}', p=html.escape(price), per=period_text(pricing.get("duration"))))
-        nxt = parse_date(billing.get("nextBillingDate") or (billing.get("renew") or {}).get("current", {}).get("nextDate")
-                         or info.get("expiration"))
-        if nxt:
-            left = (nxt - today).days
-            lines.append(_('Следующее списание: {d} (через {n} дн.)', d=fmt_date(nxt), n=max(0, left)))
-        mode = ((billing.get("renew") or {}).get("current") or {}).get("mode")
-        auto = (info.get("renew") or {}).get("automatic") if mode is None else mode == "automatic"
-        if auto is True:
+                                         _('{n} ГБ диск', n=model['disk']) if model.get("disk") else "") if s)
+            lines.append(_('Тариф: {t}', t=html.escape(str(x['plan']))) + (f" ({spec})" if spec else ""))
+        if x["price"]:
+            line = _('Цена: {p} {per}', p=html.escape(x['price']), per=period_text(x['per']))
+            if x["every"] == 12:
+                line += _(', оплата раз в год ≈ {a}', a=html.escape(x['charge'] or "?"))
+            elif x["every"]:
+                line += _(', оплата раз в {n} мес. ≈ {a}', n=x['every'], a=html.escape(x['charge'] or "?"))
+            lines.append(line)
+        if x["next"]:
+            lines.append(_('Следующее списание: {d} (через {n} дн.)', d=fmt_date(x['next']), n=max(0, x['days'])))
+        if x["auto"] is True:
             lines.append(_('Автопродление: ✅ включено'))
-        elif auto is False:
-            exp = parse_date(info.get("expiration") or billing.get("expirationDate"))
+        elif x["auto"] is False:
             lines.append(_('⚠️ Автопродление выключено: услуга закончится {d}, если не оплатить вручную',
-                           d=fmt_date(exp)))
+                           d=fmt_date(x['expires'])))
         lines.append("")
-    bills = sorted((b for b in data.get("bills") or [] if b.get("date")), key=lambda b: b["date"], reverse=True)
-    if bills:
-        b = bills[0]
+    b = last_bill(data)
+    if b:
         amount = _price_text(b.get("priceWithTax")) or "?"
         lines.append(_('Последний счёт OVH: {d} — {a}', d=fmt_date(parse_date(b["date"])), a=html.escape(amount)))
     debt = data.get("debt") or {}
@@ -417,3 +459,23 @@ class Billing:
         text = "\n".join(lines).strip()
         self.cache = (now, text)
         return text
+
+    def reminders(self, cfg: dict, today: dt.date, days=(7, 1), now: float | None = None) -> list[str]:
+        """Напоминания о списаниях OVH, до которых осталось ровно столько дней (вызывается раз в день)."""
+        c = configured(cfg)
+        if not c["ovh"] or not days:
+            return []
+        out = []
+        for x in ovh_items(self.ovh(c["ovh"], now or time.time()), today):
+            if x["days"] not in days:
+                continue
+            amount = x["charge"] or x["price"] or "?"
+            if x["auto"] is False:
+                out.append(_('⚠️ <b>OVH</b>: через {n} дн. ({d}) закончится оплаченный срок {name}, автопродление '
+                             'выключено — оплатите вручную ≈ {a}', n=x['days'], d=fmt_date(x['next']),
+                             name=html.escape(x['name']), a=html.escape(amount)))
+            else:
+                out.append(_('💰 <b>OVH</b>: через {n} дн. ({d}) спишет ≈ {a} за {name}. Проверьте, что на карте '
+                             'хватает денег.', n=x['days'], d=fmt_date(x['next']), a=html.escape(amount),
+                             name=html.escape(x['name'])))
+        return out

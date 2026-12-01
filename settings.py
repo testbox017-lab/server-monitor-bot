@@ -88,6 +88,7 @@ DEFAULTS = {
     "ssl_warn_days": 14,            # за сколько дней начинать предупреждать
     "heartbeat_url": None,          # URL для пинга раз в проверку (healthchecks.io и т.п.), только config.yaml
     "billing": None,                # ключи API только на чтение для «💰 Оплата» (только config.yaml)
+    "billing_remind_days": [7, 1],  # напомнить о списании OVH за столько дней (в 10:00), [] = не напоминать
     # Действия из Telegram (только config.yaml, кнопками не меняются)
     "actions_enabled": True,
     "action_services": [],      # какие службы можно перезапускать; должны совпадать с /etc/monitor-bot/allowed-services

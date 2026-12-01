@@ -393,6 +393,9 @@ def ovh_text(data: dict, now: float, today: dt.date) -> list[str]:
             elif x["every"]:
                 line += _(', оплата раз в {n} мес. ≈ {a}', n=x['every'], a=html.escape(x['charge'] or "?"))
             lines.append(line)
+        paid = x["expires"] or x["next"]
+        if paid and paid >= today:
+            lines.append(_('✅ Оплачено до {d}', d=fmt_date(paid)))
         if x["next"]:
             lines.append(_('Следующее списание: {d} (через {n} дн.)', d=fmt_date(x['next']), n=max(0, x['days'])))
         if x["auto"] is True:

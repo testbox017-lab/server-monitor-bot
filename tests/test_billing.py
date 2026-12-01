@@ -96,6 +96,7 @@ class BillingTest(unittest.TestCase):
                                                                          "text": "$8.50 USD"}, "duration": "P1M"}}}
         text = "\n".join(billing.ovh_text(yearly, NOW, TODAY))
         self.assertIn("$8.50 USD в месяц, оплата раз в год ≈ 102.00 $", text)
+        self.assertIn("✅ Оплачено до 23.11.2027", text)
         # период не пришёл: год между прошлым счётом и следующим списанием — сумма прошлого счёта
         no_period = {**yearly, "vps": [{**yearly["vps"][0], "service": {},
                                         "info": {"expiration": "2027-11-23", "renew": {"automatic": True}}}]}

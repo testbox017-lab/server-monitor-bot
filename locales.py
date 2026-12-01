@@ -1509,6 +1509,8 @@ UK = {
         "Залишок на рахунку OVH: 0 — списання йдуть з прив'язаного способу оплати",
     'Остаток на счёте Hetzner API не показывает: счёт списывается со способа оплаты в аккаунте':
         'Залишок на рахунку Hetzner API не показує: рахунок списується зі способу оплати в акаунті',
+    '✅ Оплачено до {d}':
+        '✅ Оплачено до {d}',
 }
 
 EN = {
@@ -3017,4 +3019,6 @@ EN = {
         'OVH account balance: 0, charges go to the saved payment method',
     'Остаток на счёте Hetzner API не показывает: счёт списывается со способа оплаты в аккаунте':
         "Hetzner's API has no account balance: invoices are charged to the payment method on the account",
+    '✅ Оплачено до {d}':
+        '✅ Paid until {d}',
 }

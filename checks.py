@@ -247,7 +247,10 @@ def _service_state_once(name: str) -> str:
         except Exception:
             return "not found"
     if shutil.which("systemctl"):
-        r = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True)
+        try:  # без таймаута подвисший systemd остановил бы все проверки навсегда
+            r = subprocess.run(["systemctl", "is-active", name], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return "unknown"
         out = r.stdout.strip() or "unknown"
         return "running" if out == "active" else out
     return "unknown"
@@ -549,8 +552,11 @@ def running_services() -> list[str]:
     """Имена работающих служб systemd (для меню «Добавить»)."""
     if IS_WINDOWS or not shutil.which("systemctl"):
         return []
-    r = subprocess.run(["systemctl", "list-units", "--type=service", "--state=running",
-                        "--no-legend", "--plain", "--no-pager"], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["systemctl", "list-units", "--type=service", "--state=running",
+                            "--no-legend", "--plain", "--no-pager"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return []
     names = []
     for line in r.stdout.splitlines():
         unit = line.split()[0] if line.split() else ""

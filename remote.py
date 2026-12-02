@@ -28,6 +28,8 @@ from i18n import _
 SEP = "|"
 DOWN_AFTER = 2          # столько неудачных опросов подряд — и сервер считается недоступным
 SSH_TIMEOUT = 40
+SINCE_MAX = 3600        # журнал SSH и логи контейнеров просим не дальше часа назад: после долгого обрыва
+                        # агент иначе читал бы их за всё время и не успевал бы ответить за SSH_TIMEOUT
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,253}$")
 SVC_RE = re.compile(r"^[A-Za-z0-9@_.:-]{1,100}$")
@@ -300,7 +302,10 @@ def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher
     for srv in servers(cfg):
         name = srv["name"]
         t0 = time.time()
-        data, err = fetcher(srv, cfg, data_dir, state.remote_ssh_at.get(name))
+        since = state.remote_ssh_at.get(name)
+        if since:
+            since = max(int(since), int(now - SINCE_MAX))
+        data, err = fetcher(srv, cfg, data_dir, since)
         t1 = time.time()
         down_key = name + SEP + "down"
         if data is not None:

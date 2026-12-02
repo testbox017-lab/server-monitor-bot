@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import html
 import ipaddress
 import json
 import re
@@ -59,9 +58,10 @@ def parse_ports(text: str) -> dict[str, list[str]]:
 
 def exposed_text(ctr: str, ports: list[str]) -> str:
     first = ports[0].split("/")[0].split("-")[0]
+    # обычный текст: HTML экранирует отправка алерта (иначе «&» пришло бы как «&amp;»)
     return _('🐳 Контейнер {c} открыт наружу: {ports}. Docker обходит ufw: его правила и бан по IP этот порт '
              'не закрывают. Если снаружи доступ не нужен, опубликуйте порт только на 127.0.0.1 '
-             '(в compose: «127.0.0.1:{p}:…»).', c=html.escape(ctr), ports=", ".join(ports), p=first)
+             '(в compose: «127.0.0.1:{p}:…»).', c=ctr, ports=", ".join(ports), p=first)
 
 
 def port_events(cfg: dict, known: list[str], exposed: dict[str, list[str]] | None, now: float, muted: bool,
@@ -124,39 +124,39 @@ def _keyset(snap: dict) -> dict[tuple[str, str, str], dict]:
 
 def _key_line(sign: str, user: str, k: dict) -> str:
     comment = str(k.get("comment") or "")
-    text = _('{sign} ключ SSH для {user}: {type} {fp}', sign=sign, user=html.escape(user),
-             type=html.escape(str(k.get("type") or "")), fp=html.escape(str(k.get("fp"))[:22] + "…"))
+    text = _('{sign} ключ SSH для {user}: {type} {fp}', sign=sign, user=user,
+             type=str(k.get("type") or ""), fp=str(k.get("fp"))[:22] + "…")
     if comment:
-        text += f" «{html.escape(comment)}»"
+        text += f" «{comment}»"
     if k.get("opts"):
-        text += _(' (с ограничениями: {opts})', opts=html.escape(str(k["opts"])[:60]))
+        text += _(' (с ограничениями: {opts})', opts=str(k["opts"])[:60])
     return text
 
 
 def diff(old: dict, new: dict) -> list[str]:
-    """Что поменялось в доступе: строки для сообщения."""
+    """Что поменялось в доступе: строки для сообщения (обычный текст, HTML экранирует отправка алерта)."""
     lines: list[str] = []
     ok, nk = _keyset(old), _keyset(new)
     lines += [_key_line("➕", u, nk[(u, fp, o)]) for (u, fp, o) in sorted(set(nk) - set(ok))]
     lines += [_key_line("➖", u, ok[(u, fp, o)]) for (u, fp, o) in sorted(set(ok) - set(nk))]
     ou, nu = set(old.get("login_users") or []), set(new.get("login_users") or [])
-    lines += [_('➕ новый пользователь со входом: {u}', u=html.escape(u)) for u in sorted(nu - ou)]
-    lines += [_('➖ пользователь больше не может входить: {u}', u=html.escape(u)) for u in sorted(ou - nu)]
+    lines += [_('➕ новый пользователь со входом: {u}', u=u) for u in sorted(nu - ou)]
+    lines += [_('➖ пользователь больше не может входить: {u}', u=u) for u in sorted(ou - nu)]
     o0, n0 = set(old.get("uid0") or []), set(new.get("uid0") or [])
-    lines += [_('⚠️ ещё один пользователь с правами root (uid 0): {u}', u=html.escape(u)) for u in sorted(n0 - o0)]
+    lines += [_('⚠️ ещё один пользователь с правами root (uid 0): {u}', u=u) for u in sorted(n0 - o0)]
     og, ng = old.get("groups") or {}, new.get("groups") or {}
     for g in sorted(set(og) | set(ng)):
         a, b = set(og.get(g) or []), set(ng.get(g) or [])
-        lines += [_('➕ {u} в группе {g}', u=html.escape(u), g=html.escape(g)) for u in sorted(b - a)]
-        lines += [_('➖ {u} больше не в группе {g}', u=html.escape(u), g=html.escape(g)) for u in sorted(a - b)]
+        lines += [_('➕ {u} в группе {g}', u=u, g=g) for u in sorted(b - a)]
+        lines += [_('➖ {u} больше не в группе {g}', u=u, g=g) for u in sorted(a - b)]
     os_, ns = old.get("sudoers") or {}, new.get("sudoers") or {}
     for f in sorted(set(os_) | set(ns)):
         if f not in os_:
-            lines.append(_('➕ новый файл sudo: {f}', f=html.escape(f)))
+            lines.append(_('➕ новый файл sudo: {f}', f=f))
         elif f not in ns:
-            lines.append(_('➖ удалён файл sudo: {f}', f=html.escape(f)))
+            lines.append(_('➖ удалён файл sudo: {f}', f=f))
         elif os_[f] != ns[f]:
-            lines.append(_('✏️ изменён файл sudo: {f}', f=html.escape(f)))
+            lines.append(_('✏️ изменён файл sudo: {f}', f=f))
     return lines
 
 

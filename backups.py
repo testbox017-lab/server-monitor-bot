@@ -24,7 +24,9 @@ OWN_FILES = ("settings.json", "state.json", "actions.log")
 STATUS_EVERY = 1800  # чужие папки опрашиваем раз в 30 минут
 SIZE_DROP = 0.5      # новая копия меньше половины предыдущей — подозрительно
 
-_cache: dict = {"at": 0.0, "watched": None}
+RETRY_EVERY = 300    # помощник не ответил — повторить через 5 минут
+STALE_MAX = 7200     # и до 2 часов отдавать прошлый ответ: алерты о бэкапах не снимаются от одного сбоя
+_cache: dict = {"at": 0.0, "watched": None, "ok_at": 0.0}
 
 
 def own_dir(data_dir: Path) -> Path:
@@ -100,7 +102,8 @@ def helper(*args: str, timeout: int = 60, runner=subprocess.run) -> tuple[bool, 
 def watched_status(now: float | None = None, force: bool = False, helper_fn=helper) -> list[dict] | None:
     """Состояние папок из backup-watch. None — помощник недоступен или не обновлён."""
     now = now or time.time()
-    if force or _cache["watched"] is None or now - _cache["at"] >= STATUS_EVERY:
+    every = STATUS_EVERY if _cache["watched"] is not None and _cache.get("ok_at") == _cache["at"] else RETRY_EVERY
+    if force or now - _cache["at"] >= every:
         ok, out = helper_fn("backup-status")
         data = None
         if ok:
@@ -108,8 +111,12 @@ def watched_status(now: float | None = None, force: bool = False, helper_fn=help
                 data = json.loads(out)
             except ValueError:
                 data = None
-        _cache["watched"] = data
         _cache["at"] = now
+        if data is not None:
+            _cache["watched"] = data
+            _cache["ok_at"] = now
+        elif now - _cache.get("ok_at", 0.0) > STALE_MAX:
+            _cache["watched"] = None
     return _cache["watched"]
 
 

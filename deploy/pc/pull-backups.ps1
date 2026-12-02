@@ -90,12 +90,22 @@ function Invoke-Pull([string]$Server, [string]$Key, [string]$Dest, [int]$Keep) {
     }
 }
 
-$ok = Invoke-Pull $Server $Key $Dest $Keep
+# Планировщик Windows повторяет задачу (RestartCount) только если её не удалось запустить, а не при коде
+# выхода 1, поэтому неудачную выгрузку повторяем сами: ещё 2 попытки через 10 минут (укладывается в лимит 1 ч).
+function Invoke-PullRetry([string]$Server, [string]$Key, [string]$Dest, [int]$Keep) {
+    for ($i = 1; $i -le 3; $i++) {
+        if (Invoke-Pull $Server $Key $Dest $Keep) { return $true }
+        if ($i -lt 3) { Start-Sleep -Seconds 600 }
+    }
+    return $false
+}
+
+$ok = Invoke-PullRetry $Server $Key $Dest $Keep
 foreach ($x in @($cfg.Extra)) {
     if (-not $x -or -not $x.Server) { continue }
     $name = Pick $x.Name $null "server2"
     $xDest = Pick $x.Dest $null (Join-Path (Split-Path $Dest -Parent) $name)
     $xKey = Pick $x.Key $null $Key
-    if (-not (Invoke-Pull $x.Server $xKey $xDest $Keep)) { $ok = $false }
+    if (-not (Invoke-PullRetry $x.Server $xKey $xDest $Keep)) { $ok = $false }
 }
 if ($ok) { exit 0 } else { exit 1 }

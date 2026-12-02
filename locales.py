@@ -1515,6 +1515,10 @@ UK = {
         "Підтвердіть кнопкою «🔄 Перезавантажити зараз»",
     ", SSL истёк":
         ", SSL сплив",
+    "⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки восстановлены из settings.json.bak, последнее изменение из Telegram могло потеряться.":
+        "⚠️ settings.json був пошкоджений ({err}), збережений як settings.json.bad. Налаштування відновлено з settings.json.bak, остання зміна з Telegram могла загубитися.",
+    "⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки из Telegram сброшены к config.yaml.":
+        "⚠️ settings.json був пошкоджений ({err}), збережений як settings.json.bad. Налаштування з Telegram скинуто до config.yaml.",
 }
 
 EN = {
@@ -3029,4 +3033,8 @@ EN = {
         "Confirm with the «🔄 Reboot now» button",
     ", SSL истёк":
         ", SSL expired",
+    "⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки восстановлены из settings.json.bak, последнее изменение из Telegram могло потеряться.":
+        "⚠️ settings.json was corrupted ({err}), saved as settings.json.bad. Settings restored from settings.json.bak; the last change made in Telegram may be lost.",
+    "⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки из Telegram сброшены к config.yaml.":
+        "⚠️ settings.json was corrupted ({err}), saved as settings.json.bad. Settings changed in Telegram were reset to config.yaml.",
 }

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import yaml
@@ -121,13 +122,42 @@ class Settings:
         self.dir = data_dir(self.base, config_path)
         self.path = self.dir / "settings.json"
         self.overrides: dict = {}
+        self.load_error = ""        # settings.json был повреждён (тип ошибки), бот напишет при запуске
+        self.load_restored = False  # и настройки взяты из settings.json.bak
+        # меняют из нескольких потоков (кнопки идут параллельно), проверки читают cfg в фоне
+        self._lock = threading.RLock()
         if self.path.exists():
             try:
-                self.overrides = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                self.overrides = {}
+                self.overrides = self._read(self.path)
+            except (OSError, ValueError) as e:
+                self._recover(e)
         self.cfg: dict = {}
         self._merge()
+
+    @staticmethod
+    def _read(path: Path) -> dict:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        return data
+
+    def _recover(self, err: Exception) -> None:
+        """Битый settings.json не сбрасывает настройки молча: файл уходит в .bad, берём .bak, если он цел."""
+        self.load_error = type(err).__name__
+        try:
+            os.replace(self.path, self.path.with_name("settings.json.bad"))
+        except OSError:
+            pass
+        bak = self.path.with_name("settings.json.bak")
+        try:
+            self.overrides = self._read(bak)
+            self.load_restored = True
+        except (OSError, ValueError):
+            self.overrides = {}
+        try:
+            self._save()
+        except OSError:
+            pass
 
     def _merge(self) -> None:
         cfg = copy.deepcopy(self.base)
@@ -138,45 +168,51 @@ class Settings:
                 cfg["thresholds"].update(v or {})
             else:
                 cfg[k] = v
-        self.cfg.clear()
+        # Не clear()+update(): проверка в другом потоке не должна увидеть пустые настройки
+        for k in [k for k in self.cfg if k not in cfg]:
+            self.cfg.pop(k, None)
         self.cfg.update(cfg)
         i18n.set_lang(cfg.get("lang"))
 
     def set(self, key: str, value) -> None:
         """Изменить настройку и сохранить. Старый файл уходит в settings.json.bak."""
-        if key.startswith("thresholds."):
-            th = dict(self.overrides.get("thresholds") or {})
-            th[key.split(".", 1)[1]] = value
-            self.overrides["thresholds"] = th
-        elif key in EDITABLE:
-            self.overrides[key] = value
-        else:
-            raise KeyError(key)
-        self._save()
-        self._merge()
+        with self._lock:
+            if key.startswith("thresholds."):
+                th = dict(self.overrides.get("thresholds") or {})
+                th[key.split(".", 1)[1]] = value
+                self.overrides["thresholds"] = th
+            elif key in EDITABLE:
+                self.overrides[key] = value
+            else:
+                raise KeyError(key)
+            self._save()
+            self._merge()
 
     def toggle_item(self, key: str, name: str) -> bool:
         """Добавить/убрать элемент списка (services/containers/processes). True = теперь в списке."""
-        items = list(self.cfg.get(key) or [])
-        if name in items:
-            items.remove(name)
-            on = False
-        else:
-            items.append(name)
-            on = True
-        self.set(key, items)
-        return on
+        with self._lock:
+            items = list(self.cfg.get(key) or [])
+            if name in items:
+                items.remove(name)
+                on = False
+            else:
+                items.append(name)
+                on = True
+            self.set(key, items)
+            return on
 
     def unset(self, key: str) -> None:
         """Убрать изменение из Telegram: снова действует значение из config.yaml."""
-        if self.overrides.pop(key, None) is not None:
-            self._save()
-        self._merge()
+        with self._lock:
+            if self.overrides.pop(key, None) is not None:
+                self._save()
+            self._merge()
 
     def reset(self) -> None:
-        self.overrides = {}
-        self._save()
-        self._merge()
+        with self._lock:
+            self.overrides = {}
+            self._save()
+            self._merge()
 
     def _save(self) -> None:
         if self.path.exists():

@@ -93,6 +93,57 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(s2.cfg["services"], ["ssh"])
 
 
+class Review1202SettingsTest(unittest.TestCase):
+    """Ревью 02.12: повреждённый settings.json, настройки не пустеют при изменении, «Принял» не теряется."""
+
+    def setUp(self):
+        self.s = Settings(CONF)
+        self.s.reset()
+        self.addCleanup(self.s.reset)
+
+    def test_corrupt_settings_restored_from_bak(self):
+        self.s.set("thresholds.cpu", 70)
+        self.s.set("thresholds.cpu", 75)          # в .bak — 70
+        (TMP / "settings.json").write_text("{broken", encoding="utf-8")
+        s2 = Settings(CONF)
+        self.assertEqual(s2.load_error, "JSONDecodeError")
+        self.assertTrue(s2.load_restored)
+        self.assertEqual(s2.cfg["thresholds"]["cpu"], 70)
+        self.assertEqual((TMP / "settings.json.bad").read_text(encoding="utf-8"), "{broken")
+        self.assertEqual(json.loads((TMP / "settings.json").read_text(encoding="utf-8"))["thresholds"]["cpu"], 70)
+        (TMP / "settings.json").write_text("[1]", encoding="utf-8")
+        (TMP / "settings.json.bak").write_text("nope", encoding="utf-8")
+        s3 = Settings(CONF)
+        self.assertEqual(s3.load_error, "ValueError")
+        self.assertFalse(s3.load_restored)
+        self.assertEqual(s3.cfg["thresholds"]["cpu"], 90)
+        self.assertEqual(Settings(CONF).load_error, "")
+
+    def test_merge_never_empties_cfg(self):
+        seen = []
+        real_update = dict.update
+
+        class Watched(dict):
+            def update(self_, *a, **k):
+                seen.append(len(self_))
+                real_update(self_, *a, **k)
+        cfg = Watched(self.s.cfg)
+        self.s.cfg = cfg
+        self.s.set("thresholds.cpu", 80)
+        self.assertTrue(seen and min(seen) > 0)    # в момент обновления словарь не пустой
+        self.assertEqual(cfg["thresholds"]["cpu"], 80)
+
+    def test_ack_during_check_survives(self):
+        st = checks.AlertState()
+        st.active = ["cpu", "ram"]
+        st.acked = ["ram", "gone"]
+        acked = st.acked
+        with mock.patch.object(checks, "oom_kills", return_value=0):
+            checks.step({}, st, time.time(), {"cpu": "high", "ram": "high"})
+        self.assertIs(st.acked, acked)             # тот же список: параллельное «Принял» в него и попадёт
+        self.assertEqual(st.acked, ["ram"])
+
+
 class HostNameTest(unittest.TestCase):
     def test_server_name_from_config(self):
         with mock.patch.object(checks.platform, "node", return_value="ubuntu-1gb-hel1-1"):
@@ -1079,17 +1130,24 @@ class BackupsTest(unittest.TestCase):
         def helper_fn(*args):
             calls.append(args)
             return True, '[{"path": "/x", "max_age_h": 26, "exists": true, "count": 0, "total": 0, "newest": null, "previous": null}]'
-        backups._cache.update(at=0.0, watched=None)
+        backups._cache.update(at=0.0, watched=None, ok_at=0.0)
         self.assertEqual(backups.watched_status(T0, helper_fn=helper_fn)[0]["path"], "/x")
         backups.watched_status(T0 + 60, helper_fn=helper_fn)
         self.assertEqual(len(calls), 1)                       # кэш 30 минут
-        backups.watched_status(T0 + 60, force=True, helper_fn=lambda *a: (False, "sudo: a password is required"))
-        self.assertIsNone(backups._cache["watched"])
+        fail = lambda *a: (False, "sudo: a password is required")  # noqa: E731
+        # один сбой помощника не снимает алерты: остаётся прошлый ответ, повтор через 5 минут
+        self.assertEqual(backups.watched_status(T0 + 60, force=True, helper_fn=fail)[0]["path"], "/x")
+        backups.watched_status(T0 + 200, helper_fn=helper_fn)
+        self.assertEqual(len(calls), 1)
+        backups.watched_status(T0 + 400, helper_fn=helper_fn)
+        self.assertEqual(len(calls), 2)                       # повтор через 5 минут, ответ снова свежий
+        backups.watched_status(T0 + 400 + backups.STALE_MAX + 1, force=True, helper_fn=fail)
+        self.assertIsNone(backups._cache["watched"])          # дольше 2 часов — помощник недоступен
         self.assertEqual(backups.fetch(0, helper_fn=lambda *a, **k: (False, "too big: 99"))[1],
                          "файл больше 45 МБ, Telegram его не примет")
         self.assertEqual(backups.fetch(0, helper_fn=lambda *a, **k: (True, '{"file": "/run/x/a.tgz", "size": 1}'))[0],
                          Path("/run/x/a.tgz"))
-        backups._cache.update(at=0.0, watched=None)
+        backups._cache.update(at=0.0, watched=None, ok_at=0.0)
 
     def test_status_text(self):
         backups.make_backup(self.conf, self.dir)
@@ -3146,6 +3204,60 @@ def load_agent():
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
+
+
+class AgentReview1202Test(unittest.TestCase):
+    """Ревью 02.12: pull-stream отдаёт только обычные файлы, apt ждёт освободившийся замок."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a = load_agent()
+
+    def test_open_regular(self):
+        a = self.a
+        d = Path(tempfile.mkdtemp(dir=TMP))
+        (d / "f").write_bytes(b"x")
+        with a.open_regular(str(d / "f")) as f:
+            self.assertEqual(f.read(), b"x")
+        os.symlink(d / "f", d / "sym")
+        os.mkfifo(d / "fifo")
+        for bad in ("sym", "fifo", "nope"):
+            with self.assertRaises(OSError):
+                a.open_regular(str(d / bad))
+        os.link(d / "f", d / "hard")
+        with mock.patch.object(a, "hardlinks_protected", return_value=False), self.assertRaises(OSError):
+            a.open_regular(str(d / "hard"))
+        with mock.patch.object(a, "hardlinks_protected", return_value=True), a.open_regular(str(d / "hard")) as f:
+            self.assertEqual(f.read(), b"x")
+
+    def test_pull_stream_skips_hardlink(self):
+        import io
+        import tarfile
+        a = self.a
+        d = Path(tempfile.mkdtemp(dir=TMP))
+        (d / "b-1.tar.gz").write_bytes(b"one")
+        os.link(d / "b-1.tar.gz", d / "b-1.copy")
+        watch = d / "watch"
+        watch.write_text(f"{d} 26\n")
+        buf = io.BytesIO()
+        with mock.patch.object(a, "BACKUP_WATCH", str(watch)), mock.patch.object(a, "OFFSITE_STATUS", str(d / "o.json")), \
+                mock.patch.object(a, "newest_copies", return_value=[("x", str(d), "b-1.tar.gz")]), \
+                mock.patch.object(a, "hardlinks_protected", return_value=False):
+            a.pull_stream(buf)
+        buf.seek(0)
+        with tarfile.open(fileobj=buf) as t:
+            self.assertEqual(t.getnames(), ["SHA256SUMS"])
+
+    def test_apt_waits_for_lock(self):
+        a = self.a
+        for mode in ("security", "all"):
+            with mock.patch.object(a, "apt_running", return_value=False), \
+                    mock.patch.object(a, "_run", return_value={"ok": True, "out": ""}) as run:
+                a.apt_upgrade(mode)
+            script = run.call_args_list[-1].args[0][-1]
+            self.assertIn("apt-get -o DPkg::Lock::Timeout=300 update", script)
+            if mode == "all":
+                self.assertIn("-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade", script)
 
 
 class AgentTest(unittest.TestCase):

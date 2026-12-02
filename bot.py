@@ -1420,7 +1420,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 except BadRequest:
                     pass
         elif cmd == "ackall":
-            STATE.acked = list(STATE.active)
+            STATE.acked.extend(k for k in list(STATE.active) if k not in STATE.acked)
             STATE.save()
             note = _('Принято: {len}', len=len(STATE.acked)) if STATE.acked else _('Активных алертов нет')
         elif cmd == "snz":
@@ -2388,6 +2388,14 @@ async def on_startup(app: Application) -> None:
         parts.append(_('▶️ Мониторинг запущен на {escape}', escape=html.escape(host())))
     if reboot_msg:
         parts.append(reboot_msg)
+    if S.load_error:
+        if S.load_restored:
+            parts.append(_('⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки '
+                           'восстановлены из settings.json.bak, последнее изменение из Telegram могло потеряться.',
+                           err=S.load_error))
+        else:
+            parts.append(_('⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки из '
+                           'Telegram сброшены к config.yaml.', err=S.load_error))
     if STATE.load_error:
         parts.append(_('⚠️ {load_error}. Состояние начато заново: алерты, известные IP и сроки автобанов сброшены. '
                        'Заблокированные IP видны в «Безопасность → Заблокированные IP».',

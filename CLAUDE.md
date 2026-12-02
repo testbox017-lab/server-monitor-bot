@@ -103,7 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 304 теста, ~30 с
+python -m unittest discover tests      # сейчас 310 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -220,6 +220,11 @@ python -m unittest discover tests      # сейчас 304 теста, ~30 с
   перед `pip install` сохраняет `pip freeze` в `.bak-update-…/requirements.lock` и при откате ставит из него точные
   версии; `update-run`/`apt-upgrade-run` отказываются при `SUDO_USER` (только через `systemd-run`); в замках
   `/run/monitor-bot-*.lock` PID, замок убитого процесса снимается.
+- 2026-12-02 — остальные пункты ревью: `Settings` меняет `cfg` на месте без `clear()` и под блокировкой, «✔️ Принял»
+  во время проверки не теряется; битый `settings.json` уходит в `.bad`, настройки берутся из `settings.json.bak`,
+  бот пишет об этом при запуске; один сбой `backup-status` не снимает алерты о бэкапах (прошлый ответ до 2 ч,
+  повтор через 5 мин). Агент (ставится вручную): `pull-stream` отдаёт только обычные файлы (`open_regular`),
+  apt ждёт занятый замок до 5 мин. `pull-backups.ps1` сам повторяет неудачную выгрузку (ещё 2 раза через 10 мин).
 
 ## Что осталось
 

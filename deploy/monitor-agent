@@ -695,10 +695,11 @@ def apt_upgrade(mode: str) -> dict:
     if apt_running():
         return {"ok": False, "out": "package upgrade is already running"}
     if mode == "security":
-        script = "apt-get update -q && unattended-upgrade -v"
+        script = "apt-get -o DPkg::Lock::Timeout=300 update -q && unattended-upgrade -v"
     else:
-        script = ("apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q "
-                  "-o Dpkg::Options::=--force-confold upgrade")
+        # ждём до 5 минут, если apt занят (например, unattended-upgrades), а не падаем сразу
+        script = ("apt-get -o DPkg::Lock::Timeout=300 update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q "
+                  "-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade")
     _run(["systemctl", "reset-failed", APT_UNIT], 10)
     return _run(["systemd-run", f"--unit={APT_UNIT}", "--collect", "sh", "-c",
                  f"{script} > /var/log/monitor-agent-apt.log 2>&1"], 30)
@@ -792,6 +793,30 @@ class HashReader:
         return b
 
 
+def hardlinks_protected() -> bool:
+    try:
+        with open("/proc/sys/fs/protected_hardlinks", encoding="utf-8") as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def open_regular(path: str):
+    """Открыть обычный файл без перехода по ссылкам (как в monitor-bot-action). Жёсткая ссылка допустима,
+    только если ядро не даёт ссылаться на чужие файлы (fs.protected_hardlinks=1): иначе через неё можно
+    подсунуть, например, /etc/shadow. O_NONBLOCK — чтобы FIFO не повесил открытие (для файла он ничего не меняет)."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    f = os.fdopen(fd, "rb")
+    st = os.fstat(f.fileno())
+    if not stat.S_ISREG(st.st_mode):
+        f.close()
+        raise OSError("not a regular file")
+    if st.st_nlink > 1 and not hardlinks_protected():
+        f.close()
+        raise OSError("hard link refused (fs.protected_hardlinks is off)")
+    return f
+
+
 def pull_stream(out=None) -> int:
     """Для ПК (ключ с command="... pull-stream"): tar в stdout — <метка>/<файл> и SHA256SUMS в конце,
     тот же формат, что у monitor-bot-action pull-stream на главном сервере."""
@@ -806,10 +831,10 @@ def pull_stream(out=None) -> int:
     with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
         for label, path, name in items:
             try:
-                fd = os.open(os.path.join(path, name), os.O_RDONLY | os.O_NOFOLLOW)
+                f = open_regular(os.path.join(path, name))
             except OSError:
                 continue
-            with os.fdopen(fd, "rb") as f:
+            with f:
                 st = os.fstat(f.fileno())
                 info = tarfile.TarInfo(f"{label}/{name}")
                 info.size, info.mtime, info.mode = st.st_size, int(st.st_mtime), 0o600

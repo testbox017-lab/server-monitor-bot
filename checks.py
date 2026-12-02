@@ -1029,7 +1029,12 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
     for key in list(state.since):
         if key not in results:
             state.since.pop(key)
-    state.acked = [k for k in state.acked if k in state.active]
+    # на месте, а не новым списком: «✔️ Принял», нажатое во время проверки, не потеряется
+    for key in [k for k in state.acked if k not in state.active]:
+        try:
+            state.acked.remove(key)
+        except ValueError:
+            pass
 
     # OOM killer — событие, не состояние
     n = oom_kills()

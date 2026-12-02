@@ -103,7 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 293 теста, ~30 с
+python -m unittest discover tests      # сейчас 300 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -210,6 +210,12 @@ python -m unittest discover tests      # сейчас 293 теста, ~30 с
 - 2026-12-01 (после PR #59, с согласия пользователя): шесть пакетов docker-ce донастроены (`dpkg --configure -a`,
   контейнеры не перезапускались), поставлен бэкап `BankInfo_bot` из PR #60 и сделана первая копия
   (старый список — `backup-watch.bak-bankinfo`), архив переезда на OVH удалён.
+
+- 2026-12-02 — ревью кода (`/mnt/project-files/reviews/code-review-2026-12-02.md`) и исправления в коде бота:
+  второе подтверждение перезагрузки — своя кнопка `do:токен:2` (двойное нажатие первой больше не перезагружает),
+  в сгруппированном алерте у событий другого сервера `[имя]`, таймауты у `systemctl`, `since` для агента и журнала
+  sshd не дальше часа, окно SSH не теряется при сбое `journalctl`, истёкший SSL-сертификат — «истёк», тексты
+  алертов доступа без двойного экранирования, `/logs` для служб с `@`. Помощник — отдельным PR.
 
 ## Что осталось
 

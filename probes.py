@@ -25,6 +25,8 @@ from i18n import _
 SCHEMES = ("http", "https", "tcp", "ping", "dns")
 SSL_STEPS = (14, 7, 3, 1, 0)       # за сколько дней до окончания предупреждать
 SSL_RECHECK = 6 * 3600             # срок сертификата перепроверяем раз в 6 часов
+X509_V_ERR_CERT_HAS_EXPIRED = 10   # код OpenSSL «certificate has expired»
+EXPIRED_DAYS = -1.0                # так помечаем истёкший сертификат, срок которого не прочитать
 MAX_BODY = 1024 * 1024
 
 
@@ -179,6 +181,9 @@ def ssl_days_left(host: str, port: int = 443, timeout: float = 10) -> float | No
         with socket.create_connection((host, port), timeout=timeout) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as s:
                 cert = s.getpeercert()
+    except ssl.SSLCertVerificationError as e:
+        # истёкший сертификат проверку не проходит, и срок из него не прочитать: считаем, что он уже истёк
+        return EXPIRED_DAYS if getattr(e, "verify_code", None) == X509_V_ERR_CERT_HAS_EXPIRED else None
     except Exception:  # noqa: BLE001
         return None
     not_after = cert.get("notAfter") if cert else None
@@ -293,6 +298,6 @@ def probes_text(cfg: dict, state) -> str:
         if t and t.scheme == "https":
             d = state.ssl_days.get(host_key(t.host, t.port))
             if d is not None:
-                extra += _(', SSL ещё {d:.0f} дн.', d=d)
+                extra += _(', SSL ещё {d:.0f} дн.', d=d) if d > 0 else _(', SSL истёк')
         lines.append(f"{icon} {html.escape(raw)} — {html.escape(detail)}{extra}")
     return "\n".join(lines)

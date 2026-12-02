@@ -1511,6 +1511,10 @@ UK = {
         'Залишок на рахунку Hetzner API не показує: рахунок списується зі способу оплати в акаунті',
     '✅ Оплачено до {d}':
         '✅ Оплачено до {d}',
+    "Подтвердите кнопкой «🔄 Перезагрузить сейчас»":
+        "Підтвердіть кнопкою «🔄 Перезавантажити зараз»",
+    ", SSL истёк":
+        ", SSL сплив",
 }
 
 EN = {
@@ -3021,4 +3025,8 @@ EN = {
         "Hetzner's API has no account balance: invoices are charged to the payment method on the account",
     '✅ Оплачено до {d}':
         '✅ Paid until {d}',
+    "Подтвердите кнопкой «🔄 Перезагрузить сейчас»":
+        "Confirm with the «🔄 Reboot now» button",
+    ", SSL истёк":
+        ", SSL expired",
 }

@@ -1438,9 +1438,15 @@ class BotButtonsTest(unittest.TestCase):
             q, _ = self.press(f"do:{token}")
             rb.assert_not_called()
             self.assertIn("второе", q.edit_message_text.await_args.args[0])
+            self.assertEqual(q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data,
+                             f"do:{token}:2")
             q, _ = self.press(f"do:{token}", chat=7)  # чужой чат
             rb.assert_not_called()
-            q, _ = self.press(f"do:{token}")
+            q, _ = self.press(f"do:{token}")  # двойное нажатие кнопки первого шага — не второе подтверждение
+            rb.assert_not_called()
+            q.edit_message_text.assert_not_awaited()
+            self.assertIn("Перезагрузить сейчас", q.answer.await_args.args[0])
+            q, _ = self.press(f"do:{token}:2")
             rb.assert_called_once()
 
     def test_action_cancel_and_service_allowlist(self):
@@ -1743,7 +1749,7 @@ class BotButtonsTest(unittest.TestCase):
 
     def test_net_button(self):
         b = self.bot
-        with mock.patch.object(network, "net_text", return_value="🌐 <b>Сеть и диск</b>") as nt:
+        with mock.patch.object(network, "net_text", return_value="🌐 <b>Сеть и диск</b>"):
             q, upd = self.press("net")
             self.assertIn("Сеть и диск", upd.effective_message.reply_text.await_args.args[0])
             q, _ = self.press("net:r")
@@ -3581,7 +3587,6 @@ class RemoteCardBotTest(unittest.TestCase):
             self.assertLessEqual(len(d.encode()), 64, d)
 
     def test_confirm_runs_on_remote(self):
-        b = self.bot
         __, upd = self.press("rs:ovh:do:ctr:app")
         kbd = upd.effective_message.reply_text.await_args.kwargs["reply_markup"]
         yes = next(c for c in self.cbs(kbd) if c.startswith("do:"))
@@ -3990,7 +3995,8 @@ class AccessTest(unittest.TestCase):
         self.assertEqual(log, [[T0, "ovh|access"]])
         self.assertEqual(access.access_events({"access_alerts": False}, old, new, T0, False), ([], old))
         bad = dict(new, keys={"root": [{"fp": "SHA256:x", "comment": "<b>"}]})
-        self.assertIn("&lt;b&gt;", access.access_events(cfg, old, bad, T0, False)[0][0].text)
+        # текст алерта обычный: HTML экранирует отправка (monitor_job), иначе было бы двойное экранирование
+        self.assertIn("«<b>»", access.access_events(cfg, old, bad, T0, False)[0][0].text)
 
     def test_local_check_interval(self):
         st = checks.AlertState()
@@ -4189,7 +4195,7 @@ class ReportTest(unittest.TestCase):
         self.assertIn("часы не синхронизируются", att)
 
     def test_past_date_uses_snapshot_and_daily(self):
-        from datetime import date, datetime
+        from datetime import date
         day = date(2026, 11, 20)
         since, until = self.r.day_bounds(day, self.utc)
         self.store.add_snapshot("", {"boot": since - 3600, "ntp": True, "upd": {"n": 0}}, until - 600, self.utc)
@@ -4513,3 +4519,101 @@ class ReportScheduleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Review1202Test(unittest.TestCase):
+    """Исправления по ревью 02.12.2026."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.argv = ["bot.py", str(CONF)]
+        import bot
+        cls.bot = bot
+
+    def test_group_text_names_other_server(self):
+        a = [checks.Alert("🔐 Вход по SSH: root с нового IP 1.2.3.4 (publickey)", None, "event", server="ovh"),
+             checks.Alert("[ovh] ❌ Служба cron не работает (failed)", "ovh|svc:cron", server="ovh"),
+             checks.Alert("🔥 Высокая загрузка CPU", "cpu")]
+        text = self.bot.group_text(a)
+        self.assertIn("• [ovh] 🔐 Вход по SSH", text)
+        self.assertIn("• [ovh] ❌ Служба cron", text)
+        self.assertNotIn("[ovh] [ovh]", text)
+        self.assertIn("• 🔥 Высокая", text)
+
+    def test_systemctl_timeout_does_not_hang(self):
+        err = subprocess.TimeoutExpired(["systemctl"], 15)
+        with mock.patch.object(checks, "IS_WINDOWS", False), \
+             mock.patch.object(checks.shutil, "which", return_value="/bin/systemctl"), \
+             mock.patch.object(checks.subprocess, "run", side_effect=err) as run:
+            self.assertEqual(checks._service_state_once("cron"), "unknown")
+            self.assertEqual(checks.running_services(), [])
+        self.assertTrue(all(c.kwargs.get("timeout") for c in run.call_args_list))
+
+    def test_remote_since_capped(self):
+        st = checks.AlertState()
+        st.remote_ssh_at["ovh"] = T0 - 86400   # сервер не отвечал сутки
+        got = []
+
+        def fetcher(srv, cfg, data_dir, since):
+            got.append(since)
+            return None, "timeout"
+        remote.evaluate({"remote_servers": [{"name": "ovh", "host": "h"}]}, st, T0, None, fetcher)
+        self.assertEqual(got, [T0 - remote.SINCE_MAX])
+        st.remote_ssh_at["ovh"] = T0 - 60
+        remote.evaluate({"remote_servers": [{"name": "ovh", "host": "h"}]}, st, T0, None, fetcher)
+        self.assertEqual(got[-1], T0 - 60)
+
+    def test_ssh_window_kept_when_journal_fails(self):
+        cfg = {"ssh_alerts": True, "port_alerts": False, "update_alerts": False}
+        st = checks.AlertState(ssh_checked=T0)
+        security.events(cfg, st, T0 + 60, False, False, ssh_text_fn=lambda since: None)
+        self.assertEqual(st.ssh_checked, T0)            # журнал не прочитался — окно не потеряно
+        seen = []
+        security.events(cfg, st, T0 + 120, False, False, ssh_text_fn=lambda since: seen.append(since) or "")
+        self.assertEqual(seen, [T0])
+        self.assertEqual(st.ssh_checked, T0 + 120)
+        st.ssh_checked = T0 - 86400                     # долгая пауза — читаем не дальше часа назад
+        security.events(cfg, st, T0, False, False, ssh_text_fn=lambda since: seen.append(since) or "")
+        self.assertEqual(seen[-1], T0 - security.FAIL_KEEP)
+
+    def test_ssl_expired_certificate(self):
+        e = probes.ssl.SSLCertVerificationError("certificate verify failed")
+        e.verify_code = probes.X509_V_ERR_CERT_HAS_EXPIRED
+        sock = mock.MagicMock()
+        sock.__enter__.return_value = sock
+        with mock.patch.object(probes.socket, "create_connection", return_value=sock), \
+             mock.patch.object(probes.ssl.SSLContext, "wrap_socket", side_effect=e):
+            self.assertLess(probes.ssl_days_left("example.com"), 0)
+            e.verify_code = 62   # имя не совпадает — срок неизвестен
+            self.assertIsNone(probes.ssl_days_left("example.com"))
+        st = checks.AlertState(ssl_days={"example.com": probes.EXPIRED_DAYS}, ssl_checked={"example.com": T0})
+        cfg = {"probes": ["https://example.com"]}
+        out = probes.ssl_events(cfg, st, T0 + 10, False, False, days_fn=lambda h, p: None)
+        self.assertIn("истёк", out[0].text)
+        st.probe_last["https://example.com"] = [False, "SSL", 0, T0]
+        self.assertIn("SSL истёк", probes.probes_text(cfg, st))
+
+    def test_access_text_not_double_escaped(self):
+        old = {"keys": {}, "sudoers": {}, "login_users": []}
+        new = {"keys": {"root": [{"type": "ssh-ed25519", "fp": "SHA256:abc", "comment": "a&b"}]}, "sudoers": {},
+               "login_users": ["x<y"]}
+        text = access.access_events({}, old, new, T0, False)[0][0].text
+        self.assertIn("«a&b»", text)
+        self.assertIn("x<y", text)
+        self.assertIn("Контейнер a&b открыт", access.exposed_text("a&b", ["80/tcp"]))
+
+    def test_logs_command_accepts_service_with_at(self):
+        b = self.bot
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.reply_text = mock.AsyncMock()
+        ctx = mock.MagicMock()
+        ctx.args = ["getty@tty1"]
+        with mock.patch.dict(b.CFG, {"log_services": ["getty@tty1"]}), \
+             mock.patch.object(checks, "logs_text", return_value="📜 ok") as lt:
+            asyncio.run(b.cmd_logs(upd, ctx))
+        lt.assert_called_once_with("getty@tty1", 30, True)
+        ctx.args = ["bad name;"]
+        asyncio.run(b.cmd_logs(upd, ctx))
+        self.assertIn("Неверное имя", upd.effective_message.reply_text.await_args.args[0])

@@ -197,7 +197,10 @@ def alert_kb(key: str | None = None, ackable: bool = False) -> InlineKeyboardMar
 def group_text(alerts: list) -> str:
     lines = [f"<b>{html.escape(host())}</b>", _('Сразу {len} событий:', len=len(alerts))]
     for a in alerts:
-        lines.append("• " + html.escape(a.text[:300]))
+        # у событий другого сервера (вход по SSH, перезапуск контейнера) имени сервера в тексте нет — добавляем
+        srv = getattr(a, "server", None)
+        prefix = f"[{srv}] " if srv and not a.text.startswith(f"[{srv}] ") else ""
+        lines.append("• " + html.escape((prefix + a.text)[:300]))
     text = "\n".join(lines)
     return text if len(text) < 3900 else text[:3900] + "\n…"
 
@@ -224,8 +227,11 @@ def actions_menu() -> tuple[str, InlineKeyboardMarkup]:
     return text, InlineKeyboardMarkup(rows)
 
 
-def confirm_kb(token: str, yes: str = N_('✅ Да, выполнить')) -> InlineKeyboardMarkup:
-    return kb([Btn(_(yes), callback_data=f"do:{token}"), Btn(_('✖️ Отмена'), callback_data=f"no:{token}")])
+def confirm_kb(token: str, yes: str = N_('✅ Да, выполнить'), step: str = "") -> InlineKeyboardMarkup:
+    """step — шаг подтверждения в данных кнопки: у второго шага перезагрузки «do:токен:2», чтобы быстрое двойное
+    нажатие кнопки первого шага не прошло как второе подтверждение."""
+    suffix = f":{step}" if step else ""
+    return kb([Btn(_(yes), callback_data=f"do:{token}{suffix}"), Btn(_('✖️ Отмена'), callback_data=f"no:{token}")])
 
 
 def actions_log_text() -> str:
@@ -932,7 +938,7 @@ async def cmd_logs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                    kb(*[btns[i:i + 2] for i in range(0, len(btns), 2)]) if btns else None)
         return
     name = ctx.args[0]
-    if not checks.valid_container(name):
+    if not (checks.valid_container(name) or (is_service_log(name) and checks.valid_service(name))):
         await send(update, _('Неверное имя контейнера: {escape}', escape=html.escape(name[:64])))
         return
     tail = int(ctx.args[1]) if len(ctx.args) > 1 and ctx.args[1].isdigit() else 30
@@ -1662,7 +1668,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             else:
                 await handle_act(update, parts)
         elif cmd in ("do", "no"):
-            note = await handle_confirm(update, cmd, parts[1])
+            note = await handle_confirm(update, cmd, parts[1], parts[2] if len(parts) > 2 else "")
         elif cmd == "name":
             if parts[1] == "reset":
                 S.unset("server_name")
@@ -1877,7 +1883,7 @@ def net_kb() -> InlineKeyboardMarkup:
     return kb([Btn(_('🔄 Обновить'), callback_data="net:r"), Btn(_('📈 График'), callback_data="chart:24h")])
 
 
-async def handle_confirm(update: Update, cmd: str, token: str) -> str | None:
+async def handle_confirm(update: Update, cmd: str, token: str, step: str = "") -> str | None:
     chat_id = update.effective_chat.id
     p = ACT.take(token, chat_id)
     if p is None:
@@ -1887,12 +1893,18 @@ async def handle_confirm(update: Update, cmd: str, token: str) -> str | None:
         ACT.drop(token)
         await edit(update, _('✖️ Отменено: {describe}', describe=actions.describe(p)))
         return _('Отменено')
-    if p.kind in ("reboot", "rreboot") and p.stage == 1:
-        p.stage = 2
-        p.expires = time.time() + 60
-        await edit(update, _('⚠️ <b>Точно перезагрузить сервер?</b> Это второе и последнее подтверждение.'),
-                   confirm_kb(token, _('🔄 Перезагрузить сейчас')))
-        return None
+    if p.kind in ("reboot", "rreboot"):
+        if p.stage == 1:
+            if step:
+                return None  # кнопки второго шага ещё не было: чужие данные не выполняем
+            p.stage = 2
+            p.expires = time.time() + 60
+            await edit(update, _('⚠️ <b>Точно перезагрузить сервер?</b> Это второе и последнее подтверждение.'),
+                       confirm_kb(token, _('🔄 Перезагрузить сейчас'), "2"))
+            return None
+        if step != "2":
+            # повторное (двойное) нажатие кнопки первого шага — не второе подтверждение
+            return _('Подтвердите кнопкой «🔄 Перезагрузить сейчас»')
     ACT.drop(token)
     await edit(update, _('⏳ Выполняю: {describe}…', describe=actions.describe(p)))
     ok, out = await asyncio.to_thread(ACT.execute, p)

@@ -324,9 +324,13 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool,
     # и не запоминались бы свои IP. При выключенных уведомлениях только не шлём сообщения.
     if cfg.get("ssh_alerts", True):
         since = state.ssh_checked
-        state.ssh_checked = int(now)
+        text = None
         if since:
-            text = ssh_text_fn(since)
+            # не дальше часа назад: после долгой паузы старые попытки для автобана уже не важны
+            text = ssh_text_fn(max(int(since), int(now) - FAIL_KEEP))
+        if not since or text is not None:
+            state.ssh_checked = int(now)  # журнал не прочитался — окно не теряем, прочитаем в следующий раз
+        if since:
             if text:
                 accepted, failed = parse_ssh(text)
                 for user, ip, method, fp in accepted:

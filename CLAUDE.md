@@ -103,7 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 300 тестов, ~30 с
+python -m unittest discover tests      # сейчас 304 теста, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -215,7 +215,11 @@ python -m unittest discover tests      # сейчас 300 тестов, ~30 с
   второе подтверждение перезагрузки — своя кнопка `do:токен:2` (двойное нажатие первой больше не перезагружает),
   в сгруппированном алерте у событий другого сервера `[имя]`, таймауты у `systemctl`, `since` для агента и журнала
   sshd не дальше часа, окно SSH не теряется при сбое `journalctl`, истёкший SSL-сертификат — «истёк», тексты
-  алертов доступа без двойного экранирования, `/logs` для служб с `@`. Помощник — отдельным PR.
+  алертов доступа без двойного экранирования, `/logs` для служб с `@`. PR #61.
+  Помощник (PR #62, заменён на Hetzner вручную 2026-12-02, копия `monitor-bot-action.bak-review-20261202-164701`):
+  перед `pip install` сохраняет `pip freeze` в `.bak-update-…/requirements.lock` и при откате ставит из него точные
+  версии; `update-run`/`apt-upgrade-run` отказываются при `SUDO_USER` (только через `systemd-run`); в замках
+  `/run/monitor-bot-*.lock` PID, замок убитого процесса снимается.
 
 ## Что осталось
 

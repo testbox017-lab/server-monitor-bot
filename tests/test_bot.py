@@ -2817,6 +2817,93 @@ class PackageUpdatesTest(unittest.TestCase):
             self.assertEqual(pkgupdates.reboot_info(), ["linux-base"])
 
 
+class HelperReview1202Test(unittest.TestCase):
+    """Ревью 02.12: откат зависимостей по pip freeze, запуск *-run только через systemd-run, зависший замок."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.h = load_helper()
+
+    def code(self, *argv):
+        with mock.patch("sys.stdout", io.StringIO()), self.assertRaises(SystemExit) as e:
+            self.h.main(list(argv))
+        return e.exception.code
+
+    def test_run_commands_refuse_direct_sudo(self):
+        h = self.h
+        with mock.patch.dict(h.os.environ, {"SUDO_USER": "monitor"}), \
+             mock.patch.object(h, "update_run") as ur, mock.patch.object(h, "apt_upgrade_run") as ar:
+            self.assertEqual(self.code("update-run", "b" * 40), 2)
+            self.assertEqual(self.code("apt-upgrade-run", "all"), 2)
+        ur.assert_not_called()
+        ar.assert_not_called()
+        env = {k: v for k, v in h.os.environ.items() if k != "SUDO_USER"}
+        with mock.patch.dict(h.os.environ, env, clear=True), mock.patch.object(h, "apt_upgrade_run") as ar:
+            h.main(["apt-upgrade-run", "all"])   # из systemd-run SUDO_USER нет
+        ar.assert_called_once_with("all")
+
+    def test_stale_lock_is_taken_over(self):
+        h = self.h
+        d = Path(tempfile.mkdtemp(dir=TMP))
+        lock = d / "lock"
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        lock.write_text(str(child.pid))          # процесс убит, замок остался
+        self.assertFalse(h.lock_busy(str(lock)))
+        self.assertFalse(lock.exists())
+        lock.write_text(str(os.getpid()))        # живой процесс
+        self.assertTrue(h.lock_busy(str(lock)))
+        self.assertIsNone(h.take_lock(str(lock), 0o600))
+        lock.write_text("")                      # замок старого помощника — не трогаем
+        self.assertTrue(h.lock_busy(str(lock)))
+        lock.write_text(str(child.pid))
+        fd = h.take_lock(str(lock), 0o600)
+        self.assertIsNotNone(fd)
+        os.close(fd)
+        self.assertEqual(lock.read_text(), str(os.getpid()))
+
+    def test_pip_freeze_lines(self):
+        h = self.h
+        out = "psutil==7.2.2\n-e git+https://x#egg=y\n# comment\nPyYAML==6.0.4\n"
+        with mock.patch.object(h, "run", return_value=mock.Mock(returncode=0, stdout=out)):
+            self.assertEqual(h.pip_freeze(), "psutil==7.2.2\nPyYAML==6.0.4\n")
+        with mock.patch.object(h, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertIsNone(h.pip_freeze())
+
+    def test_rollback_restores_frozen_versions(self):
+        h = self.h
+        base = Path(tempfile.mkdtemp(dir=TMP))
+        app = base / "monitor_bot"
+        for root, req in ((app, "psutil>=7.2\n"), (base / "dl" / "src", "psutil>=7.3\n")):
+            (root / "tests").mkdir(parents=True)
+            (root / "deploy").mkdir()
+            (root / "bot.py").write_text("x\n")
+            (root / "requirements.txt").write_text(req)
+        (app / "venv").mkdir()
+        installs = []
+
+        def pip_install(req):
+            installs.append((req, Path(req).read_text()))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(h, "APP_DIR", str(app)), mock.patch.object(h, "RESULT_FILE", str(base / "res.json")), \
+             mock.patch.object(h, "LOCK_FILE", str(base / "lock")), mock.patch.object(h, "NOT_AUTO", ()), \
+             mock.patch.object(h, "download", return_value=str(base / "dl" / "src")), \
+             mock.patch.object(h, "check_ownership"), mock.patch.object(h, "check_in_main"), \
+             mock.patch.object(h.os, "chown"), mock.patch.object(h, "gid", return_value=0), \
+             mock.patch.object(h.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="", stderr="OK")), \
+             mock.patch.object(h, "pip_freeze", return_value="psutil==7.2.2\n"), \
+             mock.patch.object(h, "pip_install", side_effect=pip_install), \
+             mock.patch.object(h, "healthy_after_restart", side_effect=[(False, "failed"), (True, "active")]):
+            h.update_run("b" * 40)
+        res = json.loads((base / "res.json").read_text())
+        self.assertEqual(res["stage"], "rolled_back", res)
+        self.assertEqual(installs[0][1], "psutil>=7.3\n")                   # обновление
+        self.assertTrue(installs[1][0].endswith("requirements.lock"))      # откат — точные версии
+        self.assertEqual(installs[1][1], "psutil==7.2.2\n")
+        self.assertIn("зависимости возвращены", res["notes"])
+        self.assertFalse((base / "lock").exists())
+
+
 class HelperAptTest(unittest.TestCase):
     """Команды помощника apt-upgrade / apt-upgrade-run без настоящего apt."""
 

@@ -602,6 +602,54 @@ def healthy_after_restart() -> tuple[bool, str]:
     return False, f"{state}, автоперезапусков {restarts}"
 
 
+def lock_busy(path: str) -> bool:
+    """Замок занят, если в нём PID живого процесса. Замок процесса, убитого по SIGKILL, снимается.
+    Пустой или непонятный замок (старая версия помощника) считается занятым."""
+    try:
+        with open(path, encoding="ascii") as f:
+            pid = int(f.read().strip() or "0")
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def take_lock(path: str, mode: int) -> int | None:
+    """Взять замок (O_EXCL) и записать в него свой PID. None — уже занят живым процессом."""
+    for __ in range(2):
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+        except FileExistsError:
+            if lock_busy(path):
+                return None
+            continue
+        os.write(fd, str(os.getpid()).encode())
+        return fd
+    return None
+
+
+def pip_freeze() -> str | None:
+    """Точные версии пакетов venv перед обновлением, чтобы откат вернул именно их."""
+    r = run([os.path.join(APP_DIR, "venv/bin/pip"), "freeze", "--exclude-editable"], timeout=120)
+    if r.returncode != 0:
+        return None
+    lines = [ln.strip() for ln in r.stdout.splitlines() if "==" in ln and not ln.startswith(("-", "#"))]
+    return "\n".join(lines) + "\n" if lines else None
+
+
 def read_version() -> dict:
     try:
         with open(os.path.join(APP_DIR, "VERSION"), encoding="utf-8") as f:
@@ -614,9 +662,8 @@ def update_run(sha: str) -> None:
     """Выполняется в отдельной службе systemd, чтобы перезапуск бота её не убил."""
     if not SHA_RE.match(sha):
         die("bad sha")
-    try:
-        lock = os.open(LOCK_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
+    lock = take_lock(LOCK_FILE, 0o600)
+    if lock is None:
         die("update already running", 1)
     old = read_version()
     result = {"sha": sha, "from": old.get("sha"), "ok": False, "stage": "check", "notes": []}
@@ -654,6 +701,12 @@ def update_run(sha: str) -> None:
             old_req = os.path.join(APP_DIR, "requirements.txt")
             req_changed = not (os.path.exists(old_req) and filecmp.cmp(old_req, os.path.join(src, "requirements.txt"),
                                                                      shallow=False))
+            lock_file = os.path.join(bak, "requirements.lock")
+            if req_changed:
+                frozen = pip_freeze()
+                if frozen:
+                    with open(lock_file, "w", encoding="utf-8") as f:
+                        f.write(frozen)
             result["stage"] = "install"
             copy_code(src, APP_DIR, group)
             if req_changed:
@@ -683,8 +736,10 @@ def update_run(sha: str) -> None:
             copy_code(bak, APP_DIR, group)
             if os.path.exists(os.path.join(bak, "VERSION")):
                 shutil.copy2(os.path.join(bak, "VERSION"), ver)
-            if req_changed and os.path.exists(os.path.join(bak, "requirements.txt")):
-                r = pip_install(os.path.join(APP_DIR, "requirements.txt"))  # вернуть прежние версии пакетов
+            if req_changed and (os.path.exists(lock_file) or os.path.exists(os.path.join(bak, "requirements.txt"))):
+                # requirements.txt задаёт только нижние границы, поэтому новые версии ему тоже подходят:
+                # точные прежние версии берём из pip freeze, сделанного перед обновлением
+                r = pip_install(lock_file if os.path.exists(lock_file) else os.path.join(APP_DIR, "requirements.txt"))
                 result["notes"].append("зависимости возвращены" if r.returncode == 0 else
                                        "вернуть зависимости не удалось: " + (r.stderr or r.stdout).strip()[-200:])
             ok2, state2 = healthy_after_restart()
@@ -702,7 +757,7 @@ def update_run(sha: str) -> None:
 def update(sha: str) -> None:
     if not SHA_RE.match(sha):
         die("bad sha")
-    if os.path.exists(LOCK_FILE):
+    if lock_busy(LOCK_FILE):
         die("update already running", 1)
     unit = "monitor-bot-update-" + sha[:7]
     r = run(["systemd-run", f"--unit={unit}", "--collect", "--quiet", "/usr/bin/python3", "-I",
@@ -732,7 +787,7 @@ def apt_upgradable() -> dict[str, tuple[str, bool]] | None:
 
 
 def apt_refresh() -> None:
-    if os.path.exists(APT_LOCK):
+    if lock_busy(APT_LOCK):
         die("package upgrade is running", 1)
     r = subprocess.run(["apt-get", "-q", "-o", "DPkg::Lock::Timeout=120", "update"], capture_output=True,
                        text=True, timeout=600, env=APT_ENV)
@@ -765,9 +820,8 @@ def apt_upgrade_run(mode: str) -> None:
     """Выполняется в отдельной службе systemd: перезапуск служб (и самого бота) её не прервёт."""
     if mode not in APT_MODES:
         die("bad mode")
-    try:
-        lock = os.open(APT_LOCK, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    except FileExistsError:
+    lock = take_lock(APT_LOCK, 0o644)
+    if lock is None:
         die("package upgrade is already running", 1)
     result = {"mode": mode, "ok": False, "started": time.time(), "upgraded": [], "left": []}
     try:
@@ -822,7 +876,7 @@ def apt_upgrade_run(mode: str) -> None:
 def apt_upgrade(mode: str) -> None:
     if mode not in APT_MODES:
         die("bad mode")
-    if os.path.exists(APT_LOCK):
+    if lock_busy(APT_LOCK):
         die("package upgrade is already running", 1)
     unit = APT_UNIT + time.strftime("%Y%m%d-%H%M%S")
     r = run(["systemd-run", f"--unit={unit}", "--collect", "--quiet", "/usr/bin/python3", "-I",
@@ -1208,6 +1262,10 @@ def main(argv: list[str]) -> None:
     if not argv:
         die(__doc__)
     cmd, args = argv[0], argv[1:]
+    if cmd in ("update-run", "apt-upgrade-run") and os.environ.get("SUDO_USER"):
+        # эти команды запускает только systemd-run (update / apt-upgrade); напрямую через sudo
+        # они шли бы внутри monitor-bot.service, и перезапуск бота оборвал бы их посреди работы
+        die("run via update / apt-upgrade")
     if cmd == "restart-service" and len(args) == 1:
         restart_service(args[0])
     elif cmd == "kill" and len(args) == 1:

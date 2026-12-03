@@ -707,9 +707,9 @@ def local_key(key: str) -> str:
 
 
 def is_critical(key: str) -> bool:
-    """Критичные алерты приходят и в тихие часы. Недоступность другого сервера («имя|down») тоже."""
+    """Критичные алерты приходят и в тихие часы. Недоступность другого сервера и его агента («имя|down», «имя|agent») тоже."""
     k = local_key(key)
-    return k.startswith(CRITICAL_PREFIXES) or (k == "down" and k != key)
+    return k.startswith(CRITICAL_PREFIXES) or (k in ("down", "agent") and k != key)
 
 
 @dataclass
@@ -836,6 +836,8 @@ class AlertState:
 def key_label(key: str) -> str:
     if "|" in key:  # другой сервер: «ovh · ssh»
         srv, k = key.split("|", 1)
+        if k == "agent":
+            return f"{srv} · " + _('агент')
         return f"{srv} · " + (_('связь') if k == "down" else key_label(k))
     if key.startswith("anom:"):
         return _('необычная нагрузка ') + smart.NAMES.get(key[5:], key[5:])
@@ -922,7 +924,7 @@ def instant_keys(key: str) -> bool:
     """Падение службы/процесса/контейнера сообщаем сразу, ресурсы только после duration."""
     k = local_key(key)
     return (k.startswith(CRITICAL_PREFIXES) or k.startswith("failed:") or k == "reboot_required"
-            or (k == "down" and k != key))
+            or (k in ("down", "agent") and k != key))
 
 
 def need_duration(key: str, duration: float) -> float:

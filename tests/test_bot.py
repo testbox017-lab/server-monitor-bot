@@ -3189,6 +3189,9 @@ class BotPackagesTest(unittest.TestCase):
 # ---------- Другие серверы (remote_servers) ----------
 
 import remote  # noqa: E402
+# Проверка порта SSH ходила бы в сеть: в тестах сервер «не принимает соединения», если не сказано иначе
+REAL_SSH_PORT_OPEN = remote.ssh_port_open
+remote.ssh_port_open = lambda srv, timeout=10: False
 
 AGENT_DATA = {"v": 1, "host": "vps-1", "os": "Linux 7.0", "cpu": 12.0, "cpu_count": 4, "load": [0.1, 0.2, 0.3],
               "ram": {"total": 8 << 30, "used": 1 << 30, "percent": 12.5}, "swap": {"total": 0, "used": 0, "percent": 0},
@@ -3361,6 +3364,39 @@ class RemoteTest(unittest.TestCase):
         self.assertIsNone(r3["ovh|svc:ssh"])
         self.assertEqual(self.st.remote_fails["ovh"], 0)
 
+    def test_agent_down_but_server_up(self):
+        remote.evaluate(self.cfg, self.st, T0, None, self.fetcher(AGENT_DATA))
+        up = lambda srv: True  # noqa: E731
+        r1 = remote.evaluate(self.cfg, self.st, T0 + 60, None, self.fetcher(None, "Permission denied"), up)
+        self.assertIsNone(r1["ovh|agent"])                # одна неудача — ещё не тревога
+        r2 = remote.evaluate(self.cfg, self.st, T0 + 120, None, self.fetcher(None, "Permission denied"), up)
+        self.assertIn("Агент не отвечает", r2["ovh|agent"])
+        self.assertIn("Permission denied", r2["ovh|agent"])
+        self.assertIsNone(r2["ovh|down"])
+        # порт SSH тоже перестал отвечать — сервер недоступен целиком, тревога «агента» снимается
+        r3 = remote.evaluate(self.cfg, self.st, T0 + 180, None, self.fetcher(), lambda srv: False)
+        self.assertIn("недоступен целиком", r3["ovh|down"])
+        self.assertIsNone(r3["ovh|agent"])
+        r4 = remote.evaluate(self.cfg, self.st, T0 + 240, None, self.fetcher(AGENT_DATA), up)
+        self.assertIsNone(r4["ovh|down"])
+        self.assertIsNone(r4["ovh|agent"])
+        self.assertTrue(checks.is_critical("ovh|agent"))
+        self.assertTrue(checks.instant_keys("ovh|agent"))
+        self.assertFalse(checks.is_critical("agent"))
+        self.assertEqual(checks.key_label("ovh|agent"), "ovh · агент")
+
+    def test_ssh_port_open_real_socket(self):
+        import socket
+        srv_sock = socket.socket()
+        srv_sock.bind(("127.0.0.1", 0))
+        srv_sock.listen(1)
+        port = srv_sock.getsockname()[1]
+        try:
+            self.assertTrue(REAL_SSH_PORT_OPEN({"host": "127.0.0.1", "port": port}, timeout=2))
+        finally:
+            srv_sock.close()
+        self.assertFalse(REAL_SSH_PORT_OPEN({"host": "127.0.0.1", "port": port}, timeout=2))
+
     def test_removed_server_forgotten(self):
         remote.evaluate(self.cfg, self.st, T0, None, self.fetcher(AGENT_DATA))
         self.cfg["remote_servers"] = []
@@ -3378,7 +3414,7 @@ class RemoteTest(unittest.TestCase):
         self.assertEqual(checks.key_label("ovh|down"), "ovh · связь")
         self.cfg["quiet_hours"] = {"start": "00:00", "end": "23:59"}
         with mock.patch.object(checks, "oom_kills", return_value=None):
-            a = checks.step(self.cfg, self.st, T0, results(**{"ovh|down": "[ovh] 📡 Сервер не отвечает: x",
+            a = checks.step(self.cfg, self.st, T0, results(**{"ovh|down": "[ovh] 📡 Сервер недоступен целиком: x",
                                                               "ovh|cpu": "[ovh] cpu"}))
             self.assertEqual([(x.kind, x.key, x.server) for x in a], [("alert", "ovh|down", "ovh")])
             a = checks.step(self.cfg, self.st, T0 + 60, results(**{"ovh|down": None, "ovh|cpu": "[ovh] cpu"}))

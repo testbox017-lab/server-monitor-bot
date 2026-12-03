@@ -777,6 +777,7 @@ class AlertState:
     remote_access: dict[str, dict] = field(default_factory=dict)  # другой сервер → норма доступа
     remote_docker_exposed: dict[str, list] = field(default_factory=dict)
     ssh_fail_total: dict[str, int] = field(default_factory=dict)  # «» (свой) или имя сервера → неудачных входов всего
+    status_feeds: dict[str, dict] = field(default_factory=dict)  # лента статуса хостинга → {id записи: время обновления}
 
     path: Path | None = field(default=None, repr=False, compare=False)
     load_error: str = field(default="", repr=False, compare=False)  # state.json был повреждён (текст для бота)

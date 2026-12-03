@@ -1521,6 +1521,10 @@ UK = {
         '⚠️ <b>{p}</b>: через {n} дн. ({d}) закінчиться оплачений термін {name}, автопродовження вимкнено — оплатіть вручну ≈ {a}',
     '{names}: цена и даты из config.yaml (API счетов у них нет)':
         '{names}: ціна й дати з config.yaml (API рахунків у них немає)',
+    '📣 <b>{name}</b>: новость на странице статуса':
+        '📣 <b>{name}</b>: новина на сторінці статусу',
+    '🔄 <b>{name}</b>: обновление на странице статуса':
+        '🔄 <b>{name}</b>: оновлення на сторінці статусу',
     "Подтвердите кнопкой «🔄 Перезагрузить сейчас»":
         "Підтвердіть кнопкою «🔄 Перезавантажити зараз»",
     ", SSL истёк":
@@ -3075,6 +3079,10 @@ EN = {
         '⚠️ <b>{p}</b>: in {n} days ({d}) the paid period of {name} ends and auto-renewal is off. Pay manually ≈ {a}',
     '{names}: цена и даты из config.yaml (API счетов у них нет)':
         '{names}: price and dates from config.yaml (they have no billing API)',
+    '📣 <b>{name}</b>: новость на странице статуса':
+        '📣 <b>{name}</b>: news on the status page',
+    '🔄 <b>{name}</b>: обновление на странице статуса':
+        '🔄 <b>{name}</b>: update on the status page',
     "Подтвердите кнопкой «🔄 Перезагрузить сейчас»":
         "Confirm with the «🔄 Reboot now» button",
     ", SSL истёк":

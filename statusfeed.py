@@ -87,7 +87,7 @@ def parse(data: bytes) -> list[dict]:
     try:
         root = ET.fromstring(data)
     except ET.ParseError as e:
-        raise FeedError(f"не XML: {e}") from None
+        raise FeedError(f"not XML: {e}") from None
     items = []
     if _local(root.tag) == "feed":  # Atom
         for e in root:
@@ -160,7 +160,7 @@ def _short(s: str, n: int = MAX_TEXT) -> str:
 
 def _updates(item: dict) -> list[tuple[str, str]]:
     return [
-        b for b in item["blocks"] if b[0].lower().startswith(("update", "обновлен"))
+        b for b in item["blocks"] if b[0].lower().startswith(("update",))
     ]
 
 
@@ -198,7 +198,7 @@ def new_text(name: str, item: dict) -> str:
             (
                 t
                 for label, t in item["blocks"]
-                if label.lower() in ("description", "описание")
+                if label.lower() in ("description",)
             ),
             "",
         )

@@ -184,6 +184,17 @@ class StepTest(unittest.TestCase):
         self.assertEqual([x.kind for x in a], ["recovered"])
         self.assertEqual(self.st.active, [])
 
+    def test_agent_alert_absorbed_by_server_down(self):
+        """Агент молчал, потом сервер пропал целиком: «🚨 недоступен», но без «✅ Восстановлено: ovh · агент»."""
+        t = 1_800_000_000
+        a = self.run_step(t, **{"ovh|agent": "агент не отвечает", "ovh|down": None})
+        self.assertEqual([(x.kind, x.key) for x in a], [("alert", "ovh|agent")])
+        a = self.run_step(t + 60, **{"ovh|down": "сервер недоступен"})
+        self.assertEqual([(x.kind, x.key) for x in a], [("alert", "ovh|down")])
+        self.assertEqual(self.st.active, ["ovh|down"])
+        a = self.run_step(t + 120, **{"ovh|down": None, "ovh|agent": None})
+        self.assertEqual([(x.kind, x.key) for x in a], [("recovered", "ovh|down")])
+
     def test_state_persists(self):
         t = 1_800_000_000
         self.run_step(t, **{"svc:ssh": "down"})
@@ -1766,6 +1777,26 @@ class BotButtonsTest(unittest.TestCase):
         self.assertEqual(len(sent), 1)
         self.assertIn("обновлён до bbbbbbb", sent[0])
 
+    def test_kb_drops_none_buttons(self):
+        b = self.bot
+        long = "x" * 60
+        m = b.kb([b.rbtn("🔄", f"rs:ovh:logs:ctr:{long}")], [b.Btn("ok", callback_data="status"), None])
+        self.assertEqual([[x.text for x in r] for r in m.inline_keyboard], [["ok"]])
+        self.assertNotIn("null", json.dumps(m.to_dict()))
+
+    def test_error_handler_network_one_line(self):
+        b = self.bot
+        from telegram.error import BadRequest, NetworkError
+        app = b.build_app()
+        self.assertIn(b.on_error, app.error_handlers)
+        with self.assertLogs("monitor_bot", "WARNING") as cm:
+            asyncio.run(b.on_error(None, NS(error=NetworkError("Bad Gateway"))))
+            asyncio.run(b.on_error(None, NS(error=BadRequest("Button_data_invalid"))))
+        self.assertEqual(cm.records[0].levelname, "WARNING")
+        self.assertIsNone(cm.records[0].exc_info)
+        self.assertEqual(cm.records[1].levelname, "ERROR")
+        self.assertIsNotNone(cm.records[1].exc_info)
+
     def test_menu_commands_registered(self):
         b = self.bot
         names = {n for n, _ in b.COMMANDS}
@@ -2722,7 +2753,7 @@ class Part4Test(unittest.TestCase):
                     h.parse_ip(bad)
         net = h.parse_ip("195.178.110.0/24")
         self.assertTrue(h.covers_peer(net, {"195.178.110.9"}))
-        self.assertFalse(h.covers_peer(net, {"9.246.153.109"}))
+        self.assertFalse(h.covers_peer(net, {"198.51.100.109"}))
         self.assertTrue(h.covers_peer(h.parse_ip("8.8.8.8"), {"8.8.8.8"}))
         ps = mock.Mock(returncode=0, stdout="w\trunning\nbad name\texited\n", stderr="")
         insp = mock.Mock(returncode=0, stdout="/w\t0\tx\t\t\n", stderr="")
@@ -3376,7 +3407,7 @@ class RemoteTest(unittest.TestCase):
         # порт SSH тоже перестал отвечать — сервер недоступен целиком, тревога «агента» снимается
         r3 = remote.evaluate(self.cfg, self.st, T0 + 180, None, self.fetcher(), lambda srv: False)
         self.assertIn("недоступен целиком", r3["ovh|down"])
-        self.assertIsNone(r3["ovh|agent"])
+        self.assertNotIn("ovh|agent", r3)                 # закрывается молча, без «✅ Восстановлено: агент»
         r4 = remote.evaluate(self.cfg, self.st, T0 + 240, None, self.fetcher(AGENT_DATA), up)
         self.assertIsNone(r4["ovh|down"])
         self.assertIsNone(r4["ovh|agent"])
@@ -3384,6 +3415,8 @@ class RemoteTest(unittest.TestCase):
         self.assertTrue(checks.instant_keys("ovh|agent"))
         self.assertFalse(checks.is_critical("agent"))
         self.assertEqual(checks.key_label("ovh|agent"), "ovh · агент")
+        self.assertEqual(checks.key_label("agent"), "агент")   # отчёт по другому серверу: без префикса
+        self.assertEqual(checks.key_label("down"), "связь")
 
     def test_ssh_port_open_real_socket(self):
         import socket
@@ -3614,7 +3647,7 @@ class AgentSecurityTest(unittest.TestCase):
         ak = (f'command="/usr/local/sbin/monitor-agent",restrict ssh-ed25519 {blob} monitor-bot\n'
               f'ssh-ed25519 {b64.b64encode(b"other").decode()} me@pc\n')
         self.assertEqual(a.own_fingerprints(ak), {fp})
-        log = (f"Accepted publickey for root from 2.29.199.153 port 1 ssh2: ED25519 {fp}\n"
+        log = (f"Accepted publickey for root from 203.0.113.153 port 1 ssh2: ED25519 {fp}\n"
                "pam_unix(sshd:session): session opened for user root\n"
                "Accepted publickey for ubuntu from 9.9.9.9 port 2 ssh2: ED25519 SHA256:me\n"
                "Connection closed by authenticating user root 1.2.3.4 port 3 [preauth]\n"

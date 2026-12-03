@@ -363,6 +363,9 @@ def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher
                                                       err=err)
                 else:
                     res[down_key] = f"[{name}] " + _('📡 Сервер недоступен целиком (порт SSH закрыт): {err}', err=err)
+                    # прежний алерт «агент не отвечает» поглощается падением сервера: закрываем его молча,
+                    # без «✅ Восстановлено: агент» рядом с «сервер недоступен»
+                    del res[agent_key]
     known = {s["name"] for s in servers(cfg)}
     for name in list(state.remote_last):  # сервер убрали из config.yaml
         if name not in known:

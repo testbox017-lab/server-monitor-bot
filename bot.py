@@ -78,7 +78,9 @@ def main_kb() -> ReplyKeyboardMarkup:
 
 
 def kb(*rows) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([list(r) for r in rows if r])
+    """Ряды кнопок; None (кнопка не поместилась в 64 байта callback_data) и пустые ряды пропускаются."""
+    rows = [[b for b in r if b] for r in rows if r]
+    return InlineKeyboardMarkup([r for r in rows if r])
 
 
 def all_servers_btn() -> Btn | None:
@@ -2597,6 +2599,16 @@ async def on_startup(app: Application) -> None:
                 log.exception("Не удалось отправить сообщение о запуске")
 
 
+async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Необработанные ошибки PTB. Сбой связи с Telegram (Bad Gateway, таймаут) — одной строкой: библиотека сама
+    повторит запрос, а полный traceback только засоряет журнал. Остальное — с traceback, как раньше."""
+    err = ctx.error
+    if isinstance(err, NetworkError) and not isinstance(err, BadRequest):
+        log.warning("Сбой связи с Telegram: %s", err)
+        return
+    log.error("Необработанная ошибка", exc_info=err)
+
+
 def build_app() -> Application:
     # concurrent_updates: долгое действие (очистка места, проверка копий) не задерживает ответы на другие кнопки
     app = Application.builder().token(CFG["token"]).post_init(on_startup).concurrent_updates(8).build()
@@ -2608,6 +2620,7 @@ def build_app() -> Application:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_error_handler(on_error)
     reschedule(app)
     return app
 

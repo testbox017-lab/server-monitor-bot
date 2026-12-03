@@ -103,7 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 314 тестов, ~30 с
+python -m unittest discover tests      # сейчас 315 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -230,6 +230,11 @@ python -m unittest discover tests      # сейчас 314 тестов, ~30 с
   принимают имя сервера (`split_server`): `/status /procs /mem /services /logs /chart /net /updates /actions /ban IP`
   с `ovh` работают с ним, без имени — свой сервер. `/ban IP ovh` — бан через fail2ban агента. Помощник и агент
   не менялись.
+- 2026-12-03 — новое меню серверов: клавиатура `🖥 Серверы | 🚨 Алерты / 📋 Отчёт | 💰 Оплата | 🛠 Настройки`
+  (старые кнопки 📊/🔝/⚙️ ещё распознаются в `TEXT_BUTTONS`). «🖥 Серверы» (`servers_view`, `/servers`) — строка на
+  сервер по последней точке истории и числу активных алертов, кнопка каждого; без других серверов — сразу карточка.
+  Карточки `status_kb` и `rcard_kb` одинаковые (тест сравнивает тексты кнопок): …, 🧰 Действия, 🚫 Заблокированные IP,
+  ⬅️ Все серверы. «⬅️ Назад» в действиях Hetzner ведёт к его карточке.
 
 ## Что осталось
 

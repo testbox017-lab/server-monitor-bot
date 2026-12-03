@@ -205,7 +205,7 @@ class LanguageButtonsTest(unittest.TestCase):
         sent = upd.effective_message.reply_text.await_args
         self.assertEqual(sent.args[0], "✅ Interface language: 🇬🇧 English")
         kb = sent.kwargs["reply_markup"]                                          # новая клавиатура внизу
-        self.assertEqual(kb.keyboard[0][0].text, "📊 Status")
+        self.assertEqual(kb.keyboard[0][0].text, "🖥 Servers")
         cmds = ctx.bot.set_my_commands.await_args.args[0]                         # меню команд тоже
         self.assertEqual(cmds[0].description, "📊 Server status")
         settings = upd.callback_query.edit_message_text.await_args.args[0]

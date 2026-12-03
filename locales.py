@@ -1120,8 +1120,6 @@ UK = {
         '📦 Оновлення',
     "связь":
         "зв'язок",
-    "🖥 Другие серверы":
-        "🖥 Інші сервери",
     "нет ответа за {n} с":
         "немає відповіді за {n} с",
     "агент ответил не JSON":
@@ -1529,6 +1527,20 @@ UK = {
         "🚫 Бот поки нікого не блокував.\nЗаблокувати вручну: <code>/ban IP {name}</code>",
     '🖥 Сервер {name}: добавьте его имя к команде — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}':
         "🖥 Сервер {name}: додайте його ім'я до команди — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}",
+    "🖥 Серверы":
+        "🖥 Сервери",
+    "⬅️ Все серверы":
+        "⬅️ Усі сервери",
+    'нет связи':
+        "немає зв'язку",
+    "⚙️ Службы и логи":
+        "⚙️ Служби та логи",
+    "диск {n:.0f}%":
+        "диск {n:.0f}%",
+    "алертов: {n}":
+        "алертів: {n}",
+    "🖥 <b>Серверы</b>":
+        "🖥 <b>Сервери</b>",
 }
 
 EN = {
@@ -2648,8 +2660,6 @@ EN = {
         '📦 Updates',
     "связь":
         "connection",
-    "🖥 Другие серверы":
-        "🖥 Other servers",
     "нет ответа за {n} с":
         "no answer in {n} s",
     "агент ответил не JSON":
@@ -3057,4 +3067,18 @@ EN = {
         "🚫 The bot hasn't blocked anyone yet.\nBlock manually: <code>/ban IP {name}</code>",
     "🖥 Сервер {name}: добавьте его имя к команде — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}":
         "🖥 Server {name}: add its name to a command — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}",
+    "🖥 Серверы":
+        "🖥 Servers",
+    "⬅️ Все серверы":
+        "⬅️ All servers",
+    "нет связи":
+        "no connection",
+    "⚙️ Службы и логи":
+        "⚙️ Services and logs",
+    "диск {n:.0f}%":
+        "disk {n:.0f}%",
+    "алертов: {n}":
+        "alerts: {n}",
+    "🖥 <b>Серверы</b>":
+        "🖥 <b>Servers</b>",
 }

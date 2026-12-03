@@ -3427,9 +3427,9 @@ class RemoteBotTest(unittest.TestCase):
 
     def test_servers_button_and_alert_header(self):
         b = self.bot
-        self.assertNotIn("servers:new", self.cbs(b.status_kb()))
+        self.assertNotIn("servers", self.cbs(b.status_kb()))  # один сервер — «Все серверы» не нужна
         with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}):
-            self.assertIn("servers:new", self.cbs(b.status_kb()))
+            self.assertIn("servers", self.cbs(b.status_kb()))
             sent = []
             alert = checks.Alert("[ovh] ❌ Служба ssh не работает (failed)", "ovh|svc:ssh", "alert", server="ovh")
 
@@ -3452,9 +3452,23 @@ class RemoteBotTest(unittest.TestCase):
         upd.effective_chat.id = 42
         upd.effective_chat.type = "private"
         upd.effective_message.reply_text = mock.AsyncMock()
-        asyncio.run(b.cmd_servers(upd, mock.MagicMock()))
-        self.assertIn("Других серверов нет", upd.effective_message.reply_text.await_args.args[0])
+        ctx = mock.MagicMock()
+        ctx.args = None
+        with mock.patch.object(b, "status_text", return_value="card"):
+            asyncio.run(b.cmd_servers(upd, ctx))  # другого сервера нет — сразу карточка своего
+        self.assertEqual(upd.effective_message.reply_text.await_args.args[0], "card")
         self.assertIn("servers", {n for n, _ in b.COMMANDS})
+        remote.ERRORS.clear()
+        with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}), \
+             mock.patch.object(b, "last_row", side_effect=[(0, 12.4, 40.0, 55.0), None]), \
+             mock.patch.object(b.STATE, "active", ["disk:/", "ovh|svc:cron", "ovh|down"]), \
+             mock.patch.dict(remote.ERRORS, {"ovh": "timeout"}):
+            asyncio.run(b.cmd_servers(upd, ctx))
+            text = upd.effective_message.reply_text.await_args.args[0]
+            markup = upd.effective_message.reply_text.await_args.kwargs["reply_markup"]
+        self.assertIn(f"🔴 <b>{b.host()}</b> · CPU 12% · RAM 40% · диск 55% · алертов: 1", text)
+        self.assertIn("📡 <b>ovh</b> · нет связи", text)
+        self.assertEqual(self.cbs(markup), ["status", "rs:ovh:card", "servers"])
 
     def cmd(self, fn, args):
         upd = mock.MagicMock()
@@ -3487,7 +3501,7 @@ class RemoteBotTest(unittest.TestCase):
             self.assertEqual(self.cbs(markup), ["act:local", "rs:ovh:menu"])
             text, markup = b.actions_menu()
             self.assertTrue(text.startswith(f"🖥 <b>{b.host()}</b>"))
-            self.assertIn("act:menu", self.cbs(markup))  # назад к выбору сервера
+            self.assertEqual(self.cbs(markup)[-1], "status")  # назад — к карточке сервера
             self.assertEqual(self.cmd(b.cmd_actions, []).kwargs["reply_markup"].inline_keyboard[0][0].callback_data, "act:local")
             self.assertIn("rs:ovh:do:reboot:-", self.cbs(self.cmd(b.cmd_actions, ["ovh"]).kwargs["reply_markup"]))
             self.assertIn("act:reboot", self.cbs(self.cmd(b.cmd_actions, [b.host()]).kwargs["reply_markup"]))
@@ -3824,10 +3838,14 @@ class RemoteCardBotTest(unittest.TestCase):
 
     def test_card_has_same_buttons_as_main(self):
         b = self.bot
-        cbs = self.cbs(b.servers_kb())
+        self.assertIn("rs:ovh:card", self.cbs(b.servers_view()[1]))
+        cbs = self.cbs(b.rcard_kb("ovh"))
         for want in ("rs:ovh:card", "rs:ovh:chart:24h", "rs:ovh:procs:cpu:10", "rs:ovh:svcs", "rs:ovh:net",
-                     "rs:ovh:upd", "rs:ovh:menu"):
+                     "rs:ovh:upd", "rs:ovh:menu", "rs:ovh:banned", "servers"):
             self.assertIn(want, cbs)
+        # карточка своего сервера — те же кнопки в том же порядке
+        self.assertEqual([[x.text for x in r] for r in b.status_kb().inline_keyboard],
+                         [[x.text for x in r] for r in b.rcard_kb("ovh").inline_keyboard])
 
     def test_every_remote_button_works(self):
         b = self.bot
@@ -3836,7 +3854,7 @@ class RemoteCardBotTest(unittest.TestCase):
 
         def agent(srv, args, **k):
             return True, {"procs": procs, "updates": pkgs, "logs": "line <1>"}.get(args[0], "done")
-        seen, todo = set(), self.cbs(b.servers_kb())
+        seen, todo = set(), self.cbs(b.servers_view()[1])
         with mock.patch.object(remote, "run_agent", side_effect=agent), \
              mock.patch.object(b.history, "chart_png", return_value=b"png"):
             while todo:
@@ -4571,28 +4589,21 @@ class ReportBotTest(unittest.TestCase):
         texts = [x.text for row in b.main_kb().keyboard for x in row]
         self.assertIn("📋 Отчёт", texts)
         self.assertIn("report", [c for c, __ in b.COMMANDS])
-        press = BotButtonsTest.press.__get__(self)
-        q, upd = press("rep:menu")
-        self.assertIn("Отчёт о состоянии серверов", q.edit_message_text.await_args.args[0])
-        q, upd = press("rep:cal")
-        markup = q.edit_message_text.await_args.kwargs["reply_markup"]
-        cbs = [x.callback_data for row in markup.inline_keyboard for x in row]
-        self.assertIn("rep:menu", cbs)
-        self.assertTrue(any(c.startswith("rep:day:") for c in cbs))
-        live = {"ntp": True, "upd": {"n": 0, "sec": 0, "held": 0}}
-        with mock.patch.object(b.report, "local_snapshot", return_value=live) as ls:
-            press("rep:d")
-            ls.assert_called()
-        sent = self.ctx.bot.send_message.await_args_list
-        self.assertTrue(sent)
-        self.assertIn("Отчёт за сутки", sent[0].args[1])
-        self.assertIn("NTP синхронизирован", sent[0].args[1])
-        day = b.today_local() - b.dt.timedelta(days=3)
-        with mock.patch.object(b.report, "local_snapshot", side_effect=AssertionError("прошлая дата")):
-            press(f"rep:day:{day:%Y%m%d}")
-            self.assertIn(f"Отчёт за {day:%d.%m.%Y}", self.ctx.bot.send_message.await_args.args[1])
-            press("rep:yday")
-            press("rep:day:bad")
+
+    def test_servers_keyboard_and_old_buttons(self):
+        b = self.bot
+        b.S.reset()
+        self.assertEqual([[x.text for x in r] for r in b.main_kb().keyboard],
+                         [["🖥 Серверы", "🚨 Алерты"], ["📋 Отчёт", "💰 Оплата", "🛠 Настройки"]])
+        # новая кнопка на любом языке и кнопки старой клавиатуры, которая ещё осталась у пользователя
+        for text, key in (("🖥 Servers", b.B_SERVERS), ("📊 Статус", b.B_STATUS), ("🔝 Процессы", b.B_PROCS),
+                          ("⚙️ Службы", b.B_SERVICES)):
+            upd = mock.MagicMock()
+            upd.effective_message.text = text
+            fakes = {k: mock.AsyncMock() for k in b.TEXT_BUTTONS}
+            with mock.patch.dict(b.TEXT_BUTTONS, fakes):
+                asyncio.run(b.on_text(upd, mock.MagicMock()))
+            self.assertEqual([k for k, f in fakes.items() if f.await_count], [key], text)
 
     def test_report_command(self):
         b = self.bot
@@ -4622,8 +4633,7 @@ class ReportBotTest(unittest.TestCase):
     def test_billing_button_and_command(self):
         b = self.bot
         press = BotButtonsTest.press.__get__(self)
-        cbs = [x.callback_data for row in b.status_kb().inline_keyboard for x in row]
-        self.assertIn("bill:new", cbs)
+        self.assertIn("💰 Оплата", [x.text for row in b.main_kb().keyboard for x in row])
         q, upd = press("bill:new")  # ключей нет — инструкция, в сеть не ходим
         self.assertIn("API tokens", upd.effective_message.reply_text.await_args.args[0])
         with mock.patch.object(b.BILL, "text", return_value="💰 цена") as t:

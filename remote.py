@@ -10,7 +10,8 @@
         log_services: []          # службы, у которых различать падение и обновление и смотреть ошибки в журнале
         containers: []            # имена контейнеров; containers_auto: true — следить за всеми
 
-Ключи алертов удалённого сервера: «имя|cpu», «имя|svc:ssh», «имя|down» (сервер не отвечает) и т.п.
+Ключи алертов удалённого сервера: «имя|cpu», «имя|svc:ssh», «имя|down» (сервер недоступен целиком),
+«имя|agent» (агент не ответил, но порт SSH открыт — сервер жив) и т.п.
 Пороги общие с главным сервером (thresholds). Если сервер не отвечает, его прежние проблемы не
 «выздоравливают», а остаются как были, пока связь не вернётся.
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -192,6 +194,15 @@ def record_history(name: str, data_dir: Path | None, now: float, data: dict) -> 
                     net.get("rx"), net.get("tx"), load)
 
 
+def ssh_port_open(srv: dict, timeout: float = 10) -> bool:
+    """Независимая от агента проверка: принимает ли сервер TCP-соединения на порт SSH."""
+    try:
+        with socket.create_connection((srv["host"], int(srv.get("port") or 22)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def fetch(srv: dict, cfg: dict, data_dir: Path | None, since: int | None = None) -> tuple[dict | None, str]:
     """(ответ агента, "") или (None, текст ошибки)."""
     try:
@@ -304,9 +315,14 @@ def backup_results(cfg: dict, state, now: float, srv: dict, data: dict) -> dict[
     return res
 
 
-def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher=None) -> dict[str, str | None]:
-    """Опросить все удалённые серверы. state — checks.AlertState (remote_fails, remote_last)."""
+def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher=None,
+             port_check=None) -> dict[str, str | None]:
+    """Опросить все удалённые серверы. state — checks.AlertState (remote_fails, remote_last).
+
+    Если агент не ответил, сервер отдельно проверяется TCP-соединением на порт SSH: так «агент
+    не отвечает» (сервер жив, «имя|agent») отличается от «сервер недоступен целиком» («имя|down»)."""
     fetcher = fetcher or fetch
+    port_check = port_check or ssh_port_open
     res: dict[str, str | None] = {}
     for srv in servers(cfg):
         name = srv["name"]
@@ -317,6 +333,7 @@ def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher
         data, err = fetcher(srv, cfg, data_dir, since)
         t1 = time.time()
         down_key = name + SEP + "down"
+        agent_key = name + SEP + "agent"
         if data is not None:
             with _lock:
                 LAST[name] = {"ts": now, "data": data, "new": True}
@@ -332,14 +349,20 @@ def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher
             r.update(backup_results(cfg, state, now, srv, data))
             state.remote_last[name] = r
             res.update(r)
-            res[down_key] = None
+            res[down_key] = res[agent_key] = None
         else:
             with _lock:
                 ERRORS[name] = err
             n = state.remote_fails.get(name, 0) + 1
             state.remote_fails[name] = n
             res.update(state.remote_last.get(name, {}))  # без связи прежние проблемы не считаем решёнными
-            res[down_key] = (f"[{name}] " + _('📡 Сервер не отвечает: {err}', err=err)) if n >= DOWN_AFTER else None
+            res[down_key] = res[agent_key] = None
+            if n >= DOWN_AFTER:
+                if port_check(srv):
+                    res[agent_key] = f"[{name}] " + _('🤖 Агент не отвечает, но сервер доступен (порт SSH открыт): {err}',
+                                                      err=err)
+                else:
+                    res[down_key] = f"[{name}] " + _('📡 Сервер недоступен целиком (порт SSH закрыт): {err}', err=err)
     known = {s["name"] for s in servers(cfg)}
     for name in list(state.remote_last):  # сервер убрали из config.yaml
         if name not in known:

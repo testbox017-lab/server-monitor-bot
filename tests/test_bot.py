@@ -3267,13 +3267,16 @@ class AgentTest(unittest.TestCase):
 
     def test_parse_cmd(self):
         a = self.a
-        self.assertEqual(a.parse_cmd("status"), ([], None))
-        self.assertEqual(a.parse_cmd("status ssh,docker"), (["ssh", "docker"], None))
-        self.assertEqual(a.parse_cmd("status ssh,"), (["ssh"], None))
-        self.assertEqual(a.parse_cmd("status ssh since=1795400000"), (["ssh"], 1795400000))
-        self.assertEqual(a.parse_cmd("status since=5"), ([], 5))
+        self.assertEqual(a.parse_cmd("status"), ([], None, []))
+        self.assertEqual(a.parse_cmd("status ssh,docker"), (["ssh", "docker"], None, []))
+        self.assertEqual(a.parse_cmd("status ssh,"), (["ssh"], None, []))
+        self.assertEqual(a.parse_cmd("status ssh since=1795400000"), (["ssh"], 1795400000, []))
+        self.assertEqual(a.parse_cmd("status since=5"), ([], 5, []))
+        self.assertEqual(a.parse_cmd("status ssh,bot since=5 logs=bot"), (["ssh", "bot"], 5, ["bot"]))
         for bad in ("", "bash", "status ssh;id", "status a b", "status $(id)", "rm -rf /", "status ../x y",
-                    "status since=1 since=2", "status since=-1", "status since=x", "status ssh since=1 z"):
+                    "status since=1 since=2", "status since=-1", "status since=x", "status ssh since=1 z",
+                    "status ssh logs=", "status ssh logs=a;id", "status ssh logs=a logs=b", "status since=1 ssh",
+                    "status ssh logs=" + ",".join(f"s{i}" for i in range(11))):
             self.assertIsNone(a.parse_cmd(bad), bad)
 
     def test_main_refuses_other_commands(self):
@@ -3950,6 +3953,37 @@ class RemoteContainersTest(unittest.TestCase):
         ev = self.poll(T0 + 2000, ctr_logs={"app": ["ERROR aiogram TelegramNetworkError: ConnectError"]})
         self.assertEqual([e.send for e in ev], ["quiet"])
         self.assertEqual(self.poll(T0 + 4000, ctr_logs={"app": ["Timeout waiting, retry"]}), [])  # не по шаблонам
+
+    def test_service_crash_update_and_boot(self):
+        self.cfg["remote_servers"][0]["log_services"] = ["hetzner-bot"]
+
+        def poll(now, inv, restarts=0, up=10000.0, svc_logs=None):
+            data = dict(AGENT_DATA, time=now, svc_info={"hetzner-bot": {"inv": inv, "restarts": restarts, "up": up}},
+                        svc_logs=svc_logs)
+            remote.evaluate(self.cfg, self.st, now, None, lambda *a: (data, ""))
+            return remote.events(self.cfg, self.st, now, False, False)
+
+        self.assertEqual(poll(T0, "a"), [])
+        self.assertEqual(poll(T0 + 60, "a"), [])
+        ev = poll(T0 + 120, "b", restarts=1)  # NRestarts вырос — упала
+        self.assertEqual([(e.key, e.server, e.send) for e in ev], [("ovh|slog:hetzner-bot", "ovh", "loud")])
+        ev = poll(T0 + 180, "c", restarts=0)  # systemctl restart — обновление, только журнал
+        self.assertEqual([(e.key, e.send) for e in ev], [("ovh|deploy:hetzner-bot", "journal")])
+        self.assertEqual(poll(T0 + 240, "d", up=50), [])  # вместе с сервером
+        self.assertIn("ovh|boot:hetzner-bot", [k for __, k in self.st.log])
+        ev = poll(T0 + 300, "d", up=50, svc_logs={"hetzner-bot": ["ERROR boom"]})
+        self.assertEqual([(e.key, e.send) for e in ev], [("ovh|slog:hetzner-bot", "loud")])
+        self.assertEqual(self.st.svc_inv.get("hetzner-bot"), None)  # свой сервер не задет
+
+    def test_service_logs_requested_only_from_new_agent(self):
+        srv = {"name": "ovh", "host": "203.0.113.5", "services": ["ssh"], "log_services": ["hetzner-bot", "bad;id"]}
+        self.assertEqual(remote.ssh_cmd(srv, {}, None, 100)[-1], "status ssh,hetzner-bot since=100")
+        remote.LAST["ovh"] = {"ts": T0, "data": {"v": 6}}
+        self.assertEqual(remote.ssh_cmd(srv, {}, None, 100)[-1], "status ssh,hetzner-bot since=100 logs=hetzner-bot")
+        self.assertEqual(remote.ssh_cmd(srv, {}, None)[-1], "status ssh,hetzner-bot")
+        a = load_agent()
+        self.assertEqual(a.parse_cmd("status ssh,hetzner-bot since=100 logs=hetzner-bot"),
+                         (["ssh", "hetzner-bot"], 100, ["hetzner-bot"]))
 
     def test_agent_helpers(self):
         a = load_agent()

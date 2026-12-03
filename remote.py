@@ -7,6 +7,7 @@
         user: root                # ключ на том сервере ограничен command="/usr/local/sbin/monitor-agent",restrict
         key: /var/lib/monitor_bot/remote_ed25519
         services: [ssh]
+        log_services: []          # службы, у которых различать падение и обновление и смотреть ошибки в журнале
         containers: []            # имена контейнеров; containers_auto: true — следить за всеми
 
 Ключи алертов удалённого сервера: «имя|cpu», «имя|svc:ssh», «имя|down» (сервер не отвечает) и т.п.
@@ -75,10 +76,18 @@ def ssh_base(srv: dict, cfg: dict, data_dir: Path | None) -> list[str]:
             f"{srv.get('user') or 'root'}@{srv['host']}"]
 
 
+def log_services(srv: dict) -> list[str]:
+    return [str(x) for x in (srv.get("log_services") or []) if SVC_RE.match(str(x))][:10]
+
+
 def ssh_cmd(srv: dict, cfg: dict, data_dir: Path | None, since: int | None = None) -> list[str]:
-    services = [x for x in (srv.get("services") or []) if SVC_RE.match(str(x))]
-    return ssh_base(srv, cfg, data_dir) + [
-        ("status " + ",".join(services) + (f" since={int(since)}" if since else "")).strip()]
+    services = [str(x) for x in (srv.get("services") or []) if SVC_RE.match(str(x))]
+    services += [x for x in log_services(srv) if x not in services]
+    cmd = "status " + ",".join(services) + (f" since={int(since)}" if since else "")
+    # logs= понимает только агент v6+: старый отверг бы всю команду, поэтому просим после первого ответа v6
+    if since and log_services(srv) and int(last_data(srv["name"]).get("v") or 0) >= 6:
+        cmd += " logs=" + ",".join(log_services(srv))
+    return ssh_base(srv, cfg, data_dir) + [cmd.strip()]
 
 
 # ---------- Действия (агент на том сервере проверяет каждую команду сам) ----------
@@ -470,6 +479,7 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
                 if new_p:
                     state.remote_ports[name] = sorted(set(known_p) | set(new_p))
         out += container_events(cfg, state, now, srv, data, muted, quiet)
+        out += service_events(cfg, state, now, srv, data, muted, quiet)
         import access
         out += access.remote_events(cfg, state, now, name, data, muted, quiet)
     return out
@@ -477,7 +487,7 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
 
 def container_events(cfg: dict, state, now: float, srv: dict, data: dict, muted: bool, quiet: bool) -> list:
     """Перезапуски контейнеров другого сервера и ошибки в их логах — как docker_events у своего."""
-    from checks import Alert, BOOT_WINDOW, DEPLOY_WINDOW, DEFAULT_LOG_PATTERNS, docker_time, network_errors
+    from checks import Alert, BOOT_WINDOW, DEPLOY_WINDOW, docker_time
     name = srv["name"]
     out: list = []
     ctrs = data.get("containers") or {}
@@ -509,12 +519,20 @@ def container_events(cfg: dict, state, now: float, srv: dict, data: dict, muted:
                          f"{name}{SEP}log:{c}", "event", server=name))
         state.log.append([now, f"{name}{SEP}restart:{c}"])
 
-    logs = data.get("ctr_logs")
+    out += _log_alerts(cfg, state, now, name, watched, data.get("ctr_logs"), "log", muted, quiet)
+    return out
+
+
+def _log_alerts(cfg: dict, state, now: float, name: str, targets: list[str], logs, akind: str,
+                muted: bool, quiet: bool) -> list:
+    """Ошибки в строках, которые прислал агент (ctr_logs / svc_logs). Ключ алерта «имя|akind:цель»."""
+    from checks import Alert, DEFAULT_LOG_PATTERNS, network_errors
+    out: list = []
     if not cfg.get("log_alerts", True) or not isinstance(logs, dict) or muted or quiet:
         return out
     patterns = list(cfg.get("log_patterns") or DEFAULT_LOG_PATTERNS)
     every = (cfg.get("log_alert_min") or 15) * 60
-    for c in watched:
+    for c in targets:
         lines = [str(x) for x in logs.get(c) or []]
         hits = [ln for ln in lines if any(p in ln for p in patterns)]
         skey = f"{name}{SEP}{c}"
@@ -527,12 +545,51 @@ def container_events(cfg: dict, state, now: float, srv: dict, data: dict, muted:
             out.append(Alert(_('🌐 Сетевые ошибки в логах {name}: {len} строк{when}. Похоже на сбой связи, а не '
                                'на ошибку в коде.\n'
                                '{sample}', name=c, len=len(hits), when="", sample=sample),
-                             f"{name}{SEP}log:{c}", "event", "quiet", server=name))
+                             f"{name}{SEP}{akind}:{c}", "event", "quiet", server=name))
         else:
             state.log.append([now, f"{name}{SEP}logerr:{c}"])
             out.append(Alert(_('⚠️ Ошибки в логах {name}: {len} строк\n'
                                '{sample}', name=c, len=len(hits), sample=sample),
-                             f"{name}{SEP}log:{c}", "event", server=name))
+                             f"{name}{SEP}{akind}:{c}", "event", server=name))
+    return out
+
+
+def service_events(cfg: dict, state, now: float, srv: dict, data: dict, muted: bool, quiet: bool) -> list:
+    """Службы из log_services другого сервера — как checks.service_events у своего: падение (NRestarts вырос)
+    громко, перезапуск через systemctl (обновление) — только в журнал, подъём вместе с сервером — молча.
+    Старый агент без svc_info — пропускаем."""
+    from checks import Alert, BOOT_WINDOW
+    name = srv["name"]
+    out: list = []
+    names = log_services(srv)
+    info = data.get("svc_info")
+    if not names or not isinstance(info, dict):
+        return out
+    for svc in names:
+        i = info.get(svc)
+        if not isinstance(i, dict) or not i.get("inv"):
+            continue  # служба остановлена: об этом алерт «❌ Служба … не работает», если она в services
+        skey = f"{name}{SEP}{svc}"
+        prev_inv = state.svc_inv.get(skey)
+        prev_restarts = state.svc_restarts.get(skey)
+        restarts = int(i.get("restarts") or 0)
+        state.svc_inv[skey] = i["inv"]
+        state.svc_restarts[skey] = restarts
+        if prev_inv is None or i["inv"] == prev_inv:
+            continue
+        if 0 < float(i.get("up") or 0) < BOOT_WINDOW:
+            state.log.append([now, f"{name}{SEP}boot:{svc}"])
+            continue
+        if prev_restarts is not None and restarts > prev_restarts:
+            if not muted:
+                out.append(Alert(_('🔁 Служба {name} упала, systemd перезапустил её (всего {n})',
+                                   name=svc, n=restarts), f"{name}{SEP}slog:{svc}", "event", server=name))
+                state.log.append([now, f"{name}{SEP}restart:{svc}"])
+            continue
+        out.append(Alert(_('🚀 Служба {name} перезапущена вручную или обновлена', name=svc),
+                         f"{name}{SEP}deploy:{svc}", "event", "journal", server=name))
+        state.log.append([now, f"{name}{SEP}deploy:{svc}"])
+    out += _log_alerts(cfg, state, now, name, names, data.get("svc_logs"), "slog", muted, quiet)
     return out
 
 

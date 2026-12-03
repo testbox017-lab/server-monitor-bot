@@ -102,6 +102,10 @@ raise a critical "📡 Server is not responding" alert. The agent is read-only a
 in `/root/.ssh/authorized_keys` by `command="/usr/local/sbin/monitor-agent",restrict`. See `remote_servers` in
 `config.example.yaml` and the Russian README for step-by-step setup.
 
+With other servers configured, "🧰 Actions" and `/actions` first ask which server. Commands take a server name:
+`/status ovh`, `/procs ovh`, `/mem ovh`, `/services ovh`, `/logs ovh [name [lines]]`, `/chart 7d ovh`, `/net ovh`,
+`/updates ovh`, `/actions ovh`, `/ban IP ovh` (fail2ban on that server). Without a name they act on the main server.
+
 ## Security
 
 - SSH login from a new IP: immediately. Password brute force (more than the threshold of failed attempts in 10 minutes): at most once an hour. The bot needs to read the sshd journal: `sudo usermod -aG systemd-journal monitor`.

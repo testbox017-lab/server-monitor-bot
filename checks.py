@@ -836,9 +836,11 @@ class AlertState:
 def key_label(key: str) -> str:
     if "|" in key:  # другой сервер: «ovh · ssh»
         srv, k = key.split("|", 1)
-        if k == "agent":
-            return f"{srv} · " + _('агент')
-        return f"{srv} · " + (_('связь') if k == "down" else key_label(k))
+        return f"{srv} · " + key_label(k)
+    if key == "down":  # без имени сервера — в отчёте по другому серверу (report._own убирает префикс)
+        return _('связь')
+    if key == "agent":
+        return _('агент')
     if key.startswith("anom:"):
         return _('необычная нагрузка ') + smart.NAMES.get(key[5:], key[5:])
     if key == "bak:pc":

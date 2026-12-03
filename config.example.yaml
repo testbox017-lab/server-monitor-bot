@@ -93,6 +93,7 @@ remote_servers: []
 #   - name: OVH
 #     url: https://public-cloud.status-ovhcloud.com/history.atom
 #     match: [[VPS, Virtual Private Server], [UK, UK2, Global]]   # VPS и дата-центр (UK2 — Лондон)
+#     scope: По вашему VPS (Лондон)   # «📣 Хостинги», когда записей нет: «✅ По вашему VPS (Лондон) сбоев и работ нет»
 # status_feed_interval_min: 15
 
 # ---- Дальше всё можно менять кнопками в боте (меню «Настройки»). ----

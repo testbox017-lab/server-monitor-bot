@@ -250,6 +250,13 @@ class StatusFeedTest(unittest.TestCase):
         self.assertEqual([x["updated"][:4] for x in statusfeed._newest_first(items)], ["2026", "2026", ""])
         self.assertEqual(statusfeed._newest_first(items)[0]["updated"][:10], "2026-12-03")
         statusfeed._view_cache = None
+        empty = {"status_feeds": [{"name": "OVH", "url": "o", "match": ["Mars"]},
+                                  {"name": "OVH2", "url": "o", "match": ["Mars"], "scope": "По вашему VPS (Лондон)"}]}
+        text = statusfeed.view_text(empty, get=get, now=1_800_000_000)
+        self.assertIn("✅ По вашим серверам сбоев и работ нет", text)
+        self.assertIn("✅ По вашему VPS (Лондон) сбоев и работ нет", text)
+        statusfeed._view_cache = None
+        statusfeed._view_cache = None
 
     def test_fetch_retries_and_view_shows_last_good(self):
         from unittest import mock

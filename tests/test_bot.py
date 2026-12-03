@@ -4711,7 +4711,7 @@ class ReportBotTest(unittest.TestCase):
         b = self.bot
         b.S.reset()
         self.assertEqual([[x.text for x in r] for r in b.main_kb().keyboard],
-                         [["🖥 Серверы", "🚨 Алерты"], ["📋 Отчёт", "💰 Оплата", "🛠 Настройки"]])
+                         [["🖥 Серверы", "🚨 Алерты", "📣 Хостинги"], ["📋 Отчёт", "💰 Оплата", "🛠 Настройки"]])
         # новая кнопка на любом языке и кнопки старой клавиатуры, которая ещё осталась у пользователя
         for text, key in (("🖥 Servers", b.B_SERVERS), ("📊 Статус", b.B_STATUS), ("🔝 Процессы", b.B_PROCS),
                           ("⚙️ Службы", b.B_SERVICES)):
@@ -4781,6 +4781,23 @@ class ReportBotTest(unittest.TestCase):
         self.assertEqual(ctx.bot.send_message.await_args.args[1], "💰 скоро")
         with mock.patch.object(b.BILL, "reminders", side_effect=RuntimeError("нет связи")):
             asyncio.run(b.billing_remind_job(ctx))  # ошибка API не роняет задачу
+
+    def test_news_button_and_command(self):
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        with mock.patch.object(b.statusfeed, "view_text", return_value="📣 новости") as v:
+            upd = mock.MagicMock()
+            upd.effective_chat.id = 42
+            upd.effective_chat.type = "private"
+            upd.effective_message.text = "📣 Hosting"
+            upd.effective_message.reply_text = mock.AsyncMock()
+            asyncio.run(b.on_text(upd, mock.MagicMock()))
+            self.assertEqual(upd.effective_message.reply_text.await_args.args[0], "📣 новости")
+            self.assertFalse(v.call_args.args[3])  # из кэша
+            q, upd = press("news:r")
+            self.assertTrue(v.call_args.args[3])  # «Обновить» — заново
+            self.assertEqual(q.edit_message_text.await_args.args[0], "📣 новости")
+        self.assertIn("hosting", [c for c, __ in b.COMMANDS])
 
     def test_status_feed_job(self):
         b = self.bot

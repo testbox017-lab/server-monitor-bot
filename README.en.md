@@ -8,7 +8,7 @@ Python 3, python-telegram-bot 22, psutil, SQLite, matplotlib. Interface in Russi
 
 ## Controls
 
-A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **Report**, **Billing**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts, traffic in/out for the day and the month) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
+A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **📣 Hosting**, **Report**, **Billing**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts, traffic in/out for the day and the month) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
 
 The **Settings** menu (saved to `settings.json`, previous version in `settings.json.bak`):
 - CPU / RAM / disk thresholds (±5%) and how long a breach must last (1 / 5 / 15 min);
@@ -105,6 +105,7 @@ Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes
 
 ## Hosting status news
 The bot reads status page feeds (RSS/Atom) and sends new entries about outages and planned maintenance, and the latest update when an entry changes. Every 15 minutes (`status_feed_interval_min`); silent during quiet hours, `/mute` and maintenance. Old entries are not sent on the first poll.
+The **📣 Hosting** button (or `/hosting`) shows the last 3 entries of each feed, filtered, with date and link.
 `match` filter: whole words, case-insensitive; a list of words means any of them, a list of groups means at least one word from each group (for example "VPS" and "UK2"). An unreachable status page is not an alert, only a log line.
 
 ```yaml

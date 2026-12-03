@@ -17,8 +17,11 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import email.utils
 import html
 import re
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -269,3 +272,74 @@ def check(cfg: dict, seen: dict, get=fetch) -> tuple[list[str], list[str]]:
                 msgs.append(update_text(name, it))
         seen[name] = cur  # записи, которые ушли из ленты, забываем
     return msgs, errors
+
+
+# ---------- Кнопка «📣 Хостинги»: последние записи по каждой ленте ----------
+
+VIEW_PER_FEED = 3
+VIEW_CACHE_SEC = 600
+_view_cache: tuple[float, str] | None = None
+
+
+def _dt(s: str) -> dt.datetime | None:
+    """Время записи: ISO (Atom) или RFC 822 (RSS); непонятное — None."""
+    if not s:
+        return None
+    try:
+        d = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            d = email.utils.parsedate_to_datetime(s)
+        except (TypeError, ValueError):
+            return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def _when(s: str, tz=None) -> str:
+    """Дата записи «03.12.2026»; непонятную показываем как есть."""
+    d = _dt(s)
+    if d is None:
+        return (s or "")[:16]
+    return (d.astimezone(tz) if tz else d).strftime("%d.%m.%Y")
+
+
+def _newest_first(items: list[dict]) -> list[dict]:
+    """Hetzner отдаёт записи не по времени — сортируем сами; без даты — в конец."""
+    return sorted(items, key=lambda it: (_dt(it["updated"]) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)),
+                  reverse=True)
+
+
+def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | None = None) -> str:
+    """Последние записи (с учётом фильтра match) по каждой ленте; ответ помнится VIEW_CACHE_SEC."""
+    global _view_cache
+    now = now or time.time()
+    if not force and _view_cache and now - _view_cache[0] < VIEW_CACHE_SEC:
+        return _view_cache[1]
+    fs = feeds(cfg)
+    if not fs:
+        return _(
+            "📣 <b>Новости хостингов</b>\nЛенты не настроены: добавьте status_feeds в config.yaml (см. README)."
+        )
+    lines = [_("📣 <b>Новости хостингов</b>"), ""]
+    for f in fs:
+        name = html.escape(str(f.get("name") or f["url"]))
+        try:
+            items = _newest_first([it for it in parse(get(f["url"])) if _matches(it, f.get("match"))])
+        except FeedError:
+            lines += [_("<b>{name}</b>: страница статуса не открылась", name=name), ""]
+            continue
+        lines.append(f"<b>{name}</b>")
+        if not items:
+            lines.append(_("нет записей, которые касаются ваших серверов"))
+        for it in items[:VIEW_PER_FEED]:
+            title = html.escape(_short(it["title"], 120))
+            if it["link"]:
+                title = f'<a href="{html.escape(it["link"])}">{title}</a>'
+            when = _when(it["updated"], tz)
+            lines.append(f"• {when + ' — ' if when else ''}{title}")
+        lines.append("")
+    lines.append(_("Новые записи и обновления бот присылает сам. Обновлено {t}",
+                   t=dt.datetime.fromtimestamp(now, tz).strftime("%H:%M")))
+    text = "\n".join(lines).strip()
+    _view_cache = (now, text)
+    return text

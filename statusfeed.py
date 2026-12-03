@@ -28,7 +28,8 @@ import xml.etree.ElementTree as ET
 
 from i18n import _
 
-TIMEOUT = 20
+TIMEOUT = 10
+ATTEMPTS = 3  # страница статуса OVH (Atlassian) иногда отвечает 503 или молчит — пробуем ещё раз
 MAX_BYTES = 2_000_000
 MAX_TEXT = 600
 
@@ -37,13 +38,18 @@ class FeedError(Exception):
     """Ленту не удалось получить или разобрать; текст для журнала."""
 
 
-def fetch(url: str, timeout: int = TIMEOUT) -> bytes:
+def fetch(url: str, timeout: int = TIMEOUT, attempts: int = ATTEMPTS, pause: float = 2.0) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "monitor-bot"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read(MAX_BYTES)
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise FeedError(f"{url}: {getattr(e, 'reason', e)}") from None
+    err = None
+    for i in range(attempts):
+        if i:
+            time.sleep(pause)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read(MAX_BYTES)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            err = getattr(e, "reason", e)
+    raise FeedError(f"{url}: {err}")
 
 
 def _local(tag) -> str:
@@ -251,6 +257,7 @@ def check(cfg: dict, seen: dict, get=fetch) -> tuple[list[str], list[str]]:
         name = str(f.get("name") or f["url"])
         try:
             items = parse(get(f["url"]))
+            _last_good[name] = (time.time(), items)
         except FeedError as e:
             errors.append(f"{name}: {e}")
             continue
@@ -278,6 +285,7 @@ def check(cfg: dict, seen: dict, get=fetch) -> tuple[list[str], list[str]]:
 
 VIEW_PER_FEED = 3
 VIEW_CACHE_SEC = 600
+_last_good: dict[str, tuple[float, list[dict]]] = {}  # лента → (когда, записи) последнего удачного чтения
 _view_cache: tuple[float, str] | None = None
 
 
@@ -323,12 +331,21 @@ def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | N
     lines = [_("📣 <b>Новости хостингов</b>"), ""]
     for f in fs:
         name = html.escape(str(f.get("name") or f["url"]))
+        key = str(f.get("name") or f["url"])
+        stale = None
         try:
-            items = _newest_first([it for it in parse(get(f["url"])) if _matches(it, f.get("match"))])
+            raw = parse(get(f["url"]))
+            _last_good[key] = (now, raw)
         except FeedError:
-            lines += [_("<b>{name}</b>: страница статуса не открылась", name=name), ""]
-            continue
+            if key not in _last_good:
+                lines += [_("<b>{name}</b>: страница статуса не открылась", name=name), ""]
+                continue
+            stale, raw = _last_good[key]
+        items = _newest_first([it for it in raw if _matches(it, f.get("match"))])
         lines.append(f"<b>{name}</b>")
+        if stale:
+            lines.append(_("⚠️ страница не ответила, показано на {t}",
+                           t=dt.datetime.fromtimestamp(stale, tz).strftime("%d.%m %H:%M")))
         if not items:
             lines.append(_("нет записей, которые касаются ваших серверов"))
         for it in items[:VIEW_PER_FEED]:

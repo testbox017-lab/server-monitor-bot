@@ -281,20 +281,32 @@ VIEW_CACHE_SEC = 600
 _view_cache: tuple[float, str] | None = None
 
 
-def _when(s: str, tz=None) -> str:
-    """Дата записи: ISO (Atom) или RFC 822 (RSS) → «03.12.2026»; непонятную показываем как есть."""
+def _dt(s: str) -> dt.datetime | None:
+    """Время записи: ISO (Atom) или RFC 822 (RSS); непонятное — None."""
     if not s:
-        return ""
+        return None
     try:
         d = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
     except ValueError:
         try:
             d = email.utils.parsedate_to_datetime(s)
         except (TypeError, ValueError):
-            return s[:16]
-    if d.tzinfo and tz:
-        d = d.astimezone(tz)
-    return d.strftime("%d.%m.%Y")
+            return None
+    return d if d.tzinfo else d.replace(tzinfo=dt.timezone.utc)
+
+
+def _when(s: str, tz=None) -> str:
+    """Дата записи «03.12.2026»; непонятную показываем как есть."""
+    d = _dt(s)
+    if d is None:
+        return (s or "")[:16]
+    return (d.astimezone(tz) if tz else d).strftime("%d.%m.%Y")
+
+
+def _newest_first(items: list[dict]) -> list[dict]:
+    """Hetzner отдаёт записи не по времени — сортируем сами; без даты — в конец."""
+    return sorted(items, key=lambda it: (_dt(it["updated"]) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)),
+                  reverse=True)
 
 
 def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | None = None) -> str:
@@ -312,7 +324,7 @@ def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | N
     for f in fs:
         name = html.escape(str(f.get("name") or f["url"]))
         try:
-            items = [it for it in parse(get(f["url"])) if _matches(it, f.get("match"))]
+            items = _newest_first([it for it in parse(get(f["url"])) if _matches(it, f.get("match"))])
         except FeedError:
             lines += [_("<b>{name}</b>: страница статуса не открылась", name=name), ""]
             continue

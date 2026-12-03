@@ -246,6 +246,9 @@ class StatusFeedTest(unittest.TestCase):
         self.assertIn("не настроены", statusfeed.view_text({}, get=get))
         self.assertEqual(statusfeed._when("Wed, 03 Dec 2026 10:00:00 +0000"), "03.12.2026")
         self.assertEqual(statusfeed._when("вчера"), "вчера")
+        items = [{"updated": "2026-06-12T09:26:02+00:00"}, {"updated": ""}, {"updated": "2026-12-03T08:12:23+00:00"}]
+        self.assertEqual([x["updated"][:4] for x in statusfeed._newest_first(items)], ["2026", "2026", ""])
+        self.assertEqual(statusfeed._newest_first(items)[0]["updated"][:10], "2026-12-03")
         statusfeed._view_cache = None
 
 if __name__ == "__main__":

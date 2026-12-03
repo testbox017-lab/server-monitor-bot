@@ -8,7 +8,7 @@ Python 3, python-telegram-bot 22, psutil, SQLite, matplotlib. Interface in Russi
 
 ## Controls
 
-A persistent keyboard at the bottom of the chat: **Status**, **Processes**, **Services**, **Alerts**, **Report**, **Billing**, **Settings**. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
+A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **Report**, **Billing**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
 
 The **Settings** menu (saved to `settings.json`, previous version in `settings.json.bak`):
 - CPU / RAM / disk thresholds (±5%) and how long a breach must last (1 / 5 / 15 min);

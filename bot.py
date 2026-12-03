@@ -67,12 +67,12 @@ def host() -> str:
 B_STATUS, B_PROCS, B_SERVICES, B_ALERTS, B_SETTINGS = N_('📊 Статус'), N_('🔝 Процессы'), N_('⚙️ Службы'), N_('🚨 Алерты'), N_('🛠 Настройки')
 B_REPORT = N_('📋 Отчёт')
 B_BILLING = N_('💰 Оплата')
+B_SERVERS = N_('🖥 Серверы')
 
 def main_kb() -> ReplyKeyboardMarkup:
     """Клавиатура внизу чата на текущем языке. После смены языка её присылают заново."""
     return ReplyKeyboardMarkup(
-        [[KeyboardButton(_(B_STATUS)), KeyboardButton(_(B_PROCS))],
-         [KeyboardButton(_(B_SERVICES)), KeyboardButton(_(B_ALERTS))],
+        [[KeyboardButton(_(B_SERVERS)), KeyboardButton(_(B_ALERTS))],
          [KeyboardButton(_(B_REPORT)), KeyboardButton(_(B_BILLING)), KeyboardButton(_(B_SETTINGS))]],
         resize_keyboard=True, is_persistent=True)
 
@@ -81,20 +81,63 @@ def kb(*rows) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([list(r) for r in rows if r])
 
 
+def all_servers_btn() -> Btn | None:
+    """«⬅️ Все серверы» под карточкой сервера — если серверов больше одного."""
+    return Btn(_('⬅️ Все серверы'), callback_data="servers") if remote.servers(CFG) else None
+
+
 def status_kb() -> InlineKeyboardMarkup:
+    """Карточка своего сервера: те же кнопки и в том же порядке, что у другого сервера (rcard_kb)."""
     return kb([Btn(_('🔄 Обновить'), callback_data="status"), Btn(_('📈 График'), callback_data="chart:24h")],
-              [Btn(_('🔝 Процессы'), callback_data="procs:cpu:10"), Btn(_('⚙️ Службы'), callback_data="services")],
+              [Btn(_('🔝 Процессы'), callback_data="procs:cpu:10"),
+               Btn(_('⚙️ Службы и логи'), callback_data="services")],
               [Btn(_('🌐 Сеть и диск'), callback_data="net"), Btn(_('📦 Обновления'), callback_data="pkg:view:new")],
-              [b for b in [Btn(_('🖥 Другие серверы'), callback_data="servers:new") if remote.servers(CFG) else None,
-                           Btn(_('💰 Оплата'), callback_data="bill:new")] if b])
+              [b for b in [act_btn(_('🧰 Действия'), "act:local"),
+                           act_btn(_('🚫 Заблокированные IP'), "act:banned")] if b],
+              [b for b in [all_servers_btn()] if b])
 
 
-def servers_kb() -> InlineKeyboardMarkup:
+def server_line(name: str, row: tuple | None, alerts: int, no_link: bool = False) -> str:
+    """Строка сводки «🖥 Серверы»: значок, имя, CPU/RAM/диск из последней точки истории, число алертов."""
+    icon = "📡" if no_link else "🔴" if alerts else "🟢"
+    text = f"{icon} <b>{html.escape(name)}</b>"
+    if row:
+        __, cpu, ram, disk = row[:4]
+        parts = [f"CPU {cpu:.0f}%" if cpu is not None else None, f"RAM {ram:.0f}%" if ram is not None else None,
+                 _('диск {n:.0f}%', n=disk) if disk is not None else None]
+        text += " · " + " · ".join(p for p in parts if p)
+    if no_link:
+        text += " · " + _('нет связи')
+    elif alerts:
+        text += " · " + _('алертов: {n}', n=alerts)
+    return text
+
+
+def last_row(hist, now: float) -> tuple | None:
+    """Последняя точка истории за 10 минут (история пишется раз в минуту)."""
+    try:
+        rows = hist.rows(now - 600, now) if hist is not None else []
+    except Exception:
+        log.exception("Не удалось прочитать историю для сводки серверов")
+        rows = []
+    return rows[-1] if rows else None
+
+
+def servers_view() -> tuple[str, InlineKeyboardMarkup]:
+    """«🖥 Серверы»: по строке на сервер и кнопка каждого. Блокирующая (читает историю из SQLite)."""
+    now = time.time()
     srvs = remote.servers(CFG)
-    if len(srvs) == 1:  # один другой сервер — сразу его карточка с кнопками, как у своего
-        return rcard_kb(srvs[0]["name"])
-    return kb(*[[Btn(f"🖥 {s['name']}", callback_data=f"rs:{s['name']}:card:new")] for s in srvs],
-              [Btn(_('🔄 Обновить'), callback_data="servers"), Btn(_('📊 Статус'), callback_data="status:new")])
+    local_alerts = sum(1 for k in STATE.active if not remote.is_remote(k))
+    lines = [server_line(host(), last_row(HIST, now), local_alerts)]
+    for srv in srvs:
+        name = srv["name"]
+        n = sum(1 for k in STATE.active if remote.split_key(k)[0] == name)
+        lines.append(server_line(name, last_row(remote.history(name, S.dir), now), n,
+                                 no_link=bool(remote.ERRORS.get(name))))
+    rows = [[Btn(f"🖥 {host()}", callback_data="status")]]
+    rows += [[Btn(f"🖥 {x['name']}", callback_data=f"rs:{x['name']}:card")] for x in srvs]
+    rows.append([Btn(_('🔄 Обновить'), callback_data="servers")])
+    return _('🖥 <b>Серверы</b>') + "\n" + "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
 def procs_kb(by: str, n: int) -> InlineKeyboardMarkup:
@@ -137,7 +180,7 @@ def services_kb() -> InlineKeyboardMarkup:
     return kb([Btn(_('🔄 Обновить'), callback_data="services"),
                Btn(_('✏️ Что отслеживать'), callback_data="set:watch")],
               *[logs[i:i + 2] for i in range(0, len(logs), 2)],
-              [b for b in [act_btn(_('🧰 Действия'), "act:menu")] if b])
+              [b for b in [act_btn(_('🧰 Действия'), "act:local"), Btn(_('⬅️ Назад'), callback_data="status")] if b])
 
 
 def short_id(text: str) -> str:
@@ -221,8 +264,7 @@ def actions_menu() -> tuple[str, InlineKeyboardMarkup]:
     rows.append([Btn(_('📦 Обновления пакетов'), callback_data="pkg:view")])
     rows.append([Btn(_('📜 Журнал действий'), callback_data="act:log"),
                  Btn(_('🔄 Перезагрузить сервер'), callback_data="act:reboot")])
-    if remote.servers(CFG):
-        rows.append([Btn(_('⬅️ Назад'), callback_data="act:menu")])
+    rows.append([Btn(_('⬅️ Назад'), callback_data="status")])
     text = (f"🖥 <b>{html.escape(host())}</b>\n" + _('🧰 <b>Действия</b>\n'
               'Каждое действие нужно подтвердить. Контейнеры перезапускаются через помощник, службы — только из '
               'списка action_services в config.yaml.'))
@@ -942,8 +984,13 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_servers(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
-        await send(update, remote.servers_text(CFG, STATE), servers_kb())
+    """«🖥 Серверы»: сводка по всем серверам; если другого сервера нет — сразу карточка своего."""
+    if not allowed(update):
+        return
+    if not remote.servers(CFG):
+        await cmd_status(update, ctx)
+        return
+    await send(update, *(await asyncio.to_thread(servers_view)))
 
 
 async def send_procs(update: Update, ctx: ContextTypes.DEFAULT_TYPE, by: str) -> None:
@@ -1417,7 +1464,8 @@ async def handle_billing(update: Update, parts: list[str]) -> None:
 
 
 TEXT_BUTTONS = {B_STATUS: cmd_status, B_PROCS: cmd_procs, B_SERVICES: cmd_services,
-                B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings, B_REPORT: cmd_report, B_BILLING: cmd_billing}
+                B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings, B_REPORT: cmd_report, B_BILLING: cmd_billing,
+                B_SERVERS: cmd_servers}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1458,11 +1506,11 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         elif cmd == "bill":
             await handle_billing(update, parts)
         elif cmd == "servers":
-            text = remote.servers_text(CFG, STATE)
+            view = await asyncio.to_thread(servers_view)
             if len(parts) > 1:
-                await send(update, text, servers_kb())
+                await send(update, *view)
             else:
-                await edit(update, text, servers_kb())
+                await edit(update, *view)
         elif cmd == "procs":
             by, n = parts[1], int(parts[2])
             await edit(update, await asyncio.to_thread(checks.top_processes, n, by), procs_kb(by, n))
@@ -2032,9 +2080,12 @@ def rows_of(btns: list, n: int) -> list[list]:
 def rcard_kb(name: str) -> InlineKeyboardMarkup:
     p = f"rs:{name}"
     return kb([Btn(_('🔄 Обновить'), callback_data=f"{p}:card"), Btn(_('📈 График'), callback_data=f"{p}:chart:24h")],
-              [Btn(_('🔝 Процессы'), callback_data=f"{p}:procs:cpu:10"), Btn(_('⚙️ Службы'), callback_data=f"{p}:svcs")],
+              [Btn(_('🔝 Процессы'), callback_data=f"{p}:procs:cpu:10"),
+               Btn(_('⚙️ Службы и логи'), callback_data=f"{p}:svcs")],
               [Btn(_('🌐 Сеть и диск'), callback_data=f"{p}:net"), Btn(_('📦 Обновления'), callback_data=f"{p}:upd")],
-              [b for b in [act_btn(_('🧰 Действия'), f"{p}:menu"), Btn(_('📊 Статус'), callback_data="status:new")] if b])
+              [b for b in [act_btn(_('🧰 Действия'), f"{p}:menu"), act_btn(_('🚫 Заблокированные IP'), f"{p}:banned")]
+               if b],
+              [b for b in [all_servers_btn()] if b])
 
 
 def rback(name: str) -> Btn:
@@ -2474,7 +2525,7 @@ def reschedule(app: Application) -> None:
 
 
 COMMANDS = [("status", N_('📊 Состояние сервера')), ("procs", N_('🔝 Процессы по CPU')), ("mem", N_('💾 Процессы по памяти')),
-            ("services", N_('⚙️ Службы и контейнеры')), ("servers", N_('🖥 Другие серверы')),("net", N_('🌐 Сеть и диск')), ("alerts", N_('🚨 Активные алерты')), ("incidents", N_('📒 Журнал инцидентов')), ("report", N_('📋 Отчёт о серверах: сутки, неделя, месяц, дата')), ("billing", N_('💰 Оплата серверов')), ("chart", N_('📈 График за сутки')),
+            ("services", N_('⚙️ Службы и контейнеры')), ("servers", B_SERVERS),("net", N_('🌐 Сеть и диск')), ("alerts", N_('🚨 Активные алерты')), ("incidents", N_('📒 Журнал инцидентов')), ("report", N_('📋 Отчёт о серверах: сутки, неделя, месяц, дата')), ("billing", N_('💰 Оплата серверов')), ("chart", N_('📈 График за сутки')),
             ("logs", N_('📜 Логи контейнера')), ("probe", N_('🌐 Сайты и порты')), ("backup", N_('🗄 Резервные копии')),
             ("actions", N_('🧰 Действия с сервером')), ("updates", N_('📦 Обновления пакетов')), ("settings", N_('🛠 Настройки')), ("name", N_('🏷 Имя сервера')), ("mute", N_('🔕 Выключить уведомления на 1 ч')),
             ("unmute", N_('🔔 Включить уведомления')),

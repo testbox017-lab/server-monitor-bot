@@ -3470,6 +3470,20 @@ class RemoteBotTest(unittest.TestCase):
         self.assertIn("📡 <b>ovh</b> · нет связи", text)
         self.assertEqual(self.cbs(markup), ["status", "rs:ovh:card", "servers"])
 
+    def test_servers_traffic_line(self):
+        b = self.bot
+        h = history.History(TMP / "traffic.db")
+        now = time.mktime((2026, 12, 15, 12, 0, 0, 0, 0, -1))
+        h.record_row(now - 5 * 86400, 1, 1, 1, 0, 0, None)                # начало периода
+        h.record_row(now - 2 * 86400, 1, 1, 1, 10 * 2**30, 2 * 2**30, None)  # до суток: 10 ГБ ↓ 2 ГБ ↑
+        h.record_row(now - 3600, 1, 1, 1, 50, 50, None)                    # перезагрузка: счётчик сброшен
+        h.record_row(now, 1, 1, 1, 50 + 2**30, 50 + 2**20, None)           # за сутки: 1 ГБ ↓ 1 МБ ↑
+        line = b.traffic_line(h, now)
+        self.assertIn("сутки ↓ 1.0 ГБ ↑ 1.0 МБ", line)
+        self.assertIn("месяц ↓ 11.0 ГБ ↑ 2.0 ГБ", line)
+        self.assertIsNone(b.traffic_line(history.History(TMP / "empty-traffic.db"), now))
+        self.assertIsNone(b.traffic_line(None, now))
+
     def cmd(self, fn, args):
         upd = mock.MagicMock()
         upd.effective_chat.id = 42

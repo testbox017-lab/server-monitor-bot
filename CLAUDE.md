@@ -103,7 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 315 тестов, ~30 с
+python -m unittest discover tests      # сейчас 316 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -235,6 +235,7 @@ python -m unittest discover tests      # сейчас 315 тестов, ~30 с
   сервер по последней точке истории и числу активных алертов, кнопка каждого; без других серверов — сразу карточка.
   Карточки `status_kb` и `rcard_kb` одинаковые (тест сравнивает тексты кнопок): …, 🧰 Действия, 🚫 Заблокированные IP,
   ⬅️ Все серверы. «⬅️ Назад» в действиях Hetzner ведёт к его карточке.
+  Под строкой сервера — трафик ↓/↑ за сутки и с начала месяца (`traffic_line`, по истории; история 32 дня).
 
 ## Что осталось
 

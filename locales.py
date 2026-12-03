@@ -1519,6 +1519,16 @@ UK = {
         "⚠️ settings.json був пошкоджений ({err}), збережений як settings.json.bad. Налаштування відновлено з settings.json.bak, остання зміна з Telegram могла загубитися.",
     "⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки из Telegram сброшены к config.yaml.":
         "⚠️ settings.json був пошкоджений ({err}), збережений як settings.json.bad. Налаштування з Telegram скинуто до config.yaml.",
+    "🧰 <b>Действия</b>\nНа каком сервере?":
+        "🧰 <b>Дії</b>\nНа якому сервері?",
+    "На сервере {name}: <code>/ban 203.0.113.5 {name}</code>":
+        "На сервері {name}: <code>/ban 203.0.113.5 {name}</code>",
+    'Чьи логи показать на {name}? Или /logs {name} имя':
+        "Чиї логи показати на {name}? Або /logs {name} ім'я",
+    "🚫 Бот пока никого не блокировал.\nЗаблокировать вручную: <code>/ban IP {name}</code>":
+        "🚫 Бот поки нікого не блокував.\nЗаблокувати вручну: <code>/ban IP {name}</code>",
+    '🖥 Сервер {name}: добавьте его имя к команде — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}':
+        "🖥 Сервер {name}: додайте його ім'я до команди — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}",
 }
 
 EN = {
@@ -3037,4 +3047,14 @@ EN = {
         "⚠️ settings.json was corrupted ({err}), saved as settings.json.bad. Settings restored from settings.json.bak; the last change made in Telegram may be lost.",
     "⚠️ settings.json был повреждён ({err}), сохранён как settings.json.bad. Настройки из Telegram сброшены к config.yaml.":
         "⚠️ settings.json was corrupted ({err}), saved as settings.json.bad. Settings changed in Telegram were reset to config.yaml.",
+    "🧰 <b>Действия</b>\nНа каком сервере?":
+        "🧰 <b>Actions</b>\nOn which server?",
+    "На сервере {name}: <code>/ban 203.0.113.5 {name}</code>":
+        "On server {name}: <code>/ban 203.0.113.5 {name}</code>",
+    "Чьи логи показать на {name}? Или /logs {name} имя":
+        "Whose logs to show on {name}? Or /logs {name} name",
+    '🚫 Бот пока никого не блокировал.\nЗаблокировать вручную: <code>/ban IP {name}</code>':
+        "🚫 The bot hasn't blocked anyone yet.\nBlock manually: <code>/ban IP {name}</code>",
+    "🖥 Сервер {name}: добавьте его имя к команде — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}":
+        "🖥 Server {name}: add its name to a command — /status {name}, /procs {name}, /logs {name}, /actions {name}, /ban IP {name}",
 }

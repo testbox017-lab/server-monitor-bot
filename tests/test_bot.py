@@ -3456,6 +3456,78 @@ class RemoteBotTest(unittest.TestCase):
         self.assertIn("Других серверов нет", upd.effective_message.reply_text.await_args.args[0])
         self.assertIn("servers", {n for n, _ in b.COMMANDS})
 
+    def cmd(self, fn, args):
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.reply_text = mock.AsyncMock()
+        upd.effective_message.reply_photo = mock.AsyncMock()
+        ctx = mock.MagicMock()
+        ctx.args = args
+        asyncio.run(fn(upd, ctx))
+        return upd.effective_message.reply_text.await_args
+
+    def test_split_server(self):
+        b = self.bot
+        with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}), \
+             mock.patch.object(b, "host", return_value="Hetzner"):
+            self.assertEqual(b.split_server(None), (None, []))
+            self.assertEqual(b.split_server(["1.2.3.4", "OVH"]), ("ovh", ["1.2.3.4"]))
+            self.assertEqual(b.split_server(["ovh", "ovh", "50"]), ("ovh", ["ovh", "50"]))  # контейнер ovh на ovh
+            self.assertEqual(b.split_server(["hetzner", "weather-bot"]), ("", ["weather-bot"]))
+            self.assertEqual(b.split_server(["weather-bot"]), (None, ["weather-bot"]))
+
+    def test_actions_choose_server(self):
+        b = self.bot
+        text, markup = b.actions_entry()  # без других серверов — сразу своё меню, без «Назад»
+        self.assertIn("act:reboot", self.cbs(markup))
+        self.assertNotIn("act:menu", self.cbs(markup))
+        with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}):
+            text, markup = b.actions_entry()
+            self.assertEqual(self.cbs(markup), ["act:local", "rs:ovh:menu"])
+            text, markup = b.actions_menu()
+            self.assertTrue(text.startswith(f"🖥 <b>{b.host()}</b>"))
+            self.assertIn("act:menu", self.cbs(markup))  # назад к выбору сервера
+            self.assertEqual(self.cmd(b.cmd_actions, []).kwargs["reply_markup"].inline_keyboard[0][0].callback_data, "act:local")
+            self.assertIn("rs:ovh:do:reboot:-", self.cbs(self.cmd(b.cmd_actions, ["ovh"]).kwargs["reply_markup"]))
+            self.assertIn("act:reboot", self.cbs(self.cmd(b.cmd_actions, [b.host()]).kwargs["reply_markup"]))
+
+    def test_commands_for_other_server(self):
+        b = self.bot
+        with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}):
+            with mock.patch.object(b.remote, "procs_text", return_value="procs-ovh") as procs:
+                self.assertEqual(self.cmd(b.cmd_mem, ["ovh"]).args[0], "procs-ovh")
+                procs.assert_called_once_with("ovh", "mem", 10)
+            with mock.patch.object(b.remote, "services_text", return_value="svcs-ovh"):
+                self.assertEqual(self.cmd(b.cmd_services, ["ovh"]).args[0], "svcs-ovh")
+            with mock.patch.object(b.remote, "logs", return_value="line") as logs, \
+                 mock.patch.object(b.remote, "last_data", return_value={"services": {"cron": "active"}}):
+                self.cmd(b.cmd_logs, ["ovh", "cron", "50"])
+                logs.assert_called_once_with("ovh", "svc", "cron", 50)
+                logs.reset_mock()
+                self.cmd(b.cmd_logs, ["ovh", "alerts_bot-bot-1"])
+                logs.assert_called_once_with("ovh", "ctr", "alerts_bot-bot-1", 30)
+                self.assertIn("rs:ovh:logs:svc:cron", self.cbs(self.cmd(b.cmd_logs, ["ovh"]).kwargs["reply_markup"]))
+            with mock.patch.object(b, "rupd_view", return_value=("upd-ovh", None)) as rupd:
+                self.assertEqual(self.cmd(b.cmd_updates, ["ovh"]).args[0], "upd-ovh")
+                rupd.assert_called_once_with("ovh")
+            with mock.patch.object(b.remote, "net_text", return_value="net-ovh"):
+                self.assertEqual(self.cmd(b.cmd_net, ["ovh"]).args[0], "net-ovh")
+            with mock.patch.object(b, "make_chart", mock.AsyncMock(return_value=(None, ""))) as chart:
+                self.cmd(b.cmd_chart, ["7d", "ovh"])
+                chart.assert_awaited_once_with("7d", "ovh")
+
+    def test_ban_on_other_server(self):
+        b = self.bot
+        with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}):
+            text = self.cmd(b.cmd_ban, ["8.8.8.8", "ovh"]).args[0]
+            self.assertIn("ovh", text)
+            self.assertIn("fail2ban", text)
+            self.assertIn("Это не IP-адрес", self.cmd(b.cmd_ban, ["ovh", "nope"]).args[0])
+            self.assertIn("/ban 203.0.113.5 ovh", self.cmd(b.cmd_ban, ["ovh"]).args[0])
+            with mock.patch.object(b.remote, "banned_ips", return_value=[]):
+                self.assertIn("/ban IP ovh", b.rbanned_view("ovh")[0])
+
 
 
 

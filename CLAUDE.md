@@ -103,7 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 310 тестов, ~30 с
+python -m unittest discover tests      # сейчас 314 тестов, ~30 с
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -225,6 +225,11 @@ python -m unittest discover tests      # сейчас 310 тестов, ~30 с
   бот пишет об этом при запуске; один сбой `backup-status` не снимает алерты о бэкапах (прошлый ответ до 2 ч,
   повтор через 5 мин). Агент (ставится вручную): `pull-stream` отдаёт только обычные файлы (`open_regular`),
   apt ждёт занятый замок до 5 мин. `pull-backups.ps1` сам повторяет неудачную выгрузку (ещё 2 раза через 10 мин).
+- 2026-12-03 — выбор сервера: «🧰 Действия» и `/actions` при других серверах сначала показывают выбор сервера
+  (`actions_entry`, `act:local` / `rs:ИМЯ:menu`), в заголовке меню Hetzner его имя и «⬅️ Назад» к выбору. Команды
+  принимают имя сервера (`split_server`): `/status /procs /mem /services /logs /chart /net /updates /actions /ban IP`
+  с `ovh` работают с ним, без имени — свой сервер. `/ban IP ovh` — бан через fail2ban агента. Помощник и агент
+  не менялись.
 
 ## Что осталось
 

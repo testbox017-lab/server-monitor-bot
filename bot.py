@@ -221,10 +221,39 @@ def actions_menu() -> tuple[str, InlineKeyboardMarkup]:
     rows.append([Btn(_('📦 Обновления пакетов'), callback_data="pkg:view")])
     rows.append([Btn(_('📜 Журнал действий'), callback_data="act:log"),
                  Btn(_('🔄 Перезагрузить сервер'), callback_data="act:reboot")])
-    text = (_('🧰 <b>Действия</b>\n'
+    if remote.servers(CFG):
+        rows.append([Btn(_('⬅️ Назад'), callback_data="act:menu")])
+    text = (f"🖥 <b>{html.escape(host())}</b>\n" + _('🧰 <b>Действия</b>\n'
               'Каждое действие нужно подтвердить. Контейнеры перезапускаются через помощник, службы — только из '
               'списка action_services в config.yaml.'))
     return text, InlineKeyboardMarkup(rows)
+
+
+def actions_entry() -> tuple[str, InlineKeyboardMarkup]:
+    """«🧰 Действия» и /actions: если есть другие серверы — сначала выбор сервера, потом его меню."""
+    srvs = remote.servers(CFG)
+    if not srvs:
+        return actions_menu()
+    rows = [[Btn(f"🖥 {host()}", callback_data="act:local")]]
+    rows += [[Btn(f"🖥 {s['name']}", callback_data=f"rs:{s['name']}:menu")] for s in srvs]
+    return _('🧰 <b>Действия</b>\nНа каком сервере?'), InlineKeyboardMarkup(rows)
+
+
+def split_server(args: list[str] | None) -> tuple[str | None, list[str]]:
+    """Имя сервера среди аргументов команды (/procs ovh, /ban 1.2.3.4 ovh): (имя, остальные аргументы).
+    Имя другого сервера — оно само; имя своего — ""; не указано — None (свой сервер, как раньше).
+    Берётся первое совпадение, без учёта регистра."""
+    names = {s["name"].lower(): s["name"] for s in remote.servers(CFG)}
+    name, rest = None, []
+    for a in args or []:
+        low = a.lower()
+        if name is None and low in names:
+            name = names[low]
+        elif name is None and low == host().lower():
+            name = ""
+        else:
+            rest.append(a)
+    return name, rest
 
 
 def confirm_kb(token: str, yes: str = N_('✅ Да, выполнить'), step: str = "") -> InlineKeyboardMarkup:
@@ -257,12 +286,13 @@ async def make_chart(period: str, server: str | None = None) -> tuple[bytes | No
     return png, caption
 
 
-async def send_chart(update: Update, period: str) -> None:
-    png, caption = await make_chart(period)
+async def send_chart(update: Update, period: str, server: str | None = None) -> None:
+    png, caption = await make_chart(period, server)
     if png is None:
         await send(update, _('📈 Данных для графика пока нет: история копится раз в минуту, загляните чуть позже.'))
         return
-    await update.effective_message.reply_photo(png, caption=caption, reply_markup=chart_kb(period))
+    markup = rchart_kb(server, period) if server else chart_kb(period)
+    await update.effective_message.reply_photo(png, caption=caption, reply_markup=markup)
 
 
 def logs_kb(name: str, tail: int) -> InlineKeyboardMarkup:
@@ -881,7 +911,10 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         _('👋 Бот мониторинга сервера. Управляйте кнопками внизу или командами:\n'
           '/status /procs /mem /services /alerts /report /billing /settings /logs /chart /actions /probe /backup\n'
           '/mute 2h — выключить уведомления, /unmute — включить\n'
-          '/lang — язык / мова / language'), reply_markup=main_kb())
+          '/lang — язык / мова / language')
+        + "".join("\n" + _('🖥 Сервер {name}: добавьте его имя к команде — /status {name}, /procs {name}, '
+                           '/logs {name}, /actions {name}, /ban IP {name}', name=s["name"])
+                  for s in remote.servers(CFG)), reply_markup=main_kb())
 
 
 def banned_ips() -> list[str] | None:
@@ -899,8 +932,13 @@ def status_text() -> str:
 
 
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
-        await send(update, await asyncio.to_thread(status_text), status_kb())
+    if not allowed(update):
+        return
+    name, _rest = split_server(ctx.args)
+    if name:
+        await send(update, remote.server_text(remote.server(name, CFG), CFG, None, STATE), rcard_kb(name))
+        return
+    await send(update, await asyncio.to_thread(status_text), status_kb())
 
 
 async def cmd_servers(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -908,19 +946,32 @@ async def cmd_servers(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await send(update, remote.servers_text(CFG, STATE), servers_kb())
 
 
+async def send_procs(update: Update, ctx: ContextTypes.DEFAULT_TYPE, by: str) -> None:
+    if not allowed(update):
+        return
+    name, _rest = split_server(ctx.args)
+    if name:
+        await send(update, await asyncio.to_thread(remote.procs_text, name, by, 10), rprocs_kb(name, by, 10))
+    else:
+        await send(update, await asyncio.to_thread(checks.top_processes, 10, by), procs_kb(by, 10))
+
+
 async def cmd_procs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
-        await send(update, await asyncio.to_thread(checks.top_processes, 10, "cpu"), procs_kb("cpu", 10))
+    await send_procs(update, ctx, "cpu")
 
 
 async def cmd_mem(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
-        await send(update, await asyncio.to_thread(checks.top_processes, 10, "mem"), procs_kb("mem", 10))
+    await send_procs(update, ctx, "mem")
 
 
 async def cmd_services(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
-        await send(update, await asyncio.to_thread(checks.services_text, CFG, STATE), services_kb())
+    if not allowed(update):
+        return
+    name, _rest = split_server(ctx.args)
+    if name:
+        await send(update, remote.services_text(name), rsvcs_kb(name))
+        return
+    await send(update, await asyncio.to_thread(checks.services_text, CFG, STATE), services_kb())
 
 
 async def cmd_alerts(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -931,17 +982,21 @@ async def cmd_alerts(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 async def cmd_logs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed(update):
         return
+    srv, args = split_server(ctx.args)
+    if srv:
+        await rlogs_command(update, srv, args)
+        return
     names = log_names()
-    if not ctx.args:
+    if not args:
         btns = [b for b in (logs_btn(c) for c in names) if b]
         await send(update, _('Чьи логи показать? Или /logs имя_контейнера'),
                    kb(*[btns[i:i + 2] for i in range(0, len(btns), 2)]) if btns else None)
         return
-    name = ctx.args[0]
+    name = args[0]
     if not (checks.valid_container(name) or (is_service_log(name) and checks.valid_service(name))):
         await send(update, _('Неверное имя контейнера: {escape}', escape=html.escape(name[:64])))
         return
-    tail = int(ctx.args[1]) if len(ctx.args) > 1 and ctx.args[1].isdigit() else 30
+    tail = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
     tail = max(1, min(tail, 300))
     await send(update, await asyncio.to_thread(checks.logs_text, name, tail, is_service_log(name)),
                logs_kb(name, 30 if tail == 30 else 100))
@@ -949,8 +1004,9 @@ async def cmd_logs(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def cmd_chart(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if allowed(update):
-        period = ctx.args[0] if ctx.args and ctx.args[0] in history.PERIODS else "24h"
-        await send_chart(update, period)
+        name, args = split_server(ctx.args)
+        period = args[0] if args and args[0] in history.PERIODS else "24h"
+        await send_chart(update, period, name or None)
 
 
 async def cmd_actions(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -959,11 +1015,22 @@ async def cmd_actions(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not actions_on():
         await send(update, _('Действия выключены (actions_enabled: false в config.yaml)'))
         return
-    await send(update, *actions_menu())
+    name, _rest = split_server(ctx.args)
+    if name:
+        await send(update, *rmenu(name))
+    elif name == "":  # /actions с именем своего сервера — сразу его меню
+        await send(update, *actions_menu())
+    else:
+        await send(update, *actions_entry())
 
 
 async def cmd_updates(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
+    if not allowed(update):
+        return
+    name, _rest = split_server(ctx.args)
+    if name:
+        await send(update, *(await asyncio.to_thread(rupd_view, name)))
+    else:
         await send(update, *(await asyncio.to_thread(pkg_view)))
 
 
@@ -1725,6 +1792,8 @@ async def handle_act(update: Update, parts: list[str]) -> None:
     chat_id = update.effective_chat.id
     sub = parts[1]
     if sub == "menu":
+        await edit(update, *actions_entry())
+    elif sub == "local":
         await edit(update, *actions_menu())
     elif sub == "log":
         await send(update, actions_log_text())
@@ -1868,15 +1937,33 @@ async def cmd_ban(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not actions_on():
         await send(update, _('Действия выключены (actions_enabled: false в config.yaml)'))
         return
-    if not ctx.args:
-        await send(update, _('Формат: /ban 203.0.113.5. Список заблокированных — «Настройки → 🛡 Безопасность».'))
+    name, args = split_server(ctx.args)
+    if not args:
+        await send(update, _('Формат: /ban 203.0.113.5. Список заблокированных — «Настройки → 🛡 Безопасность».')
+                   + "".join("\n" + _('На сервере {name}: <code>/ban 203.0.113.5 {name}</code>', name=html.escape(s["name"]))
+                             for s in remote.servers(CFG)))
         return
-    await ask_ban(update, ctx.args[0])
+    if name:
+        import ipaddress
+        try:
+            ipaddress.ip_address(args[0])
+        except ValueError:
+            await send(update, _('Это не IP-адрес: {escape}', escape=html.escape(args[0])))
+            return
+        await rask(update, name, "ban", args[0])
+        return
+    await ask_ban(update, args[0])
 
 
 async def cmd_net(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if allowed(update):
-        await send(update, await asyncio.to_thread(network.net_text, CFG, HIST, ACT._helper), net_kb())
+    if not allowed(update):
+        return
+    name, _rest = split_server(ctx.args)
+    if name:
+        await send(update, remote.net_text(name, STATE),
+                   kb([Btn(_('🔄 Обновить'), callback_data=f"rs:{name}:net"), rback(name)]))
+        return
+    await send(update, await asyncio.to_thread(network.net_text, CFG, HIST, ACT._helper), net_kb())
 
 
 def net_kb() -> InlineKeyboardMarkup:
@@ -1963,13 +2050,38 @@ def rprocs_kb(name: str, by: str, n: int) -> InlineKeyboardMarkup:
                rback(name)])
 
 
-def rsvcs_kb(name: str) -> InlineKeyboardMarkup:
+def rlogs_btns(name: str) -> list:
+    """Кнопки «📜 имя» для логов служб и контейнеров другого сервера."""
     s = remote.last_data(name)
     srv = remote.server(name, CFG) or {}
     p = f"rs:{name}"
     logs = [rbtn(f"📜 {x}", f"{p}:logs:svc:{x}") for x in (s.get("services") or {})]
-    logs += [rbtn(f"📜 {c}", f"{p}:logs:ctr:{c}") for c in remote.watched_containers(srv, s)]
-    return InlineKeyboardMarkup(rows_of(logs, 3) + [[Btn(_('🔄 Обновить'), callback_data=f"{p}:svcs"), rback(name)]])
+    return logs + [rbtn(f"📜 {c}", f"{p}:logs:ctr:{c}") for c in remote.watched_containers(srv, s)]
+
+
+def rsvcs_kb(name: str) -> InlineKeyboardMarkup:
+    p = f"rs:{name}"
+    return InlineKeyboardMarkup(rows_of(rlogs_btns(name), 3)
+                                + [[Btn(_('🔄 Обновить'), callback_data=f"{p}:svcs"), rback(name)]])
+
+
+async def send_rlogs(update: Update, name: str, kind: str, target: str, tail: int = 30) -> None:
+    out = await asyncio.to_thread(remote.logs, name, kind, target, tail)
+    await send(update, f"📜 <b>{html.escape(target)}</b> · {html.escape(name)}\n<pre>{html.escape(out[-3500:])}</pre>",
+               kb([rbtn(_('🔄 Обновить'), f"rs:{name}:logs:{kind}:{target}")]))
+
+
+async def rlogs_command(update: Update, name: str, args: list[str]) -> None:
+    """/logs ovh [имя [строк]]: без имени — кнопки; служба, если она есть в списке служб сервера, иначе контейнер."""
+    if not args:
+        btns = rows_of(rlogs_btns(name), 2)
+        await send(update, _('Чьи логи показать на {name}? Или /logs {name} имя', name=html.escape(name)),
+                   InlineKeyboardMarkup(btns) if btns else None)
+        return
+    target = args[0]
+    kind = "svc" if target in (remote.last_data(name).get("services") or {}) else "ctr"
+    tail = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
+    await send_rlogs(update, name, kind, target, tail)
 
 
 def rmenu(name: str) -> tuple[str, InlineKeyboardMarkup]:
@@ -2025,7 +2137,8 @@ def rbanned_view(name: str) -> tuple[str, InlineKeyboardMarkup]:
     p = f"rs:{name}:do:unban"
     text = f"🖥 <b>{html.escape(name)}</b>\n" + (
         _('🚫 <b>Заблокированные ботом IP ({len})</b>\n', len=len(ips)) + "\n".join(html.escape(i) for i in ips[:50])
-        if ips else _('🚫 Бот пока никого не блокировал.\nЗаблокировать вручную: <code>/ban IP</code>'))
+        if ips else _('🚫 Бот пока никого не блокировал.\nЗаблокировать вручную: <code>/ban IP {name}</code>',
+                     name=html.escape(name)))
     rows = rows_of([act_btn(_('✅ Разблокировать {ip}', ip=ip), f"{p}:{ip}") for ip in ips[:20]], 1)
     return text, InlineKeyboardMarkup(rows + [[rback(name)]])
 
@@ -2094,10 +2207,7 @@ async def handle_remote(update: Update, parts: list[str]) -> str | None:
         force = len(parts) > 3 and parts[3] == "refresh"
         await show(update, *(await asyncio.to_thread(rupd_view, name, force)))
     elif sub == "logs" and len(parts) > 4:
-        kind, target = parts[3], ":".join(parts[4:])
-        out = await asyncio.to_thread(remote.logs, name, kind, target, 30)
-        await send(update, f"📜 <b>{html.escape(target)}</b> · {html.escape(name)}\n<pre>{html.escape(out[-3500:])}</pre>",
-                   kb([rbtn(_('🔄 Обновить'), f"rs:{name}:logs:{kind}:{target}")]))
+        await send_rlogs(update, name, parts[3], ":".join(parts[4:]))
     elif sub == "menu":
         if not actions_on():
             return _('Действия выключены в config.yaml')

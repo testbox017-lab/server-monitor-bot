@@ -103,6 +103,22 @@ billing:
 ```
 Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes; "🔄 Refresh" asks again. You can connect just one of the providers.
 
+## Hosting status news
+The bot reads status page feeds (RSS/Atom) and sends new entries about outages and planned maintenance, and the latest update when an entry changes. Every 15 minutes (`status_feed_interval_min`); silent during quiet hours, `/mute` and maintenance. Old entries are not sent on the first poll.
+`match` filter: whole words, case-insensitive; a list of words means any of them, a list of groups means at least one word from each group (for example "VPS" and "UK2"). An unreachable status page is not an alert, only a log line.
+
+```yaml
+status_feeds:
+  - name: Contabo
+    url: https://contabo-status.com/rss
+  - name: Hetzner
+    url: https://status.hetzner.com/en.atom
+    match: [HEL1, Cloud, General]
+  - name: OVH
+    url: https://public-cloud.status-ovhcloud.com/history.atom
+    match: [[VPS, Virtual Private Server], [UK, UK2, Global]]
+```
+
 ## Other servers
 
 One bot can watch other servers too: on every check it logs in over SSH and asks the agent `deploy/monitor-agent`

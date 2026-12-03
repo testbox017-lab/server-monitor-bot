@@ -4782,6 +4782,19 @@ class ReportBotTest(unittest.TestCase):
         with mock.patch.object(b.BILL, "reminders", side_effect=RuntimeError("нет связи")):
             asyncio.run(b.billing_remind_job(ctx))  # ошибка API не роняет задачу
 
+    def test_status_feed_job(self):
+        b = self.bot
+        ctx = mock.MagicMock()
+        ctx.bot.send_message = mock.AsyncMock()
+        with mock.patch.object(b.statusfeed, "check", return_value=(["📣 новость"], ["X: нет связи"])),                 mock.patch.object(b.checks, "in_quiet_hours", return_value=True),                 mock.patch.object(b.STATE, "save"):
+            asyncio.run(b.status_feed_job(ctx))
+        self.assertEqual(ctx.bot.send_message.await_args.args[1], "📣 новость")
+        self.assertTrue(ctx.bot.send_message.await_args.kwargs["disable_notification"])  # тихие часы — без звука
+        ctx.bot.send_message.reset_mock()
+        with mock.patch.object(b.statusfeed, "check", side_effect=RuntimeError("x")):
+            asyncio.run(b.status_feed_job(ctx))  # ошибка не роняет задачу
+        ctx.bot.send_message.assert_not_awaited()
+
     def test_report_job_and_text_button(self):
         b = self.bot
         with mock.patch.object(b.report, "record") as rec:

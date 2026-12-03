@@ -35,6 +35,7 @@ import probes
 import remote
 import report
 import security
+import statusfeed
 import updater
 from settings import Settings
 import i18n
@@ -2522,6 +2523,22 @@ async def weekly_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await send_weekly(ctx.bot, CFG["allowed_chats"])
 
 
+async def status_feed_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Новости со страниц статуса хостингов (status_feeds): сбои и плановые работы."""
+    try:
+        msgs, errors = await asyncio.to_thread(statusfeed.check, CFG, STATE.status_feeds)
+    except Exception:
+        log.exception("Не удалось проверить страницы статуса")
+        return
+    for e in errors:  # страница статуса недоступна — не авария, проверим в следующий раз
+        log.warning("Страница статуса: %s", e)
+    await asyncio.to_thread(STATE.save)
+    now = time.time()
+    silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+    for text in msgs:
+        await broadcast(ctx.bot, text, silent=silent)
+
+
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
     await broadcast(ctx.bot, text, status_kb())
@@ -2529,7 +2546,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing"):
+    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -2538,6 +2555,9 @@ def reschedule(app: Application) -> None:
     bc = billing.configured(CFG)
     if (bc["ovh"] or bc["manual"]) and CFG.get("billing_remind_days"):  # напоминание о списании OVH и ручных записей
         jq.run_daily(billing_remind_job, time=dt.time(10, 0, tzinfo=checks.tz(CFG)), name="billing")
+    if statusfeed.feeds(CFG):  # новости со страниц статуса хостингов
+        every = max(5, int(CFG.get("status_feed_interval_min", 15))) * 60
+        jq.run_repeating(status_feed_job, interval=every, first=60, name="status_feeds")
     if CFG.get("daily_summary"):
         h, m = map(int, CFG["daily_summary"].split(":"))
         jq.run_daily(summary_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="summary")

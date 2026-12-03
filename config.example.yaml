@@ -81,6 +81,20 @@ remote_servers: []
 #       auto: true              # спишут сами с карты; false — платить вручную
 # billing_remind_days: [7, 1]   # напомнить о списании OVH и ручных записей за столько дней (в 10:00); [] = не напоминать
 
+# Новости со страниц статуса хостингов (сбои, плановые работы): новая запись или её обновление приходят в Telegram.
+# match — необязательный фильтр: слова ищутся целиком без учёта регистра; список слов = хоть одно из них,
+# список групп [[…], […]] = из каждой группы хоть одно. При первом опросе старые записи не присылаются.
+# status_feeds:
+#   - name: Contabo
+#     url: https://contabo-status.com/rss
+#   - name: Hetzner
+#     url: https://status.hetzner.com/en.atom
+#     match: [HEL1, Cloud, General]          # локация сервера (hel1) и общее
+#   - name: OVH
+#     url: https://public-cloud.status-ovhcloud.com/history.atom
+#     match: [[VPS, Virtual Private Server], [UK, UK2, Global]]   # VPS и дата-центр (UK2 — Лондон)
+# status_feed_interval_min: 15
+
 # ---- Дальше всё можно менять кнопками в боте (меню «Настройки»). ----
 # Изменения из Telegram сохраняются в settings.json и перекрывают значения ниже.
 

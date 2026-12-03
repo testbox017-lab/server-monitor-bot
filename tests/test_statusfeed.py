@@ -293,5 +293,46 @@ class StatusFeedTest(unittest.TestCase):
         statusfeed._view_cache = None
         statusfeed._last_good.clear()
 
+    def test_empty_or_stub_feed_keeps_old_entries(self):
+        """Пустая лента или XML-заглушка не стирает запомненное: старые новости не приходят повторно."""
+        cfg = {"status_feeds": [{"name": "Contabo", "url": "u"}]}
+        seen = {}
+        statusfeed.check(cfg, seen, get=lambda u: contabo())
+        empty = b'<feed xmlns="http://www.w3.org/2005/Atom"><title>x</title></feed>'
+        for bad in (empty, b"<html><body>maintenance</body></html>", b"<rss version='2.0'/>"):
+            msgs, err = statusfeed.check(cfg, seen, get=lambda u, b=bad: b)
+            self.assertEqual(msgs, [])
+            self.assertEqual(len(err), 1)
+            self.assertIn("https://contabo-status.com#231", seen["Contabo"])
+        msgs, err = statusfeed.check(cfg, seen, get=lambda u: contabo())
+        self.assertEqual((msgs, err), ([], []))  # та же запись — не новость
+
+    def test_fetch_catches_broken_response(self):
+        import http.client
+        from unittest import mock
+        with mock.patch.object(statusfeed.urllib.request, "urlopen",
+                               side_effect=http.client.IncompleteRead(b"")),                 mock.patch.object(statusfeed.time, "sleep"):
+            with self.assertRaises(statusfeed.FeedError):
+                statusfeed.fetch("https://x")
+
+    def test_view_cache_follows_language(self):
+        statusfeed._view_cache = None
+        statusfeed._last_good.clear()
+        cfg = {"status_feeds": [{"name": "Contabo", "url": "u"}]}
+        old = i18n.lang()
+        try:
+            i18n.set_lang("ru")
+            ru = statusfeed.view_text(cfg, get=lambda u: contabo(), now=1_800_000_000)
+            i18n.set_lang("en")
+            en = statusfeed.view_text(cfg, get=lambda u: contabo(), now=1_800_000_010)
+            self.assertNotEqual(ru, en)
+            self.assertIn("Новости хостингов", ru)
+            self.assertNotIn("Новости хостингов", en)
+        finally:
+            i18n.set_lang(old)
+            statusfeed._view_cache = None
+            statusfeed._last_good.clear()
+
+
 if __name__ == "__main__":
     unittest.main()

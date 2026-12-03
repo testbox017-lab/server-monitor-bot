@@ -21,12 +21,14 @@ from __future__ import annotations
 import datetime as dt
 import email.utils
 import html
+import http.client
 import re
 import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
+import i18n
 from i18n import _
 
 TIMEOUT = 10
@@ -48,8 +50,8 @@ def fetch(url: str, timeout: int = TIMEOUT, attempts: int = ATTEMPTS, pause: flo
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return r.read(MAX_BYTES)
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            err = getattr(e, "reason", e)
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as e:
+            err = getattr(e, "reason", None) or repr(e)  # IncompleteRead и др.: ответ оборвался на середине
     raise FeedError(f"{url}: {err}")
 
 
@@ -99,6 +101,8 @@ def parse(data: bytes) -> list[dict]:
     except ET.ParseError as e:
         raise FeedError(f"not XML: {e}") from None
     items = []
+    if _local(root.tag) not in ("feed", "rss"):  # страница-заглушка в XML, а не лента
+        raise FeedError(f"not a feed: <{_local(root.tag)}>")
     if _local(root.tag) == "feed":  # Atom
         for e in root:
             if _local(e.tag) != "entry":
@@ -140,6 +144,8 @@ def parse(data: bytes) -> list[dict]:
             )
     else:  # RSS 2.0
         channel = _child(root, "channel")
+        if channel is None:
+            raise FeedError("no <channel>")
         for e in channel if channel is not None else []:
             if _local(e.tag) != "item":
                 continue
@@ -262,6 +268,10 @@ def check(cfg: dict, seen: dict, get=fetch) -> tuple[list[str], list[str]]:
         except FeedError as e:
             errors.append(f"{name}: {e}")
             continue
+        if not items and seen.get(name):
+            # Лента вдруг пустая: не забываем записи, иначе в следующий раз все старые придут как новые
+            errors.append(f"{name}: empty feed")
+            continue
         first = name not in seen
         old = seen.get(name) or {}
         cur = {}
@@ -287,7 +297,7 @@ def check(cfg: dict, seen: dict, get=fetch) -> tuple[list[str], list[str]]:
 VIEW_PER_FEED = 3
 VIEW_CACHE_SEC = 600
 _last_good: dict[str, tuple[float, list[dict]]] = {}  # лента → (когда, записи) последнего удачного чтения
-_view_cache: tuple[float, str] | None = None
+_view_cache: tuple[float, str, str] | None = None  # (когда, язык, текст)
 
 
 def _dt(s: str) -> dt.datetime | None:
@@ -322,8 +332,8 @@ def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | N
     """Последние записи (с учётом фильтра match) по каждой ленте; ответ помнится VIEW_CACHE_SEC."""
     global _view_cache
     now = now or time.time()
-    if not force and _view_cache and now - _view_cache[0] < VIEW_CACHE_SEC:
-        return _view_cache[1]
+    if not force and _view_cache and now - _view_cache[0] < VIEW_CACHE_SEC and _view_cache[1] == i18n.lang():
+        return _view_cache[2]
     fs = feeds(cfg)
     if not fs:
         return _(
@@ -361,5 +371,5 @@ def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | N
     lines.append(_("Новые записи и обновления бот присылает сам. Обновлено {t}",
                    t=dt.datetime.fromtimestamp(now, tz).strftime("%H:%M")))
     text = "\n".join(lines).strip()
-    _view_cache = (now, text)
+    _view_cache = (now, i18n.lang(), text)
     return text

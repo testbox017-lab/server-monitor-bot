@@ -97,6 +97,27 @@ def status_kb() -> InlineKeyboardMarkup:
               [b for b in [all_servers_btn()] if b])
 
 
+def traffic_line(hist, now: float) -> str | None:
+    """Вторая строка сводки «🖥 Серверы»: принято ↓ и передано ↑ за сутки и с начала месяца (по истории)."""
+    if hist is None:
+        return None
+    month = dt.datetime.fromtimestamp(now, checks.tz(CFG)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    try:
+        rows = hist.rows(month.timestamp(), now)
+        day = [r for r in rows if r[0] >= now - 86400] if month.timestamp() <= now - 86400 \
+            else hist.rows(now - 86400, now)
+    except Exception:
+        log.exception("Не удалось прочитать историю трафика для сводки серверов")
+        return None
+    if len(day) < 2:
+        return None
+    d_rx, d_tx = history._traffic(day)
+    m_rx, m_tx = history._traffic(rows)
+    return "    " + _('🌐 сутки ↓ {drx} ↑ {dtx} · месяц ↓ {mrx} ↑ {mtx}',
+                      drx=checks.fmt_bytes(d_rx), dtx=checks.fmt_bytes(d_tx),
+                      mrx=checks.fmt_bytes(m_rx), mtx=checks.fmt_bytes(m_tx))
+
+
 def server_line(name: str, row: tuple | None, alerts: int, no_link: bool = False) -> str:
     """Строка сводки «🖥 Серверы»: значок, имя, CPU/RAM/диск из последней точки истории, число алертов."""
     icon = "📡" if no_link else "🔴" if alerts else "🟢"
@@ -128,12 +149,14 @@ def servers_view() -> tuple[str, InlineKeyboardMarkup]:
     now = time.time()
     srvs = remote.servers(CFG)
     local_alerts = sum(1 for k in STATE.active if not remote.is_remote(k))
-    lines = [server_line(host(), last_row(HIST, now), local_alerts)]
+    lines = [server_line(host(), last_row(HIST, now), local_alerts), traffic_line(HIST, now)]
     for srv in srvs:
         name = srv["name"]
         n = sum(1 for k in STATE.active if remote.split_key(k)[0] == name)
-        lines.append(server_line(name, last_row(remote.history(name, S.dir), now), n,
-                                 no_link=bool(remote.ERRORS.get(name))))
+        hist = remote.history(name, S.dir)
+        lines += [server_line(name, last_row(hist, now), n, no_link=bool(remote.ERRORS.get(name))),
+                  traffic_line(hist, now)]
+    lines = [x for x in lines if x]
     rows = [[Btn(f"🖥 {host()}", callback_data="status")]]
     rows += [[Btn(f"🖥 {x['name']}", callback_data=f"rs:{x['name']}:card")] for x in srvs]
     rows.append([Btn(_('🔄 Обновить'), callback_data="servers")])

@@ -8,6 +8,7 @@
       - name: OVH
         url: https://public-cloud.status-ovhcloud.com/history.atom
         match: [[VPS, Virtual Private Server], [UK, UK2, Global]]   # группы: из каждой хоть одно слово
+        scope: По вашему VPS (Лондон)   # для «📣 Хостинги»: «✅ По вашему VPS (Лондон) сбоев и работ нет»
 
 Слова ищутся целиком: «HEL1» найдётся в «HEL1-DC3», а «UK» в «UKRAINE» — нет.
 Новая запись — сообщение с описанием; запись обновилась (поменялось время обновления) — сообщение
@@ -347,7 +348,9 @@ def view_text(cfg: dict, get=fetch, tz=None, force: bool = False, now: float | N
             lines.append(_("⚠️ страница не ответила, показано на {t}",
                            t=dt.datetime.fromtimestamp(stale, tz).strftime("%d.%m %H:%M")))
         if not items:
-            lines.append(_("нет записей, которые касаются ваших серверов"))
+            scope = str(f.get("scope") or "").strip()  # например «По вашему VPS (Лондон)»
+            lines.append(_("✅ {scope} сбоев и работ нет", scope=html.escape(scope)) if scope
+                         else _("✅ По вашим серверам сбоев и работ нет"))
         for it in items[:VIEW_PER_FEED]:
             title = html.escape(_short(it["title"], 120))
             if it["link"]:

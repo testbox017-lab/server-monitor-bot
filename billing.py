@@ -7,6 +7,8 @@ Hetzner Cloud API (токен проекта только на чтение) и 
 У Hetzner Cloud API нет счетов, поэтому сумма «с начала месяца» считается по почасовой цене (так Hetzner и
 списывает: почасово, но не больше месячной цены), а счёт приходит в начале следующего месяца.
 У OVH есть срок продления услуги и выставленные счета: показываем дату списания и последний счёт.
+У Contabo и других провайдеров без API счетов цена, срок и дата оплаты вписываются в config.yaml
+(billing.manual), а дата следующего списания считается от даты оплаты.
 """
 from __future__ import annotations
 
@@ -427,16 +429,101 @@ def ovh_text(data: dict, now: float, today: dt.date) -> list[str]:
     return lines
 
 
+# ---------- Вручную: провайдеры без API счетов (Contabo и др.) ----------
+
+def add_months(d: dt.date, n: int) -> dt.date:
+    """Дата через n месяцев; 31-е в коротком месяце — последний день месяца."""
+    y, m = divmod(d.month - 1 + n, 12)
+    y, m = d.year + y, m + 1
+    return dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def manual_entries(cfg: dict) -> list[dict]:
+    """billing.manual из config.yaml: только записи-словари с ценой или датой оплаты."""
+    items = (cfg.get("billing") or {}).get("manual") or []
+    return [e for e in items if isinstance(e, dict) and (e.get("price") is not None or e.get("paid"))]
+
+
+def manual_items(entries: list[dict], today: dt.date) -> list[dict]:
+    """Тариф, цена в месяц, сумма за срок и дата следующего списания по данным из config.yaml.
+
+    paid — дата последней оплаты (начало оплаченного срока), period — на сколько месяцев платят за раз.
+    С автопродлением дата списания сама переходит на следующий срок, когда текущий закончился."""
+    out = []
+    for e in entries:
+        name = str(e.get("name") or e.get("provider") or "?")
+        provider = str(e.get("provider") or name)
+        cur = str(e.get("currency") or "")
+        per = max(1, int(num(e.get("period")) or 1))
+        auto = bool(e.get("auto", True))
+        price = num(e.get("price")) if e.get("price") is not None else None
+        paid = parse_date(e.get("paid"))
+        nxt, k = (add_months(paid, per), 1) if paid else (None, 0)
+        while nxt and auto and nxt < today:  # от даты оплаты, а не от прошлого результата: 31-е не «сползает»
+            k += 1
+            nxt = add_months(paid, per * k)
+        out.append({"name": name, "provider": provider, "plan": str(e.get("plan") or ""),
+                    "price": money(price, cur) if price is not None else None,
+                    "every": per if per > 1 else None,
+                    "charge": money(price * per, cur) if price is not None else None,
+                    "next": nxt, "days": (nxt - today).days if nxt else None, "auto": auto})
+    return out
+
+
+def manual_text(entries: list[dict], today: dt.date) -> list[str]:
+    lines = []
+    for x in manual_items(entries, today):
+        lines.append(f"<b>{html.escape(x['provider'])}</b> · {html.escape(x['name'])}")
+        if x["plan"]:
+            lines.append(_('Тариф: {t}', t=html.escape(x['plan'])))
+        if x["price"]:
+            line = _('Цена: {p} {per}', p=html.escape(x['price']), per=period_text("P1M"))
+            if x["every"] == 12:
+                line += _(', оплата раз в год ≈ {a}', a=html.escape(x['charge'] or "?"))
+            elif x["every"]:
+                line += _(', оплата раз в {n} мес. ≈ {a}', n=x['every'], a=html.escape(x['charge'] or "?"))
+            lines.append(line)
+        if x["next"] and x["next"] >= today:
+            lines.append(_('✅ Оплачено до {d}', d=fmt_date(x['next'])))
+            lines.append(_('Следующее списание: {d} (через {n} дн.)', d=fmt_date(x['next']), n=x['days']))
+        elif x["next"]:
+            lines.append(_('❗ Оплаченный срок закончился {d}', d=fmt_date(x['next'])))
+        if x["auto"]:
+            lines.append(_('Автопродление: ✅ включено'))
+        elif x["next"] and x["next"] >= today:
+            lines.append(_('⚠️ Автопродление выключено: услуга закончится {d}, если не оплатить вручную',
+                           d=fmt_date(x['next'])))
+        lines.append("")
+    return lines
+
+
+def manual_reminders(entries: list[dict], today: dt.date, days) -> list[str]:
+    out = []
+    for x in manual_items(entries, today):
+        if x["days"] not in days:
+            continue
+        amount = x["charge"] or "?"
+        if x["auto"]:
+            out.append(_('💰 <b>{p}</b>: через {n} дн. ({d}) спишет ≈ {a} за {name}. Проверьте, что на карте '
+                         'хватает денег.', p=html.escape(x['provider']), n=x['days'], d=fmt_date(x['next']),
+                         a=html.escape(amount), name=html.escape(x['name'])))
+        else:
+            out.append(_('⚠️ <b>{p}</b>: через {n} дн. ({d}) закончится оплаченный срок {name}, автопродление '
+                         'выключено — оплатите вручную ≈ {a}', p=html.escape(x['provider']), n=x['days'],
+                         d=fmt_date(x['next']), name=html.escape(x['name']), a=html.escape(amount)))
+    return out
+
+
 # ---------- Вместе ----------
 
 def configured(cfg: dict) -> dict:
-    """Что настроено: {"hetzner": token|None, "ovh": dict|None}."""
+    """Что настроено: {"hetzner": token|None, "ovh": dict|None, "manual": [записи из billing.manual]}."""
     b = cfg.get("billing") or {}
     tok = str(b.get("hetzner_token") or "").strip()
     o = b.get("ovh") or {}
     has_ovh = (all(str(o.get(k) or "").strip() for k in ("app_key", "app_secret", "consumer_key"))
                or all(str(o.get(k) or "").strip() for k in ("client_id", "client_secret")))
-    return {"hetzner": tok or None, "ovh": o if has_ovh else None}
+    return {"hetzner": tok or None, "ovh": o if has_ovh else None, "manual": manual_entries(cfg)}
 
 
 def ovh_token_url(endpoint: str | None = None) -> str:
@@ -478,7 +565,7 @@ class Billing:
         if not force and self.cache and now - self.cache[0] < CACHE_SEC:
             return self.cache[1]
         c = configured(cfg)
-        if not c["hetzner"] and not c["ovh"]:
+        if not c["hetzner"] and not c["ovh"] and not c["manual"]:
             return setup_text(cfg)
         lines = [_('💰 <b>Оплата серверов</b>'), ""]
         if c["hetzner"]:
@@ -493,23 +580,38 @@ class Billing:
                 lines += ovh_text(self.ovh(c["ovh"], now), now, today)
             except ApiError as e:
                 lines += [_('<b>OVH</b>: не удалось узнать: {e}', e=html.escape(str(e))), ""]
+        if c["manual"]:
+            lines += manual_text(c["manual"], today)
         missing = [n for n in ("hetzner", "ovh") if not c[n]]
         if missing:
             lines.append(_('Не настроено: {names} — как подключить: /billing setup',
                            names=", ".join(n.capitalize() if n == "hetzner" else n.upper() for n in missing)))
         lines.append(_('Hetzner: цены с НДС по данным API. OVH: цена тарифа из API, последний счёт — с НДС. Обновлено {t}',
                        t=dt.datetime.fromtimestamp(now, tz).strftime("%H:%M")))
+        if c["manual"]:
+            lines.insert(len(lines) - 1, _('{names}: цена и даты из config.yaml (API счетов у них нет)',
+                                           names=", ".join(dict.fromkeys(x["provider"] for x in manual_items(c["manual"], today)))))
         text = "\n".join(lines).strip()
         self.cache = (now, text)
         return text
 
     def reminders(self, cfg: dict, today: dt.date, days=(7, 1), now: float | None = None) -> list[str]:
-        """Напоминания о списаниях OVH, до которых осталось ровно столько дней (вызывается раз в день)."""
+        """Напоминания о списаниях, до которых осталось ровно столько дней (вызывается раз в день).
+
+        Записи из billing.manual напоминаются и тогда, когда API OVH не ответил."""
         c = configured(cfg)
-        if not c["ovh"] or not days:
+        if not days:
             return []
-        out = []
-        for x in ovh_items(self.ovh(c["ovh"], now or time.time()), today):
+        out = manual_reminders(c["manual"], today, days)
+        if not c["ovh"]:
+            return out
+        try:
+            data = self.ovh(c["ovh"], now or time.time())
+        except ApiError:
+            if out:
+                return out
+            raise
+        for x in ovh_items(data, today):
             if x["days"] not in days:
                 continue
             amount = x["charge"] or x["price"] or "?"

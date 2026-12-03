@@ -222,8 +222,13 @@ def alert_kb(key: str | None = None, ackable: bool = False) -> InlineKeyboardMar
         srv, k = remote.split_key(key)
         status_btn = Btn(_('📊 Статус сейчас'), callback_data=f"rs:{srv}:card:new")
         target = k.split(":", 1)[-1]
-        if k.startswith("svc:") and target in (remote.last_data(srv).get("allowed_services") or []):
-            fix = act_btn(_('♻️ Перезапустить'), f"rs:{srv}:do:svc:{target}")
+        if k.startswith(("svc:", "slog:")):
+            if k.startswith("slog:"):
+                b = rbtn(_('📜 Логи'), f"rs:{srv}:logs:svc:{target}")
+                if b:
+                    extra.append(b)
+            if target in (remote.last_data(srv).get("allowed_services") or []):
+                fix = act_btn(_('♻️ Перезапустить'), f"rs:{srv}:do:svc:{target}")
         elif k.startswith("ctr:"):
             b = rbtn(_('📜 Логи'), f"rs:{srv}:logs:ctr:{target}")
             if b:

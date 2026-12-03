@@ -6,14 +6,16 @@
     command="/usr/local/sbin/monitor-agent",restrict ssh-ed25519 AAAA... monitor-bot@главный-сервер
 Поэтому по этому ключу нельзя получить оболочку или запустить что-то ещё: ssh-команда приходит
 в SSH_ORIGINAL_COMMAND, и агент понимает только:
-    status [SVC,SVC...] [since=TS]
+    status [SVC,SVC...] [since=TS] [logs=SVC,SVC...]
                           — CPU, память, диски, нагрузка, аптайм, нужна ли перезагрузка, состояние
                             перечисленных служб systemd и всех контейнеров docker, упавшие (failed)
                             службы, синхронизация часов (NTP), опубликованные порты контейнеров, кто имеет
                             доступ (отпечатки ключей SSH, пользователи, sudo/docker, хеши sudoers), открытые порты,
                             блокировки fail2ban; с since — строки sshd о входах и неудачных попытках
                             с момента TS (без входов самого бота по ключу агента)
-                            и строки с ошибками из логов работающих контейнеров (ctr_logs); всегда —
+                            и строки с ошибками из логов работающих контейнеров (ctr_logs) и служб из logs=
+                            (svc_logs); у перечисленных служб — InvocationID и NRestarts (svc_info), чтобы
+                            бот отличал падение службы от обновления; всегда —
                             свежесть копий в папках /etc/monitor-agent/backup-watch и когда их забирал ПК
     logs / restart / ban / unban / reboot — действия из бота, ровно в видах из parse_action().
                             Перезапуск служб — только из /etc/monitor-agent/allowed-services.
@@ -116,6 +118,45 @@ def service_state(name: str) -> str:
     if p.get("ActiveState") == "active":
         return "running" if p.get("SubState") in ("running", "exited", "listening", "mounted") else p.get("SubState", "?")
     return p.get("ActiveState", "unknown")
+
+
+def svc_info(names: list[str]) -> dict:
+    """{служба: {inv, restarts, up}}: InvocationID запуска, NRestarts (растёт только при автоперезапуске
+    после сбоя, systemctl restart сбрасывает его в 0) и с какой секунды после загрузки служба работает."""
+    out = {}
+    for name in names:
+        try:
+            r = subprocess.run(["systemctl", "show", name,
+                                "--property=InvocationID,NRestarts,ActiveEnterTimestampMonotonic"],
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode != 0:
+            continue
+        p = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+        try:
+            restarts = int(p.get("NRestarts") or 0)
+            up = int(p.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
+        except ValueError:
+            restarts, up = 0, 0.0
+        out[name] = {"inv": p.get("InvocationID", ""), "restarts": restarts, "up": up}
+    return out
+
+
+def svc_logs(since: int, names: list[str]) -> dict:
+    """{служба: [строки с ошибками]} из журнала systemd с момента since."""
+    out = {}
+    for name in names:
+        if not SVC_RE.match(name):
+            continue
+        try:
+            r = subprocess.run(["journalctl", "-u", name, "-o", "cat", "--no-pager", "-q", "--since", f"@{int(since)}",
+                                "-n", "2000"], capture_output=True, text=True, timeout=20, errors="replace")
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            out[name] = log_hits(r.stdout)
+    return out
 
 
 def failed_units() -> list | None:
@@ -240,26 +281,33 @@ def ctr_logs(since: int, ctrs: dict | None) -> dict | None:
     return out
 
 
-def parse_cmd(cmd: str) -> tuple[list[str], int | None] | None:
-    """(службы, since) из команды «status [a,b] [since=TS]». None — команда не разрешена."""
+def parse_cmd(cmd: str) -> tuple[list[str], int | None, list[str]] | None:
+    """(службы, since, службы для журнала) из «status [a,b] [since=TS] [logs=a,b]». None — не разрешена."""
     p = cmd.split()
-    if not p or p[0] != "status" or len(p) > 3:
+    if not p or p[0] != "status" or len(p) > 4:
         return None
-    names, since = [], None
+    names, since, logs = [], None, None
     for tok in p[1:]:
         if tok.startswith("since="):
             if since is not None or not tok[6:].isdigit():
                 return None
             since = int(tok[6:])
-        elif not names:
+        elif tok.startswith("logs="):
+            if logs is not None:
+                return None
+            logs = [x for x in tok[5:].split(",") if x]
+            if not logs:
+                return None
+        elif not names and since is None and logs is None:
             names = [x for x in tok.split(",") if x]
             if not names:
                 return None
         else:
             return None
-    if len(names) > 50 or not all(SVC_RE.match(x) for x in names):
+    logs = logs or []
+    if len(names) > 50 or len(logs) > 10 or not all(SVC_RE.match(x) for x in names + logs):
         return None
-    return names, since
+    return names, since, logs
 
 
 # ---------- Кто имеет доступ (access-audit) ----------
@@ -514,7 +562,7 @@ def allowed_services() -> list[str]:
     return [n for n in names if n and SVC_RE.match(n)]
 
 
-def status(services: list[str], since: int | None = None) -> dict:
+def status(services: list[str], since: int | None = None, logs: list[str] | None = None) -> dict:
     with open("/proc/meminfo") as fh:
         mem = meminfo(fh.read())
     with open("/proc/uptime") as fh:
@@ -526,7 +574,7 @@ def status(services: list[str], since: int | None = None) -> dict:
         net = None
     ctrs = containers()
     return {
-        "v": 5,
+        "v": 6,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),
@@ -539,11 +587,13 @@ def status(services: list[str], since: int | None = None) -> dict:
         "uptime": uptime,
         "reboot_required": os.path.exists("/run/reboot-required") or os.path.exists("/var/run/reboot-required"),
         "services": {s: service_state(s) for s in services},
+        "svc_info": svc_info(services),
         "failed_units": failed_units(),
         "access": access_audit(),
         "ntp_synced": ntp_synced(),
         "containers": ctrs,
         "ctr_logs": ctr_logs(since, ctrs) if since else None,
+        "svc_logs": svc_logs(since, logs) if since and logs else None,
         "ssh": ssh_log(since) if since else None,
         "ports": ports(),
         "fail2ban": fail2ban(),

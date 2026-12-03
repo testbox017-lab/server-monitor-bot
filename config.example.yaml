@@ -55,6 +55,7 @@ remote_servers: []
 #    user: root                         # по умолчанию root; ключ там ограничен command=...monitor-agent
 #    key: /var/lib/monitor_bot/remote_ed25519   # по умолчанию remote_ed25519 в папке данных бота
 #    services: [ssh]
+#    log_services: []                   # падение или обновление службы и ошибки в её журнале (агент v6)
 #    containers: []                     # или containers_auto: true — следить за всеми контейнерами
 
 # Оплата серверов (кнопка «💰 Оплата», /billing): тариф, цена в месяц, дата следующего списания.

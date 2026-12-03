@@ -69,11 +69,12 @@ B_STATUS, B_PROCS, B_SERVICES, B_ALERTS, B_SETTINGS = N_('📊 Статус'), N
 B_REPORT = N_('📋 Отчёт')
 B_BILLING = N_('💰 Оплата')
 B_SERVERS = N_('🖥 Серверы')
+B_NEWS = N_('📣 Хостинги')
 
 def main_kb() -> ReplyKeyboardMarkup:
     """Клавиатура внизу чата на текущем языке. После смены языка её присылают заново."""
     return ReplyKeyboardMarkup(
-        [[KeyboardButton(_(B_SERVERS)), KeyboardButton(_(B_ALERTS))],
+        [[KeyboardButton(_(B_SERVERS)), KeyboardButton(_(B_ALERTS)), KeyboardButton(_(B_NEWS))],
          [KeyboardButton(_(B_REPORT)), KeyboardButton(_(B_BILLING)), KeyboardButton(_(B_SETTINGS))]],
         resize_keyboard=True, is_persistent=True)
 
@@ -1494,9 +1495,24 @@ async def handle_billing(update: Update, parts: list[str]) -> None:
         await edit(update, await billing_text(force=sub == "r"), billing_kb())
 
 
+def news_kb() -> InlineKeyboardMarkup:
+    return kb([Btn(_('🔄 Обновить'), callback_data="news:r")])
+
+
+async def news_text(force: bool = False) -> str:
+    return await asyncio.to_thread(statusfeed.view_text, CFG, statusfeed.fetch, checks.tz(CFG), force)
+
+
+async def cmd_news(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/hosting — последние записи со страниц статуса хостингов (status_feeds)."""
+    if not allowed(update):
+        return
+    await send(update, await news_text(), news_kb())
+
+
 TEXT_BUTTONS = {B_STATUS: cmd_status, B_PROCS: cmd_procs, B_SERVICES: cmd_services,
                 B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings, B_REPORT: cmd_report, B_BILLING: cmd_billing,
-                B_SERVERS: cmd_servers}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
+                B_SERVERS: cmd_servers, B_NEWS: cmd_news}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1536,6 +1552,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             note = await handle_remote(update, parts)
         elif cmd == "bill":
             await handle_billing(update, parts)
+        elif cmd == "news":
+            await edit(update, await news_text(force=len(parts) > 1 and parts[1] == "r"), news_kb())
         elif cmd == "servers":
             view = await asyncio.to_thread(servers_view)
             if len(parts) > 1:
@@ -2576,7 +2594,7 @@ def reschedule(app: Application) -> None:
 
 
 COMMANDS = [("status", N_('📊 Состояние сервера')), ("procs", N_('🔝 Процессы по CPU')), ("mem", N_('💾 Процессы по памяти')),
-            ("services", N_('⚙️ Службы и контейнеры')), ("servers", B_SERVERS),("net", N_('🌐 Сеть и диск')), ("alerts", N_('🚨 Активные алерты')), ("incidents", N_('📒 Журнал инцидентов')), ("report", N_('📋 Отчёт о серверах: сутки, неделя, месяц, дата')), ("billing", N_('💰 Оплата серверов')), ("chart", N_('📈 График за сутки')),
+            ("services", N_('⚙️ Службы и контейнеры')), ("servers", B_SERVERS),("net", N_('🌐 Сеть и диск')), ("alerts", N_('🚨 Активные алерты')), ("incidents", N_('📒 Журнал инцидентов')), ("report", N_('📋 Отчёт о серверах: сутки, неделя, месяц, дата')), ("billing", N_('💰 Оплата серверов')), ("hosting", N_('📣 Новости хостингов')), ("chart", N_('📈 График за сутки')),
             ("logs", N_('📜 Логи контейнера')), ("probe", N_('🌐 Сайты и порты')), ("backup", N_('🗄 Резервные копии')),
             ("actions", N_('🧰 Действия с сервером')), ("updates", N_('📦 Обновления пакетов')), ("settings", N_('🛠 Настройки')), ("name", N_('🏷 Имя сервера')), ("mute", N_('🔕 Выключить уведомления на 1 ч')),
             ("unmute", N_('🔔 Включить уведомления')),
@@ -2636,7 +2654,7 @@ def build_app() -> Application:
     for name, fn in [("start", cmd_start), ("help", cmd_start), ("menu", cmd_start), ("status", cmd_status),
                      ("procs", cmd_procs), ("mem", cmd_mem), ("services", cmd_services), ("servers", cmd_servers),
                      ("alerts", cmd_alerts), ("settings", cmd_settings), ("mute", cmd_mute), ("logs", cmd_logs), ("chart", cmd_chart), ("actions", cmd_actions),
-                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("net", cmd_net), ("ban", cmd_ban),
+                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("hosting", cmd_news), ("net", cmd_net), ("ban", cmd_ban),
                      ("unmute", cmd_unmute), ("maint", cmd_maint), ("lang", cmd_lang), ("name", cmd_name)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))

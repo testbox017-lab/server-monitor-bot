@@ -212,5 +212,41 @@ class StatusFeedTest(unittest.TestCase):
         self.assertEqual(statusfeed.check({}, seen), ([], []))
 
 
+    def test_view_text(self):
+        statusfeed._view_cache = None
+        cfg = {
+            "status_feeds": [
+                {"name": "Contabo", "url": "c"},
+                {"name": "Hetzner", "url": "h", "match": ["HEL1"]},
+                {"name": "OVH", "url": "o", "match": [["VPS"], ["UK2"]]},
+                {"name": "Down", "url": "d"},
+            ]
+        }
+        n = {"calls": 0}
+
+        def get(url):
+            n["calls"] += 1
+            if url == "d":
+                raise statusfeed.FeedError("нет")
+            return {"c": contabo(), "h": HETZNER.format(n=1).encode(), "o": OVH.encode()}[url]
+
+        text = statusfeed.view_text(cfg, get=get, now=1_800_000_000)
+        self.assertIn("📣 <b>Новости хостингов</b>", text)
+        self.assertIn('• 24.11.2026 — <a href="https://contabo-status.com#231">VDS reboots due to kernel patches</a>', text)
+        self.assertIn("HEL1-DC11", text)
+        self.assertNotIn("FSN1", text)
+        self.assertIn("[UK][Public Cloud] - VPS Incident Notification", text)
+        self.assertIn("<b>Down</b>: страница статуса не открылась", text)
+        calls = n["calls"]
+        statusfeed.view_text(cfg, get=get, now=1_800_000_060)
+        self.assertEqual(n["calls"], calls)  # из кэша
+        statusfeed.view_text(cfg, get=get, force=True, now=1_800_000_060)
+        self.assertEqual(n["calls"], calls * 2)
+        statusfeed._view_cache = None
+        self.assertIn("не настроены", statusfeed.view_text({}, get=get))
+        self.assertEqual(statusfeed._when("Wed, 03 Dec 2026 10:00:00 +0000"), "03.12.2026")
+        self.assertEqual(statusfeed._when("вчера"), "вчера")
+        statusfeed._view_cache = None
+
 if __name__ == "__main__":
     unittest.main()

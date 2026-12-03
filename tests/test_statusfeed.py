@@ -251,5 +251,40 @@ class StatusFeedTest(unittest.TestCase):
         self.assertEqual(statusfeed._newest_first(items)[0]["updated"][:10], "2026-12-03")
         statusfeed._view_cache = None
 
+    def test_fetch_retries_and_view_shows_last_good(self):
+        from unittest import mock
+        import urllib.error
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n):
+                return b"ok"
+
+        calls = [TimeoutError("timed out"), urllib.error.URLError("Service Unavailable"), Resp()]
+        with mock.patch.object(statusfeed.urllib.request, "urlopen", side_effect=calls) as u,                 mock.patch.object(statusfeed.time, "sleep"):
+            self.assertEqual(statusfeed.fetch("https://x"), b"ok")
+        self.assertEqual(u.call_count, 3)
+        with mock.patch.object(statusfeed.urllib.request, "urlopen", side_effect=TimeoutError("timed out")),                 mock.patch.object(statusfeed.time, "sleep"):
+            with self.assertRaises(statusfeed.FeedError):
+                statusfeed.fetch("https://x")
+
+        statusfeed._view_cache = None
+        statusfeed._last_good.clear()
+        cfg = {"status_feeds": [{"name": "OVH", "url": "o", "match": [["VPS"], ["UK2"]]}]}
+        statusfeed.view_text(cfg, get=lambda u: OVH.encode(), now=1_800_000_000)
+
+        def down(url):
+            raise statusfeed.FeedError("503")
+        text = statusfeed.view_text(cfg, get=down, force=True, now=1_800_000_600)
+        self.assertIn("страница не ответила, показано на", text)
+        self.assertIn("VPS Incident Notification", text)  # последние удачные данные
+        statusfeed._view_cache = None
+        statusfeed._last_good.clear()
+
 if __name__ == "__main__":
     unittest.main()

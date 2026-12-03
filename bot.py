@@ -53,7 +53,7 @@ HIST = history.History(S.dir / "metrics.db")
 ACT = actions.Actions(S.dir / "actions.log")
 INC = incidents.Incidents(S.dir / "metrics.db")
 REP = report.Store(S.dir / "metrics.db")  # снимки состояния и дневные итоги для отчёта за прошлые даты
-BILL = billing.Billing()  # «💰 Оплата»: Hetzner Cloud API и OVH API, только чтение
+BILL = billing.Billing()  # «💰 Оплата»: Hetzner Cloud API и OVH API (только чтение) + ручные записи billing.manual
 remote.setup(CFG, S.dir)  # действия и история других серверов
 
 
@@ -1472,7 +1472,7 @@ async def cmd_billing(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def billing_remind_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Раз в день в 10:00: за 7 и за 1 день до списания OVH (billing_remind_days)."""
+    """Раз в день в 10:00: за 7 и за 1 день до списания OVH и записей billing.manual (billing_remind_days)."""
     try:
         days = tuple(int(d) for d in CFG.get("billing_remind_days") or ())
         texts = await asyncio.to_thread(BILL.reminders, CFG, today_local(), days)
@@ -2535,7 +2535,8 @@ def reschedule(app: Application) -> None:
     interval = int(CFG.get("check_interval_sec", 60))
     jq.run_repeating(monitor_job, interval=interval, first=10, name="monitor")
     jq.run_repeating(report_job, interval=report.SNAP_EVERY, first=300, name="report")  # снимки для отчёта
-    if billing.configured(CFG)["ovh"] and CFG.get("billing_remind_days"):  # напоминание о списании OVH
+    bc = billing.configured(CFG)
+    if (bc["ovh"] or bc["manual"]) and CFG.get("billing_remind_days"):  # напоминание о списании OVH и ручных записей
         jq.run_daily(billing_remind_job, time=dt.time(10, 0, tzinfo=checks.tz(CFG)), name="billing")
     if CFG.get("daily_summary"):
         h, m = map(int, CFG["daily_summary"].split(":"))

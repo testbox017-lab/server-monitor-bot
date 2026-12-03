@@ -118,6 +118,57 @@ class BillingTest(unittest.TestCase):
         yearly["vps"][0]["info"]["renew"]["automatic"] = False
         self.assertIn("автопродление выключено", b.reminders(cfg, dt.date(2027, 11, 16))[0])
 
+    def test_manual_contabo(self):
+        entry = {"name": "contabo", "provider": "Contabo", "plan": "Cloud VPS 6", "price": 8.64,
+                 "currency": "USD", "period": 24, "paid": "2026-12-03", "auto": True}
+        cfg = {"billing": {"manual": [entry, "мусор", {"name": "пусто"}]}}
+        c = billing.configured(cfg)
+        self.assertEqual(c["manual"], [entry])  # мусор и записи без цены и даты пропускаются
+        text = "\n".join(billing.manual_text(c["manual"], TODAY))
+        self.assertIn("<b>Contabo</b> · contabo", text)
+        self.assertIn("Тариф: Cloud VPS 6", text)
+        self.assertIn("8.64 $ в месяц, оплата раз в 24 мес. ≈ 207.36 $", text)
+        self.assertIn("✅ Оплачено до 03.12.2028", text)
+        self.assertIn("Следующее списание: 03.12.2028", text)
+        self.assertIn("✅ включено", text)
+        # срок прошёл, автопродление: дата переходит на следующий срок
+        x = billing.manual_items(c["manual"], dt.date(2028, 12, 4))[0]
+        self.assertEqual(x["next"], dt.date(2030, 12, 3))
+        # без автопродления: срок закончился
+        off = [{**entry, "auto": False}]
+        self.assertIn("Оплаченный срок закончился 03.12.2028",
+                      "\n".join(billing.manual_text(off, dt.date(2029, 1, 1))))
+        self.assertIn("услуга закончится 03.12.2028", "\n".join(billing.manual_text(off, TODAY)))
+        monthly = [{**entry, "period": 1, "paid": "2026-01-31"}]
+        self.assertEqual(billing.manual_items(monthly, TODAY)[0]["next"], dt.date(2026, 12, 31))
+        self.assertNotIn("оплата раз", "\n".join(billing.manual_text(monthly, TODAY)))
+        self.assertEqual(billing.add_months(dt.date(2027, 1, 31), 1), dt.date(2027, 2, 28))
+
+    def test_manual_in_text_and_reminders(self):
+        entry = {"name": "contabo", "provider": "Contabo", "price": 8.64, "currency": "USD",
+                 "period": 24, "paid": "2026-12-03"}
+        cfg = {"billing": {"manual": [entry]}}
+        b = billing.Billing(hetzner=None, ovh=None)
+        text = b.text(cfg, TODAY, now=NOW)
+        self.assertIn("<b>Contabo</b> · contabo", text)  # одной ручной записи хватает, без инструкции
+        self.assertIn("Contabo: цена и даты из config.yaml", text)
+        self.assertIn("Не настроено: Hetzner, OVH", text)
+        r = b.reminders(cfg, dt.date(2028, 11, 26))
+        self.assertEqual(len(r), 1)
+        self.assertIn("<b>Contabo</b>: через 7 дн. (03.12.2028) спишет ≈ 207.36 $ за contabo", r[0])
+        self.assertEqual(b.reminders(cfg, dt.date(2028, 11, 25)), [])
+        self.assertEqual(b.reminders(cfg, dt.date(2028, 11, 26), days=()), [])
+        off = {"billing": {"manual": [{**entry, "auto": False}]}}
+        self.assertIn("автопродление выключено", b.reminders(off, dt.date(2028, 12, 2))[0])
+
+        def broken(conf, now):
+            raise billing.ApiError("нет связи")
+        both = {"billing": {"manual": [entry], "ovh": {"app_key": "a", "app_secret": "s", "consumer_key": "c"}}}
+        b2 = billing.Billing(hetzner=None, ovh=broken)
+        self.assertEqual(len(b2.reminders(both, dt.date(2028, 11, 26))), 1)  # OVH упал — Contabo всё равно
+        with self.assertRaises(billing.ApiError):
+            b2.reminders(both, dt.date(2028, 11, 1))
+
     def test_ovh_balance(self):
         with_money = {**OVH, "balances": [{"name": "P", "type": "PREPAID_ACCOUNT", "amount": {"value": 12.5, "text": "$12.50"}},
                                           {"name": "V", "type": "VOUCHER", "amount": {"value": 0, "text": "$0.00"}}]}

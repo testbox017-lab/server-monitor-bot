@@ -76,6 +76,8 @@ def rmenu(name: str) -> tuple[str, InlineKeyboardMarkup]:
     p = f"rs:{name}:do"
     rows = rows_of([act_btn(f"♻️ {c}", f"{p}:ctr:{c}") for c in remote.watched_containers(srv, s)], 2)
     rows += rows_of([act_btn(f"♻️ {x}", f"{p}:svc:{x}") for x in s.get("allowed_services") or []], 3)
+    rows.append([Btn(_('🧹 Очистить место'), callback_data=f"{p}:clean:-"),
+                 Btn(_('⛔ Остановить процесс'), callback_data=f"rs:{name}:killmenu")])
     rows.append([Btn(_('🚫 Заблокированные IP'), callback_data=f"rs:{name}:banned"),
                  Btn(_('📦 Обновления пакетов'), callback_data=f"rs:{name}:upd")])
     rows.append([b for b in [act_btn(_('🔄 Перезагрузить сервер'), f"{p}:reboot:-")] if b] + [rback(name)])
@@ -136,9 +138,17 @@ async def rask(update: Update, name: str, kind: str, target: str) -> None:
     if kind == "ban" and not security.public_ip(target):
         await send(update, _('Локальные адреса не блокирую'))
         return
-    if kind not in ("svc", "ctr", "ban", "unban", "reboot", "apt"):
+    if kind not in ("svc", "ctr", "ban", "unban", "reboot", "apt", "kill", "clean"):
         return
-    token = ACT.ask("r" + kind, f"{name}{remote.SEP}{target}", chat_id)
+    extra = {}
+    if kind == "kill":
+        pname = remote.KILL_NAMES.get((name, target))
+        if pname is None or not remote.KILL_RE.match(target):
+            await send(update, _('Список процессов устарел, откройте его заново'))
+            return
+        extra["name"] = pname
+    est = await asyncio.to_thread(remote.cleanup_estimate, name) if kind == "clean" else ""
+    token = ACT.ask("r" + kind, f"{name}{remote.SEP}{target}", chat_id, **extra)
     if kind == "svc":
         await send(update, _('♻️ Перезапустить службу <b>{escape}</b>?', escape=html.escape(who)), confirm_kb(token))
     elif kind == "ctr":
@@ -156,6 +166,19 @@ async def rask(update: Update, name: str, kind: str, target: str) -> None:
     elif kind == "apt":
         await send(update, _('📦 Установить на {name}: {what}?', name=html.escape(name),
                              what=pkgupdates.mode_text(target)), confirm_kb(token))
+    elif kind == "kill":
+        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+                   + _('⛔ Остановить процесс <b>{escape}</b> (PID {pid})?', escape=html.escape(extra["name"]),
+                       pid=target.split("-")[0]), confirm_kb(token))
+    elif kind == "clean":
+        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+                   + _('🧹 <b>Очистить место?</b>\n'
+                       'Удалятся неиспользуемые Docker-образы и кэш сборки, журнал systemd сократится до 200 '
+                       'МБ, очистится кэш apt. Контейнеры и их данные не трогаются.\n'
+                       '\n'
+                       'Сколько можно освободить:\n'
+                       '<pre>{escape}</pre>',
+                       escape=html.escape(est)), confirm_kb(token))
 
 
 async def handle_remote(update: Update, parts: list[str]) -> str | None:
@@ -200,6 +223,18 @@ async def handle_remote(update: Update, parts: list[str]) -> str | None:
         await show(update, *rmenu(name))
     elif sub == "banned":
         await show(update, *rbanned_view(name))
+    elif sub == "killmenu":
+        if not actions_on():
+            return _('Действия выключены в config.yaml')
+        rows, err = await asyncio.to_thread(remote.kill_candidates, name)
+        if rows is None:
+            await send(update, f"🖥 <b>{html.escape(name)}</b>\n❌ {html.escape(err)}")
+            return None
+        btns = [[Btn(f"⛔ {str(r['name'])[:20]} (PID {int(r['pid'])}, CPU {float(r.get('cpu') or 0):.0f}%)",
+                     callback_data=f"rs:{name}:do:kill:{int(r['pid'])}-{int(r['start'])}")] for r in rows]
+        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+                   + _('⛔ <b>Какой процесс остановить?</b> (SIGTERM, процесс может завершиться не сразу)'),
+                   InlineKeyboardMarkup(btns) if btns else None)
     elif sub == "do" and len(parts) > 4:
         if not actions_on():
             return _('Действия выключены в config.yaml')

@@ -19,7 +19,7 @@
                             свежесть копий в папках /etc/monitor-agent/backup-watch и когда их забирал ПК
     images                — образ каждого контейнера (repo:tag, ID, RepoDigests): главный бот сам спрашивает
                             реестр, есть ли новая версия; агент в сеть не ходит
-    logs / restart / ban / unban / reboot — действия из бота, ровно в видах из parse_action().
+    logs / restart / ban / unban / reboot / kill / cleanup — действия из бота, ровно в видах из parse_action().
                             Перезапуск служб — только из /etc/monitor-agent/allowed-services.
 
 Копии на ПК: отдельный ключ ПК с command="/usr/local/sbin/monitor-agent pull-stream",restrict — агент
@@ -34,6 +34,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -576,7 +577,7 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         net = None
     ctrs = containers()
     return {
-        "v": 7,
+        "v": 8,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),
@@ -655,23 +656,24 @@ def _proc_ticks() -> dict:
             f = s[s.rindex(")") + 2:].split()
             with open(f"/proc/{d}/statm") as fh:
                 rss = int(fh.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-            out[int(d)] = (name, int(f[11]) + int(f[12]), rss)
+            out[int(d)] = (name, int(f[11]) + int(f[12]), rss, int(f[19]))
         except (OSError, ValueError, IndexError):
             continue
     return out
 
 
 def top_procs(by: str, n: int, interval: float = 1.0) -> list[dict]:
-    """[{pid, name, cpu, rss}] — самые нагружающие процессы (CPU за interval секунд или память)."""
+    """[{pid, name, cpu, rss, start}] — самые нагружающие процессы (CPU за interval секунд или память);
+    start — время запуска в тиках, по нему kill проверяет, что PID не достался другому процессу."""
     a = _proc_ticks()
     time.sleep(interval)
     b = _proc_ticks()
     hz = os.sysconf("SC_CLK_TCK")
     rows = []
-    for pid, (name, ticks, rss) in b.items():
+    for pid, (name, ticks, rss, start) in b.items():
         prev = a.get(pid)
         cpu = 100.0 * (ticks - prev[1]) / hz / interval if prev and prev[0] == name else 0.0
-        rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "rss": rss})
+        rows.append({"pid": pid, "name": name, "cpu": round(cpu, 1), "rss": rss, "start": start})
     rows.sort(key=lambda r: r["cpu" if by == "cpu" else "rss"], reverse=True)
     return rows[:n]
 
@@ -941,6 +943,93 @@ def image_list(dk) -> list:
     return out
 
 
+# Остановка процесса: те же защищённые, что у помощника главного сервера
+PROTECTED = {"init", "dockerd", "docker-proxy", "dbus-daemon", "dbus-broker", "polkitd", "rsyslogd", "agetty",
+             "ufw", "iptables", "nft", "chronyd", "fail2ban-server", "monitor-agent"}
+PROTECTED_PREFIXES = ("systemd", "containerd", "sshd", "apt", "dpkg", "unattended-upgr")
+JOURNAL_LIMIT = "200M"
+
+
+def proc_start(pid: int) -> int | None:
+    """Время запуска процесса в тиках с загрузки (поле 22 /proc/PID/stat): PID мог достаться другому процессу."""
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            s = fh.read()
+        return int(s[s.rindex(")") + 2:].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def kill_proc(pid: int, start: int) -> dict:
+    """SIGTERM обычному процессу: не ядру, не системным и не самому агенту, и только если это тот же процесс."""
+    if pid <= 2 or pid in (os.getpid(), os.getppid()):
+        return {"ok": False, "out": "refused: protected pid"}
+    if proc_start(pid) != start:
+        return {"ok": False, "out": "no such process"}
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8") as fh:
+            name = fh.read().strip()
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            if not fh.read():
+                return {"ok": False, "out": "refused: kernel thread"}
+    except OSError:
+        return {"ok": False, "out": "no such process"}
+    if name in PROTECTED or name.startswith(PROTECTED_PREFIXES):
+        return {"ok": False, "out": f"refused: {name} is protected"}
+    try:
+        with open(f"/proc/{pid}/cgroup", encoding="utf-8") as fh:
+            if APT_UNIT in fh.read():
+                return {"ok": False, "out": "refused: package upgrade is running"}
+    except OSError:
+        pass
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return {"ok": False, "out": "no such process"}
+    return {"ok": True, "out": f"SIGTERM sent to {pid} ({name})"}
+
+
+def _du_bytes(path: str) -> int:
+    total = 0
+    for base, _dirs, files in os.walk(path):
+        for n in files:
+            try:
+                total += os.lstat(os.path.join(base, n)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def cleanup_estimate() -> dict:
+    lines = []
+    if shutil.which("docker"):
+        r = _run(["docker", "system", "df", "--format", "{{.Type}}\t{{.Reclaimable}}"], 60)
+        if r["ok"]:
+            for ln in r["out"].splitlines():
+                t, _sep, rec = ln.partition("\t")
+                if t in ("Images", "Build Cache"):
+                    lines.append(f"docker {t}: {rec}")
+    r = _run(["journalctl", "--disk-usage"], 30)
+    if r["ok"]:
+        lines.append(f"journal: {r['out'].strip()} (limit {JOURNAL_LIMIT})")
+    lines.append(f"apt cache: {_du_bytes('/var/cache/apt/archives') / 1e6:.0f} MB")
+    return {"ok": True, "out": "\n".join(lines)}
+
+
+def cleanup() -> dict:
+    """Как «Очистить место» на главном сервере: образы и кэш сборки Docker, журнал до JOURNAL_LIMIT, кэш apt."""
+    cmds = [["journalctl", f"--vacuum-size={JOURNAL_LIMIT}"], ["apt-get", "clean"]]
+    if shutil.which("docker"):
+        cmds = [["docker", "image", "prune", "-f"], ["docker", "builder", "prune", "-f"]] + cmds
+    out, ok = [], True
+    for cmd in cmds:
+        r = _run(cmd, 300)
+        lines = r["out"].strip().splitlines()
+        ok = ok and r["ok"]
+        out.append(f"{' '.join(cmd[:3])}: {'ok' if r['ok'] else 'error'} {lines[-1] if lines else ''}".strip())
+    return {"ok": ok, "out": "\n".join(out)}
+
+
 def parse_action(cmd: str) -> list[str] | None:
     """Разрешённые действия, ровно в этих видах:
         logs svc|ctr NAME N      — последние N (1–200) строк журнала службы или контейнера
@@ -950,6 +1039,9 @@ def parse_action(cmd: str) -> list[str] | None:
         procs cpu|mem N          — N (1–30) самых нагружающих процессов (JSON в out)
         updates                  — пакеты, которые можно обновить (JSON в out)
         images                   — образы контейнеров для проверки новых версий (JSON в out)
+        kill PID START           — SIGTERM процессу, если он запущен в START (тики, из procs); не системным
+        cleanup-estimate         — сколько места освободит cleanup
+        cleanup                  — docker image/builder prune, журнал до 200 МБ, apt-get clean
         apt-upgrade security|all — установить обновления в фоне (служба monitor-agent-apt)
         reboot                   — перезагрузка через 5 секунд
     """
@@ -972,6 +1064,10 @@ def parse_action(cmd: str) -> list[str] | None:
     if p == ["updates"]:
         return p
     if p == ["images"]:
+        return p
+    if p[0] == "kill" and len(p) == 3 and p[1].isdigit() and p[2].isdigit() and len(p[1]) <= 10 and len(p[2]) <= 20:
+        return p
+    if p in (["cleanup-estimate"], ["cleanup"]):
         return p
     if p == ["reboot"]:
         return p
@@ -1008,6 +1104,12 @@ def action(p: list[str]) -> dict:
         return apt_upgrade(p[1])
     if p == ["updates"]:
         return upgradable()
+    if p[0] == "kill":
+        return kill_proc(int(p[1]), int(p[2]))
+    if p == ["cleanup-estimate"]:
+        return cleanup_estimate()
+    if p == ["cleanup"]:
+        return cleanup()
     if p == ["images"]:
         if not shutil.which("docker"):
             return {"ok": False, "out": "docker is not installed"}

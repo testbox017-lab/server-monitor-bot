@@ -133,7 +133,7 @@ class Actions:
             res = self._helper("apt-upgrade", p.arg, timeout=30)
         elif p.kind == "prunebak":
             res = self._helper("prune-bak", p.arg, timeout=300)
-        elif p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt"):  # другой сервер, через его агента
+        elif p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean"):  # через агента
             import remote
             res = remote.execute(p.kind, p.arg)
         else:
@@ -161,8 +161,10 @@ class Actions:
 
 
 def describe(p: Pending) -> str:
-    if p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt"):  # «сервер|цель» → как у своего, плюс имя сервера
+    if p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean"):  # «сервер|цель» → как у своего
         srv, __, target = p.arg.partition("|")
+        if p.kind == "rkill":
+            target = target.split("-")[0]  # «PID-время запуска» → PID
         return describe(Pending(p.kind[1:], target, p.chat_id, p.expires, p.stage, p.extra)) + f" · {srv}"
     return {
         "ctr": _('перезапуск контейнера {arg}', arg=p.arg),

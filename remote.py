@@ -142,7 +142,54 @@ def agent_args(kind: str, target: str) -> list[str] | None:
         return ["apt-upgrade", target]
     if kind == "rreboot":
         return ["reboot"]
+    if kind == "rkill" and KILL_RE.match(target):
+        return ["kill", *target.split("-")]
+    if kind == "rclean":
+        return ["cleanup"]
     return None
+
+
+KILL_RE = re.compile(r"^\d{1,10}-\d{1,20}$")   # «PID-время запуска» из procs агента
+KILL_NAMES: dict[tuple[str, str], str] = {}     # (сервер, «PID-START») → имя процесса для подтверждения
+
+
+def agent_error(out: str) -> str:
+    return _('агент на сервере не обновлён') if out == "command not allowed" else out
+
+
+def kill_candidates(name: str, n: int = 8) -> tuple[list[dict] | None, str]:
+    """Кандидаты на остановку на другом сервере (по CPU), без системных процессов: (строки, ошибка)."""
+    import actions
+    srv = server(name)
+    if srv is None:
+        return None, _('Сервера {name} нет в remote_servers', name=name)
+    ok, out = run_agent(srv, ["procs", "cpu", "30"], timeout=60)
+    try:
+        rows = json.loads(out) if ok else None
+    except ValueError:
+        rows = None
+    if rows is None:
+        return None, agent_error(out)
+    if rows and not all("start" in r for r in rows):
+        return None, _('агент на сервере не обновлён')
+    keep = []
+    for r in rows:
+        pname = str(r.get("name") or "?")
+        if int(r.get("pid") or 0) <= 2 or pname in actions.PROTECTED or pname.startswith(actions.PROTECTED_PREFIXES):
+            continue
+        if pname in ("monitor-agent", "fail2ban-server"):
+            continue
+        keep.append(r)
+        KILL_NAMES[(name, f"{int(r['pid'])}-{int(r['start'])}")] = pname
+    return keep[:n], ""
+
+
+def cleanup_estimate(name: str) -> str:
+    srv = server(name)
+    if srv is None:
+        return _('Сервера {name} нет в remote_servers', name=name)
+    ok, out = run_agent(srv, ["cleanup-estimate"], timeout=90)
+    return out if ok else _('оценить не удалось: {out}', out=agent_error(out))
 
 
 def execute(kind: str, arg: str) -> tuple[bool, str]:
@@ -154,7 +201,8 @@ def execute(kind: str, arg: str) -> tuple[bool, str]:
     args = agent_args(kind, target)
     if args is None:
         return False, _('неверная цель: {target}', target=target)
-    return run_agent(srv, args)
+    ok, out = run_agent(srv, args, timeout=600 if kind == "rclean" else 180)
+    return ok, agent_error(out)
 
 
 def logs(name: str, kind: str, target: str, tail: int) -> str:

@@ -86,6 +86,12 @@ class History:
 
     def disk_forecast(self, now: float | None = None, window: int = 7 * 86400) -> float | None:
         """Через сколько дней диск заполнится при текущем темпе. None — данных мало или место не убывает."""
+        t = self.disk_trend(now, window)
+        return t[0] if t else None
+
+    def disk_trend(self, now: float | None = None, window: int = 7 * 86400) -> tuple[float, float, float] | None:
+        """(дней до заполнения, рост % в сутки, занято % сейчас) по линейному тренду за window.
+        None — данных мало (меньше 10 точек или 6 часов) или место не убывает."""
         now = now or time.time()
         pts = [(r[0], r[3]) for r in self.rows(now - window, now) if r[3] is not None]
         if len(pts) < 10 or pts[-1][0] - pts[0][0] < 6 * 3600:
@@ -100,7 +106,7 @@ class History:
         per_day = slope * 86400
         if per_day <= 0.01:  # меньше 0.01% в сутки — считаем, что не растёт
             return None
-        return (100 - pts[-1][1]) / per_day
+        return (100 - pts[-1][1]) / per_day, per_day, pts[-1][1]
 
     def hour_profile(self, now: float, tzinfo, days: int = 14, skip: int = 2 * 3600) -> dict:
         """Норма для текущего часа суток: {"cpu": (среднее, разброс, дней), "ram": (...)}.

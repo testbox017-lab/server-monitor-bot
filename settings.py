@@ -21,7 +21,7 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "autoban", "autoban_threshold", "autoban_hours", "autoban_whitelist",
             "autoban_hour_threshold", "autoban_net_ips", "autoban_repeat_forever", "log_check_min",
             "probes", "probe_fail_count", "ssl_alerts", "ssl_warn_days",
-            "anomaly_alerts", "ram_trend_alerts", "group_alerts",
+            "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
             "offsite_max_age_h", "verify_backups", "weekly_report", "daily_report", "report_charts", "lang", "server_name")
 
@@ -75,6 +75,7 @@ DEFAULTS = {
     # Умные алерты
     "anomaly_alerts": True,         # «необычно для этого часа» по истории за 14 дней
     "ram_trend_alerts": True,       # память стабильно растёт и скоро закончится
+    "disk_forecast_days": 14,       # алерт, если диск / при темпе за 7 дней заполнится раньше (0 = выкл), все серверы
     "group_alerts": True,           # больше 3 алертов за раз — одним сообщением
     # Резервные копии
     "backup_time": "03:45",         # копия самого бота каждый день (None = выкл)

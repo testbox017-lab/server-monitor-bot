@@ -79,6 +79,11 @@ def _token(challenge: str, repo: str) -> str | None:
     return data.get("token") or data.get("access_token")
 
 
+class NotInRegistry(Exception):
+    """Реестр не знает такой образ (404) или не пускает без входа (401 и с анонимным токеном):
+    образ собран на сервере (compose build) или он приватный — проверить нельзя."""
+
+
 def remote_digest(registry: str, repo: str, tag: str) -> str | None:
     """Digest, который реестр сейчас отдаёт по тегу (для многоплатформенных образов — digest списка).
     Сетевая ошибка — исключение."""
@@ -96,6 +101,8 @@ def remote_digest(registry: str, repo: str, tag: str) -> str | None:
                 if token:
                     headers["Authorization"] = f"Bearer {token}"
                     continue
+            if e.code in (401, 403, 404):
+                raise NotInRegistry(str(e)) from e
             raise
     return None
 
@@ -187,6 +194,9 @@ def gather(cfg: dict, local_name: str) -> list[dict]:
     return [s for s in out if s["error"] or s["items"]]
 
 
+LOCAL_MARK = object()  # в кэше classify: образа нет в реестре
+
+
 def classify(servers: list[dict], digest=None) -> None:
     """Каждому контейнеру — status: new / ok / local (собран на сервере) / pinned / error, и remote (digest)."""
     digest = digest or remote_digest
@@ -204,11 +214,15 @@ def classify(servers: list[dict], digest=None) -> None:
             if ref not in cache:
                 try:
                     cache[ref] = (digest(*ref), None)
+                except NotInRegistry:
+                    cache[ref] = (None, LOCAL_MARK)
                 except Exception as e:  # noqa: BLE001
                     log.warning("Реестр образа %s: %s", c.get("image"), e)
                     cache[ref] = (None, str(e)[:120])
             c["remote"], c["error"] = cache[ref]
-            if c["remote"] is None:
+            if c["error"] is LOCAL_MARK:
+                c["status"], c["remote"], c["error"] = "local", None, None
+            elif c["remote"] is None:
                 c["status"] = "error"
                 c["error"] = c["error"] or _('реестр не отдал digest')
             else:

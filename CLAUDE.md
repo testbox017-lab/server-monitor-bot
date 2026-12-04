@@ -255,7 +255,8 @@ python -m unittest discover tests      # сейчас 331 тест, ~2 мин н
   и «🔎 Проверить образы сейчас»). Помощник `docker-images` и агент v7 `images` отдают для каждого контейнера
   repo:tag, ID и RepoDigests; в реестр (Docker Hub, ghcr.io…) ходит только главный бот — анонимный HEAD манифеста,
   лимит Docker Hub не тратит. Пишем раз на digest (`STATE.image_notified`), после обновления ключ забывается.
-  Образы, собранные на сервере (нет RepoDigests), и закреплённые по digest не проверяются. **Помощник и агент
+  Образы, собранные на сервере (нет RepoDigests или реестр отвечает 401/403/404 — `images.NotInRegistry`;
+  compose build оставляет digest с локальным именем), и закреплённые по digest не проверяются. **Помощник и агент
   ставятся вручную**; со старыми проверка молча пропускает сервер, в «Проверить сейчас» видно «не обновлён».
 - 2026-12-04 — защита `monitor-bot.service`: `ProtectSystem=strict` (запись только в `/var`, `/run`, `/etc/ufw`, `/opt`,
   код `/opt/monitor_bot` только чтение), `ProtectHome=read-only`, `PrivateTmp=yes`. `NoNewPrivileges` и всё, что его

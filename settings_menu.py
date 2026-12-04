@@ -207,11 +207,16 @@ def docker_view() -> tuple[str, InlineKeyboardMarkup]:
         rows.append([Btn(("• " if every == m else "") + _('не чаще 1 раза в {m} мин',
                                                           m=m), callback_data=f"dk:every:{m}")
                      for m in (15, 60)])
+    rows.append([Btn(_('{onoff} Новые версии образов', onoff=onoff(CFG.get("image_alerts", True))),
+                     callback_data="dk:img")])
+    rows.append([Btn(_('🔎 Проверить образы сейчас'), callback_data="dk:imgnow")])
     rows.append([back()])
     return (_('🐳 <b>Docker</b>\n'
               'Все контейнеры: бот сам добавляет каждый контейнер, который видел работающим, и пишет, если он '
               'остановился или перезапустился.\n'
-              'Ошибки в логах: строки с Traceback, ERROR, CRITICAL, Exception, FATAL.'),
+              'Ошибки в логах: строки с Traceback, ERROR, CRITICAL, Exception, FATAL.\n'
+              'Новые версии образов: раз в день в 10:30 бот сверяет образы контейнеров на всех серверах с реестром '
+              '(Docker Hub, ghcr.io и др.) и пишет, если вышла новая версия того же тега.'),
             InlineKeyboardMarkup(rows))
 
 

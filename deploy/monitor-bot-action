@@ -27,6 +27,8 @@
                              результат в /run/monitor-bot-apt.json, полный вывод в /var/log/monitor-bot-apt.log
     docker-poll            — docker ps -a, docker inspect и опубликованные порты всех контейнеров одним
                              вызовом (JSON)
+    docker-images          — образ каждого контейнера: repo:tag, ID и RepoDigests (JSON) — для проверки
+                             новых версий; в реестр ходит главный бот, не помощник
     access-audit           — кто имеет доступ: отпечатки ключей SSH в authorized_keys, пользователи с оболочкой,
                              uid 0, члены групп sudo/admin/wheel/docker, хеши файлов sudoers (JSON, без самих
                              ключей и содержимого)
@@ -1108,6 +1110,55 @@ def docker_poll() -> None:
     print(json.dumps({"ps": ps.stdout, "inspect": inspect, "ports": pr.stdout if pr.returncode == 0 else None}))
 
 
+IMAGES_FMT = "{{.Name}}\t{{.Config.Image}}\t{{.Image}}"
+IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def image_list(dk) -> list:
+    """Образ каждого контейнера: имя, ссылка из конфигурации (repo:tag), ID образа и его RepoDigests.
+    По ним главный бот спрашивает реестр, есть ли новая версия; сам помощник в сеть не ходит."""
+    ps = dk(["ps", "-a", "--format", "{{.Names}}"])
+    names = [n for n in (ps.stdout or "").splitlines() if CONTAINER_RE.match(n)][:200]
+    if not names:
+        return []
+    out, ids = [], []
+    for ln in (dk(["inspect", "--format", IMAGES_FMT, *names]).stdout or "").splitlines():
+        p = ln.split("\t")
+        if len(p) == 3 and IMAGE_ID_RE.match(p[2]):
+            out.append({"name": p[0].lstrip("/"), "image": p[1][:255], "id": p[2]})
+            if p[2] not in ids:
+                ids.append(p[2])
+    digests = {}
+    if ids:
+        for ln in (dk(["image", "inspect", "--format", "{{.Id}}\t{{json .RepoDigests}}", *ids]).stdout
+                   or "").splitlines():
+            iid, _sep, js = ln.partition("\t")
+            try:
+                d = json.loads(js)
+            except ValueError:
+                d = None
+            digests[iid] = [x[:300] for x in d or [] if isinstance(x, str)][:20]
+    for c in out:
+        c["digests"] = digests.get(c["id"], [])
+    return out
+
+
+def docker_images() -> None:
+    """Образы контейнеров для проверки новых версий (JSON)."""
+    if not shutil.which("docker"):
+        print("[]")
+        return
+
+    def dk(args: list[str]) -> subprocess.CompletedProcess:
+        try:
+            return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            die("docker timeout", 1)
+        except OSError as e:
+            die(f"docker: {e}", 1)
+    print(json.dumps(image_list(dk)))
+
+
 def docker_names(names: list[str]) -> list[str]:
     if not names or len(names) > 50 or not all(CONTAINER_RE.match(n) for n in names):
         die("bad container name")
@@ -1310,6 +1361,8 @@ def main(argv: list[str]) -> None:
         apt_upgrade_run(args[0])
     elif cmd == "docker-poll" and not args:
         docker_poll()
+    elif cmd == "docker-images" and not args:
+        docker_images()
     elif cmd == "access-audit" and not args:
         print(json.dumps(access_audit()))
     else:

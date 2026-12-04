@@ -16,7 +16,7 @@ from i18n import _
 # Ключи, которые можно менять из Telegram. Всё остальное (token, allowed_chats) только в config.yaml.
 EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "processes", "disks",
             "quiet_hours", "remind_min", "daily_summary", "tz", "notify_on_start",
-            "containers_auto", "log_alerts", "log_alert_min", "log_patterns",
+            "containers_auto", "log_alerts", "log_alert_min", "log_patterns", "image_alerts",
             "ssh_alerts", "ssh_alert_all_logins", "ssh_fail_threshold", "port_alerts", "update_alerts", "update_alerts_all",
             "autoban", "autoban_threshold", "autoban_hours", "autoban_whitelist",
             "autoban_hour_threshold", "autoban_net_ips", "autoban_repeat_forever", "log_check_min",
@@ -46,6 +46,7 @@ DEFAULTS = {
     "log_alert_min": 15,        # не чаще раза в N минут на контейнер
     "log_check_min": 5,         # просматривать логи раз в N минут (каждый просмотр — вызов через sudo)
     "log_patterns": None,       # None = Traceback, ERROR, CRITICAL, Exception, FATAL
+    "image_alerts": True,       # раз в день: у образа контейнера в реестре вышла новая версия (все серверы)
     # Безопасность
     "ssh_alerts": True,             # вход по SSH с нового IP и подбор пароля
     "ssh_alert_all_logins": False,  # сообщать о каждом входе, а не только с нового IP

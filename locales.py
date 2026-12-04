@@ -348,8 +348,8 @@ UK = {
         "{onoff} Алерти на помилки в логах",
     "не чаще 1 раза в {m} мин":
         "не частіше ніж раз на {m} хв",
-    "🐳 <b>Docker</b>\nВсе контейнеры: бот сам добавляет каждый контейнер, который видел работающим, и пишет, если он остановился или перезапустился.\nОшибки в логах: строки с Traceback, ERROR, CRITICAL, Exception, FATAL.":
-        "🐳 <b>Docker</b>\nУсі контейнери: бот сам додає кожен контейнер, який бачив запущеним, і пише, якщо він зупинився або перезапустився.\nПомилки в логах: рядки з Traceback, ERROR, CRITICAL, Exception, FATAL.",
+    "🐳 <b>Docker</b>\nВсе контейнеры: бот сам добавляет каждый контейнер, который видел работающим, и пишет, если он остановился или перезапустился.\nОшибки в логах: строки с Traceback, ERROR, CRITICAL, Exception, FATAL.\nНовые версии образов: раз в день в 10:30 бот сверяет образы контейнеров на всех серверах с реестром (Docker Hub, ghcr.io и др.) и пишет, если вышла новая версия того же тега.":
+        "🐳 <b>Docker</b>\nУсі контейнери: бот сам додає кожен контейнер, який бачив запущеним, і пише, якщо він зупинився або перезапустився.\nПомилки в логах: рядки з Traceback, ERROR, CRITICAL, Exception, FATAL.\nНові версії образів: раз на день о 10:30 бот звіряє образи контейнерів на всіх серверах із реєстром (Docker Hub, ghcr.io тощо) і пише, якщо вийшла нова версія того самого тегу.",
     "{onoff} Входы по SSH и подбор пароля":
         "{onoff} Входи по SSH і підбір пароля",
     "{onoff} Сообщать о каждом входе":
@@ -1577,6 +1577,36 @@ UK = {
         "🖥 <b>Сервери</b>",
     "🌐 сутки ↓ {drx} ↑ {dtx} · месяц ↓ {mrx} ↑ {mtx}":
         "🌐 доба ↓ {drx} ↑ {dtx} · місяць ↓ {mrx} ↑ {mtx}",
+    "🐳 <b>Новые версии образов Docker</b>":
+        "🐳 <b>Нові версії образів Docker</b>",
+    "Обновить: в папке проекта <code>docker compose pull</code>, затем <code>docker compose up -d</code>.":
+        "Оновити: у теці проєкту <code>docker compose pull</code>, потім <code>docker compose up -d</code>.",
+    "🐳 <b>Образы Docker</b>":
+        "🐳 <b>Образи Docker</b>",
+    "Контейнеров нет.":
+        "Контейнерів немає.",
+    "{name}: не удалось узнать ({err})":
+        "{name}: не вдалося дізнатися ({err})",
+    "есть новая версия":
+        "є нова версія",
+    "актуален":
+        "актуальний",
+    "собран на сервере":
+        "зібраний на сервері",
+    "закреплён по digest":
+        "закріплений за digest",
+    "реестр не ответил: {err}":
+        "реєстр не відповів: {err}",
+    "реестр не отдал digest":
+        "реєстр не віддав digest",
+    "агент на сервере не обновлён":
+        "агент на сервері не оновлено",
+    "{onoff} Новые версии образов":
+        "{onoff} Нові версії образів",
+    "🔎 Проверить образы сейчас":
+        "🔎 Перевірити образи зараз",
+    "Проверяю образы, это до минуты…":
+        "Перевіряю образи, це до хвилини…",
 }
 
 EN = {
@@ -1924,8 +1954,8 @@ EN = {
         "{onoff} Alerts on log errors",
     "не чаще 1 раза в {m} мин":
         "at most once every {m} min",
-    "🐳 <b>Docker</b>\nВсе контейнеры: бот сам добавляет каждый контейнер, который видел работающим, и пишет, если он остановился или перезапустился.\nОшибки в логах: строки с Traceback, ERROR, CRITICAL, Exception, FATAL.":
-        "🐳 <b>Docker</b>\nAll containers: the bot adds every container it has seen running and reports if it stopped or restarted.\nLog errors: lines with Traceback, ERROR, CRITICAL, Exception, FATAL.",
+    "🐳 <b>Docker</b>\nВсе контейнеры: бот сам добавляет каждый контейнер, который видел работающим, и пишет, если он остановился или перезапустился.\nОшибки в логах: строки с Traceback, ERROR, CRITICAL, Exception, FATAL.\nНовые версии образов: раз в день в 10:30 бот сверяет образы контейнеров на всех серверах с реестром (Docker Hub, ghcr.io и др.) и пишет, если вышла новая версия того же тега.":
+        "🐳 <b>Docker</b>\nAll containers: the bot adds every container it has seen running and reports if it stopped or restarted.\nLog errors: lines with Traceback, ERROR, CRITICAL, Exception, FATAL.\nNew image versions: once a day at 10:30 the bot compares container images on all servers with the registry (Docker Hub, ghcr.io, etc.) and reports when a new version of the same tag is out.",
     "{onoff} Входы по SSH и подбор пароля":
         "{onoff} SSH logins and password guessing",
     "{onoff} Сообщать о каждом входе":
@@ -3153,4 +3183,34 @@ EN = {
         "🖥 <b>Servers</b>",
     "🌐 сутки ↓ {drx} ↑ {dtx} · месяц ↓ {mrx} ↑ {mtx}":
         "🌐 day ↓ {drx} ↑ {dtx} · month ↓ {mrx} ↑ {mtx}",
+    "🐳 <b>Новые версии образов Docker</b>":
+        "🐳 <b>New Docker image versions</b>",
+    "Обновить: в папке проекта <code>docker compose pull</code>, затем <code>docker compose up -d</code>.":
+        "To update: in the project folder run <code>docker compose pull</code>, then <code>docker compose up -d</code>.",
+    "🐳 <b>Образы Docker</b>":
+        "🐳 <b>Docker images</b>",
+    "Контейнеров нет.":
+        "No containers.",
+    "{name}: не удалось узнать ({err})":
+        "{name}: could not check ({err})",
+    "есть новая версия":
+        "new version available",
+    "актуален":
+        "up to date",
+    "собран на сервере":
+        "built on the server",
+    "закреплён по digest":
+        "pinned by digest",
+    "реестр не ответил: {err}":
+        "registry did not answer: {err}",
+    "реестр не отдал digest":
+        "registry returned no digest",
+    "агент на сервере не обновлён":
+        "the agent on the server is outdated",
+    "{onoff} Новые версии образов":
+        "{onoff} New image versions",
+    "🔎 Проверить образы сейчас":
+        "🔎 Check images now",
+    "Проверяю образы, это до минуты…":
+        "Checking images, up to a minute…",
 }

@@ -129,6 +129,9 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         elif cmd == "sm":
             S.set(parts[1], not CFG.get(parts[1], True))
             await edit(update, *smart_view())
+        elif cmd == "smd":
+            S.set("disk_forecast_days", int(parts[1]) if parts[1] in ("0", "7", "14", "30") else 14)
+            await edit(update, *smart_view())
         elif cmd == "mute":
             arg = parts[1]
             if arg == "off":
@@ -413,7 +416,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 reschedule(ctx.application)
                 note = _('Сохранено')
                 await edit(update, *summary_view())
-        if cmd in ("th", "thd", "int", "tg", "quiet", "remind", "summary", "dk", "sec", "secthr", "abthr", "abh", "sm", "bk") and note is None:
+        if cmd in ("th", "thd", "int", "tg", "quiet", "remind", "summary", "dk", "sec", "secthr", "abthr", "abh", "sm", "smd",
+                   "bk") and note is None:
             note = _('Сохранено')
     except Exception:
         log.exception("Ошибка кнопки %s", data)

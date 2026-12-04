@@ -754,6 +754,7 @@ class AlertState:
     autoban_skip: dict[str, float] = field(default_factory=dict)  # IP, которые помощник не дал заблокировать
     maint_until: float = 0.0                                   # режим обслуживания: молчим и помечаем инциденты
     known_ip_at: dict[str, float] = field(default_factory=dict)   # IP → время последнего успешного входа по SSH
+    disk_forecast_at: dict[str, float] = field(default_factory=dict)  # «.» или имя сервера → когда писали прогноз
     image_notified: dict[str, str] = field(default_factory=dict)  # «сервер|контейнер» → о каком digest образа писали
     seen_missing: dict[str, float] = field(default_factory=dict)  # авто-контейнер → с какого времени его нет
     deploy_at: float = 0.0                                     # последний вход по SSH ключом деплоя
@@ -849,6 +850,8 @@ def key_label(key: str) -> str:
         return _('копии на ПК')
     if key in ("time", "clock"):
         return _('часы сервера')
+    if key == "disk_forecast":
+        return _('прогноз диска')
     return key.split(":", 1)[-1]
 
 
@@ -1097,6 +1100,15 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
             except Exception:
                 import logging
                 logging.getLogger("monitor_bot").exception('Ошибка прогноза памяти')
+            try:
+                import remote
+                out += smart.disk_forecast_events(cfg, state, hist, now, muted, quiet)
+                for srv in remote.servers(cfg):
+                    out += smart.disk_forecast_events(cfg, state, remote.history(srv["name"], remote.DATA_DIR), now,
+                                                      muted, quiet, srv["name"])
+            except Exception:
+                import logging
+                logging.getLogger("monitor_bot").exception('Ошибка прогноза диска')
 
     for a in out:
         if a.key and "|" in a.key:

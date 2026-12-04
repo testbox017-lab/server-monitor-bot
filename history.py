@@ -86,6 +86,12 @@ class History:
 
     def disk_forecast(self, now: float | None = None, window: int = 7 * 86400) -> float | None:
         """Через сколько дней диск заполнится при текущем темпе. None — данных мало или место не убывает."""
+        t = self.disk_trend(now, window)
+        return t[0] if t else None
+
+    def disk_trend(self, now: float | None = None, window: int = 7 * 86400) -> tuple[float, float, float] | None:
+        """(дней до заполнения, рост % в сутки, занято % сейчас) по линейному тренду за window.
+        None — данных мало (меньше 10 точек или 6 часов) или место не убывает."""
         now = now or time.time()
         pts = [(r[0], r[3]) for r in self.rows(now - window, now) if r[3] is not None]
         if len(pts) < 10 or pts[-1][0] - pts[0][0] < 6 * 3600:
@@ -100,7 +106,7 @@ class History:
         per_day = slope * 86400
         if per_day <= 0.01:  # меньше 0.01% в сутки — считаем, что не растёт
             return None
-        return (100 - pts[-1][1]) / per_day
+        return (100 - pts[-1][1]) / per_day, per_day, pts[-1][1]
 
     def hour_profile(self, now: float, tzinfo, days: int = 14, skip: int = 2 * 3600) -> dict:
         """Норма для текущего часа суток: {"cpu": (среднее, разброс, дней), "ram": (...)}.
@@ -176,15 +182,17 @@ def _bucket(rows: list[tuple], max_points: int = 400) -> list[tuple]:
     return out
 
 
-def chart_png(hist: History, period: str, tz, host: str, now: float | None = None) -> bytes | None:
-    """PNG: CPU/RAM, диск и сеть за период. None — данных нет."""
+def chart_png(hist: History, period: str, tz, host: str, now: float | None = None, since: float | None = None,
+              title: str | None = None) -> bytes | None:
+    """PNG: CPU/RAM, диск и сеть за период (или с since до now — для отчёта). None — данных нет."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.dates as mdates
     import matplotlib.pyplot as plt
 
     now = now or time.time()
-    rows = hist.rows(now - PERIODS[period], now)
+    start = since if since is not None else now - PERIODS[period]
+    rows = hist.rows(start, now)
     if len(rows) < 2:
         return None
     rows = _bucket(rows)
@@ -209,7 +217,8 @@ def chart_png(hist: History, period: str, tz, host: str, now: float | None = Non
     ax.set_ylim(0, 100)
     ax.set_ylabel("%")
     ax.legend(loc="upper left", frameon=False, ncol=2)
-    ax.set_title(_('{host}: последние {period}', host=host, period=_(PERIOD_NAMES[period])), loc="left", fontsize=12)
+    ax.set_title(title or _('{host}: последние {period}', host=host, period=_(PERIOD_NAMES[period])),
+                 loc="left", fontsize=12)
 
     ax = axes[1]
     disk = [r[3] for r in rows]
@@ -228,7 +237,7 @@ def chart_png(hist: History, period: str, tz, host: str, now: float | None = Non
     ax.set_ylabel(_('Мбит/с'))
     ax.set_ylim(bottom=0)
 
-    fmt = "%H:%M" if period != "7d" else "%d.%m"
+    fmt = "%H:%M" if now - start <= 2 * 86400 else "%d.%m"
     axes[2].xaxis.set_major_formatter(mdates.DateFormatter(fmt, tz=tz))
     for a in axes:
         a.grid(True, alpha=0.25)

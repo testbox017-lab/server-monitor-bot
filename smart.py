@@ -1,4 +1,4 @@
-"""Умные алерты: «необычно для этого часа» по истории метрик и прогноз роста памяти."""
+"""Умные алерты: «необычно для этого часа» по истории метрик, прогноз роста памяти и заполнения диска."""
 from __future__ import annotations
 
 import time
@@ -88,6 +88,31 @@ def ram_trend_events(cfg: dict, state, hist, now: float, muted: bool, quiet: boo
     if top:
         text += _(' Больше всех памяти занимает {top} ({fmt_bytes}).', top=top[0], fmt_bytes=fmt_bytes(top[1]))
     return [Alert(text, None, "event")]
+
+
+DISK_FORECAST_EVERY = 86400  # о прогнозе диска одного сервера — не чаще раза в сутки
+
+
+def disk_forecast_events(cfg: dict, state, hist, now: float, muted: bool, quiet: bool, server: str = "") -> list:
+    """Диск / при темпе за 7 дней заполнится раньше чем через disk_forecast_days дней (0 — выключено).
+    server — «» для своего сервера или имя из remote_servers. Ночью и при /mute молчим, напомним потом."""
+    from checks import Alert
+
+    limit = cfg.get("disk_forecast_days", 14)
+    if not limit or hist is None or muted or quiet:
+        return []
+    key = server or "."
+    if now - state.disk_forecast_at.get(key, 0) < DISK_FORECAST_EVERY:
+        return []
+    t = hist.disk_trend(now)
+    if not t or t[0] > limit:
+        return []
+    days, per_day, last = t
+    state.disk_forecast_at[key] = now
+    state.log.append([now, f"{server}|disk_forecast" if server else "disk_forecast"])
+    text = _('💽 Диск / заполнится примерно через {d:.0f} дн.: сейчас занято {last:.0f}%, растёт на {v:.1f}% в сутки '
+             '(по последним 7 дням).', d=max(days, 1), last=last, v=per_day)
+    return [Alert(text, None, "event", server=server or None)]
 
 
 def anomaly_duration(duration: int) -> int:

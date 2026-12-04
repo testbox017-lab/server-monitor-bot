@@ -257,12 +257,18 @@ python -m unittest discover tests      # сейчас 316 тестов, ~30 с
   лимит Docker Hub не тратит. Пишем раз на digest (`STATE.image_notified`), после обновления ключ забывается.
   Образы, собранные на сервере (нет RepoDigests), и закреплённые по digest не проверяются. **Помощник и агент
   ставятся вручную**; со старыми проверка молча пропускает сервер, в «Проверить сейчас» видно «не обновлён».
+- 2026-12-04 — защита `monitor-bot.service`: `ProtectSystem=strict` (запись только в `/var`, `/run`, `/etc/ufw`, `/opt`,
+  код `/opt/monitor_bot` только чтение), `ProtectHome=read-only`, `PrivateTmp=yes`. `NoNewPrivileges` и всё, что его
+  включает для службы с `User=` (SystemCallFilter, ProtectKernel*, PrivateDevices, RestrictSUIDSGID…), и
+  `CapabilityBoundingSet` **нельзя**: помощник идёт через sudo в том же пространстве имён. Новый root-путь записи
+  в помощнике → добавить в `ReadWritePaths`. Юнит ставится вручную (`daemon-reload`, рестарт), проверка —
+  `systemd-analyze security monitor-bot` и кнопки бана, очистки, «Проверить обновления пакетов».
 
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`
   на серверах можно удалить после подтверждения пользователя (для кода бота есть кнопка «🧽 Удалить старые копии кода»).
-- Очередь от 2026-12-04 (отдельными PR, по порядку): systemd-защита `monitor-bot.service` (ProtectSystem и т.п.); остановка процесса и очистка места на OVH и Contabo
+- Очередь от 2026-12-04 (отдельными PR, по порядку): остановка процесса и очистка места на OVH и Contabo
   через агента; затем проверка SSL и доступности сайтов, графики CPU/RAM/диска картинкой в отчёте, прогноз
   заполнения диска.
 

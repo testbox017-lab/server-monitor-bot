@@ -162,6 +162,28 @@ class ImagesTest(unittest.TestCase):
         self.assertIn("🛠 app — <code>app-bot</code>: собран на сервере", text)
         self.assertIn("📌 pin", text)
 
+    def test_not_in_registry_is_local(self):
+        # compose build оставляет у образа digest с локальным именем — реестр на него отвечает 401/404
+        def urlopen(req, timeout=None):
+            if "auth.docker.io" in req.full_url:
+                return io.BytesIO(json.dumps({"token": "tkn"}).encode())
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {
+                "WWW-Authenticate": 'Bearer realm="https://auth.docker.io/token",service="registry.docker.io"'}, None)
+        with mock.patch.object(images.urllib.request, "urlopen", urlopen):
+            with self.assertRaises(images.NotInRegistry):
+                images.remote_digest("registry-1.docker.io", "library/weather-bot-weather-bot", "latest")
+
+        def digest(*ref):
+            raise images.NotInRegistry("HTTP Error 401")
+        srv = [{"id": ".", "name": "Hetzner", "error": None,
+                "items": [{"name": "w", "image": "weather-bot-weather-bot", "digests": [f"weather-bot-weather-bot@{D1}"]}]}]
+        st = State()
+        st.image_notified = {".|w": D2}
+        with mock.patch.object(images, "gather", return_value=srv):
+            servers, fresh = images.check({}, st, "Hetzner", digest=digest)
+        self.assertEqual((fresh, st.image_notified), ([], {}))
+        self.assertIn("🛠 w — <code>weather-bot-weather-bot</code>: собран на сервере", images.status_text(servers))
+
     def test_status_text_server_error_and_translation(self):
         i18n.set_lang("en")
         try:

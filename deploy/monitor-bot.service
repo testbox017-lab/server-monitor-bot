@@ -2,6 +2,7 @@
 # Поменяйте пути и пользователя, затем:
 #   sudo cp monitor-bot.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now monitor-bot
+# Проверить защиту: systemd-analyze security monitor-bot
 [Unit]
 Description=Telegram server monitoring bot
 After=network-online.target
@@ -18,6 +19,23 @@ RestartSec=10
 StateDirectory=monitor_bot
 # кэш matplotlib (у пользователя monitor нет домашней папки)
 Environment=MPLCONFIGDIR=/var/lib/monitor_bot/.mpl
+
+# --- Защита ---
+# Бот вызывает root-помощник через sudo, а помощник работает в том же пространстве имён, что и бот.
+# Поэтому здесь нет NoNewPrivileges=, CapabilityBoundingSet=, SystemCallFilter=, PrivateDevices=,
+# ProtectKernel*=, ProtectClock=, RestrictSUIDSGID=, LockPersonality=, MemoryDenyWriteExecute=,
+# RestrictRealtime=, RestrictNamespaces=, RestrictAddressFamilies=: для службы с User= они включают
+# NoNewPrivileges или забирают права у самого помощника, и sudo перестаёт работать.
+# Остаётся файловая система: даже root-помощник, запущенный ботом, пишет только туда, где ему нужно.
+ProtectSystem=strict
+# /var — журнал (cleanup), apt (apt-refresh, cleanup), /var/lib/sudo; /run — замки и результаты помощника,
+# сокет docker; /etc/ufw — бан и разбан IP; /opt — удаление старых копий кода /opt/monitor_bot.bak-*.
+# Код бота, /etc (кроме ufw), /usr, /boot — только чтение. Обновление бота и установка пакетов идут
+# в отдельных службах через systemd-run, на них эта защита не действует.
+ReadWritePaths=/var /run /etc/ufw /opt
+ReadOnlyPaths=/opt/monitor_bot
+ProtectHome=read-only
+PrivateTmp=yes
 
 [Install]
 WantedBy=multi-user.target

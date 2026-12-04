@@ -425,10 +425,15 @@ def server_section(cfg: dict, label: str, server: str, since: float, until: floa
             if path != "/" or not st or st.get("disk_from") is None:
                 lines.append(_('🗄 Диск {p}: {v:.0f}% (свободно {free})', p=html.escape(path), v=v[0],
                                free=checks.fmt_bytes(v[1] or 0)))
-    if is_live and hist is not None and hasattr(hist, "disk_forecast"):
-        days = hist.disk_forecast(now)
-        if days is not None and days < 60:
-            attention.append(_('диск заполнится примерно через {d:.0f} дн.', d=days))
+    if is_live and hist is not None and hasattr(hist, "disk_trend"):
+        t = hist.disk_trend(now)
+        if t is None:
+            lines.append(_('🔮 Прогноз: место на диске / не убывает'))
+        else:
+            lines.append(_('🔮 Прогноз: диск / заполнится примерно через {d:.0f} дн. (+{v:.1f}% в сутки)',
+                           d=max(t[0], 1), v=t[1]))
+            if t[0] < 60:
+                attention.append(_('диск заполнится примерно через {d:.0f} дн.', d=t[0]))
 
     # инциденты
     allrows = [(k, t, s, e) for k, t, s, e in inc.between(since, until) if _own(k, server) is not None]

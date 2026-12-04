@@ -1,0 +1,207 @@
+"""Другие серверы: карточка, процессы, службы, логи, обновления, действия — как у своего."""
+from __future__ import annotations
+
+import asyncio
+import html
+
+from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, InputMediaPhoto, Update)
+
+import history
+import pkgupdates
+import remote
+import security
+from i18n import _
+from tgcore import ACT, CFG, STATE, edit, kb, local_dt, rows_of, send
+from views import act_btn, actions_on, all_servers_btn, confirm_kb, make_chart, rbtn, rchart_kb
+
+def rcard_kb(name: str) -> InlineKeyboardMarkup:
+    p = f"rs:{name}"
+    return kb([Btn(_('🔄 Обновить'), callback_data=f"{p}:card"), Btn(_('📈 График'), callback_data=f"{p}:chart:24h")],
+              [Btn(_('🔝 Процессы'), callback_data=f"{p}:procs:cpu:10"),
+               Btn(_('⚙️ Службы и логи'), callback_data=f"{p}:svcs")],
+              [Btn(_('🌐 Сеть и диск'), callback_data=f"{p}:net"), Btn(_('📦 Обновления'), callback_data=f"{p}:upd")],
+              [b for b in [act_btn(_('🧰 Действия'), f"{p}:menu"), act_btn(_('🚫 Заблокированные IP'), f"{p}:banned")]
+               if b],
+              [b for b in [all_servers_btn()] if b])
+
+def rback(name: str) -> Btn:
+    return Btn(_('⬅️ Назад'), callback_data=f"rs:{name}:card")
+
+def rprocs_kb(name: str, by: str, n: int) -> InlineKeyboardMarkup:
+    other = "mem" if by == "cpu" else "cpu"
+    p = f"rs:{name}:procs"
+    return kb([Btn(_('🔄 Обновить'), callback_data=f"{p}:{by}:{n}"),
+               Btn(_('По RAM') if other == "mem" else _('По CPU'), callback_data=f"{p}:{other}:{n}")],
+              [Btn(_('Показать 20') if n == 10 else _('Показать 10'), callback_data=f"{p}:{by}:{20 if n == 10 else 10}"),
+               rback(name)])
+
+
+def rlogs_btns(name: str) -> list:
+    """Кнопки «📜 имя» для логов служб и контейнеров другого сервера."""
+    s = remote.last_data(name)
+    srv = remote.server(name, CFG) or {}
+    p = f"rs:{name}"
+    logs = [rbtn(f"📜 {x}", f"{p}:logs:svc:{x}") for x in (s.get("services") or {})]
+    return logs + [rbtn(f"📜 {c}", f"{p}:logs:ctr:{c}") for c in remote.watched_containers(srv, s)]
+
+
+def rsvcs_kb(name: str) -> InlineKeyboardMarkup:
+    p = f"rs:{name}"
+    return InlineKeyboardMarkup(rows_of(rlogs_btns(name), 3)
+                                + [[Btn(_('🔄 Обновить'), callback_data=f"{p}:svcs"), rback(name)]])
+
+
+async def send_rlogs(update: Update, name: str, kind: str, target: str, tail: int = 30) -> None:
+    out = await asyncio.to_thread(remote.logs, name, kind, target, tail)
+    await send(update, f"📜 <b>{html.escape(target)}</b> · {html.escape(name)}\n<pre>{html.escape(out[-3500:])}</pre>",
+               kb([rbtn(_('🔄 Обновить'), f"rs:{name}:logs:{kind}:{target}")]))
+
+
+async def rlogs_command(update: Update, name: str, args: list[str]) -> None:
+    """/logs ovh [имя [строк]]: без имени — кнопки; служба, если она есть в списке служб сервера, иначе контейнер."""
+    if not args:
+        btns = rows_of(rlogs_btns(name), 2)
+        await send(update, _('Чьи логи показать на {name}? Или /logs {name} имя', name=html.escape(name)),
+                   InlineKeyboardMarkup(btns) if btns else None)
+        return
+    target = args[0]
+    kind = "svc" if target in (remote.last_data(name).get("services") or {}) else "ctr"
+    tail = int(args[1]) if len(args) > 1 and args[1].isdigit() else 30
+    await send_rlogs(update, name, kind, target, tail)
+
+
+def rmenu(name: str) -> tuple[str, InlineKeyboardMarkup]:
+    s = remote.last_data(name)
+    srv = remote.server(name, CFG) or {}
+    p = f"rs:{name}:do"
+    rows = rows_of([act_btn(f"♻️ {c}", f"{p}:ctr:{c}") for c in remote.watched_containers(srv, s)], 2)
+    rows += rows_of([act_btn(f"♻️ {x}", f"{p}:svc:{x}") for x in s.get("allowed_services") or []], 3)
+    rows.append([Btn(_('🚫 Заблокированные IP'), callback_data=f"rs:{name}:banned"),
+                 Btn(_('📦 Обновления пакетов'), callback_data=f"rs:{name}:upd")])
+    rows.append([b for b in [act_btn(_('🔄 Перезагрузить сервер'), f"{p}:reboot:-")] if b] + [rback(name)])
+    text = (f"🖥 <b>{html.escape(name)}</b>\n"
+            + _('🧰 <b>Действия</b>\nКаждое действие нужно подтвердить. Службы перезапускаются только из списка '
+                '/etc/monitor-agent/allowed-services на том сервере.'))
+    return text, InlineKeyboardMarkup(rows)
+
+
+def rupd_kb(name: str) -> InlineKeyboardMarkup:
+    pkgs = (remote.UPDATES.get(name) or {}).get("pkgs") or []
+    sec = sum(bool(x.get("security")) for x in pkgs)
+    p = f"rs:{name}"
+    rows = [[Btn(_('🔍 Проверить заново'), callback_data=f"{p}:upd:refresh"), rback(name)]]
+    busy = remote.last_data(name).get("apt_running")
+    if sec and not busy:
+        rows.append([b for b in [act_btn(_('🛡 Установить обновления безопасности ({n})', n=sec),
+                                         f"{p}:do:apt:security")] if b])
+    n_all = len(remote.installable(pkgs, "all"))
+    if n_all and not busy:
+        rows.append([b for b in [act_btn(_('⬆️ Установить все ({n})', n=n_all), f"{p}:do:apt:all")] if b])
+    if remote.last_data(name).get("reboot_required"):
+        rows.append([b for b in [act_btn(_('🔄 Перезагрузить сервер'), f"{p}:do:reboot:-")] if b])
+    return InlineKeyboardMarkup([r for r in rows if r])
+
+
+def rupd_view(name: str, force: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    """Окно обновлений другого сервера — в том же виде, что у своего (pkg_view). Блокирующая (ssh)."""
+    items = remote.check_updates(name, force)
+    s = remote.last_data(name)
+    extra = []
+    if s.get("reboot_required"):
+        extra.append(_('♻️ Серверу нужна перезагрузка'))
+    if s.get("apt_running"):
+        extra.append(_('⏳ Сейчас идёт установка обновлений.'))
+    lists_at = s.get("apt_lists_at")
+    err = remote.ERRORS.get(name, "?") if items is None else None
+    pkgs = None if items is None else pkgupdates.from_agent(items)
+    text = pkgupdates.view_text(name, pkgs, local_dt(lists_at) if lists_at else None, extra, err)
+    return text, rupd_kb(name)
+
+
+def rbanned_view(name: str) -> tuple[str, InlineKeyboardMarkup]:
+    ips = remote.banned_ips(name)
+    p = f"rs:{name}:do:unban"
+    text = f"🖥 <b>{html.escape(name)}</b>\n" + (
+        _('🚫 <b>Заблокированные ботом IP ({len})</b>\n', len=len(ips)) + "\n".join(html.escape(i) for i in ips[:50])
+        if ips else _('🚫 Бот пока никого не блокировал.\nЗаблокировать вручную: <code>/ban IP {name}</code>',
+                     name=html.escape(name)))
+    rows = rows_of([act_btn(_('✅ Разблокировать {ip}', ip=ip), f"{p}:{ip}") for ip in ips[:20]], 1)
+    return text, InlineKeyboardMarkup(rows + [[rback(name)]])
+
+
+async def rask(update: Update, name: str, kind: str, target: str) -> None:
+    """Подтверждение действия на другом сервере: те же тексты, что у своего, плюс имя сервера."""
+    chat_id = update.effective_chat.id
+    who = f"{target} · {name}"
+    if kind == "ban" and not security.public_ip(target):
+        await send(update, _('Локальные адреса не блокирую'))
+        return
+    if kind not in ("svc", "ctr", "ban", "unban", "reboot", "apt"):
+        return
+    token = ACT.ask("r" + kind, f"{name}{remote.SEP}{target}", chat_id)
+    if kind == "svc":
+        await send(update, _('♻️ Перезапустить службу <b>{escape}</b>?', escape=html.escape(who)), confirm_kb(token))
+    elif kind == "ctr":
+        await send(update, _('♻️ Перезапустить контейнер <b>{escape}</b>?\n'
+                             'Бот внутри будет недоступен несколько секунд.', escape=html.escape(who)), confirm_kb(token))
+    elif kind == "ban":
+        await send(update, _('🚫 Заблокировать <b>{ip}</b> на сервере {name} (fail2ban)?',
+                             ip=html.escape(target), name=html.escape(name)), confirm_kb(token))
+    elif kind == "unban":
+        await send(update, _('Снять блокировку с <b>{escape}</b>?', escape=html.escape(who)), confirm_kb(token))
+    elif kind == "reboot":
+        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+                   + _('🔄 <b>Перезагрузить сервер?</b>\nСервер и все контейнеры будут недоступны 1–2 минуты.'),
+                   confirm_kb(token, _('Да, перезагрузить')))
+    elif kind == "apt":
+        await send(update, _('📦 Установить на {name}: {what}?', name=html.escape(name),
+                             what=pkgupdates.mode_text(target)), confirm_kb(token))
+
+
+async def handle_remote(update: Update, parts: list[str]) -> str | None:
+    """rs:ИМЯ:раздел:… — карточка другого сервера и её кнопки."""
+    q = update.callback_query
+    name = parts[1] if len(parts) > 1 else ""
+    srv = remote.server(name, CFG)
+    if srv is None:
+        return _('Сервера {name} нет в remote_servers', name=name)
+    sub = parts[2] if len(parts) > 2 else "card"
+    new = parts[-1] == "new"
+    show = send if new else edit
+    if sub == "card":
+        await show(update, remote.server_text(srv, CFG, None, STATE), rcard_kb(name))
+    elif sub == "chart":
+        period = parts[3] if len(parts) > 3 and parts[3] in history.PERIODS else "24h"
+        png, caption = await make_chart(period, name)
+        if png is None:
+            return _('Данных за этот период пока нет')
+        markup = rchart_kb(name, period)
+        if len(parts) > 4 and parts[4] == "e":
+            await q.edit_message_media(InputMediaPhoto(png, caption=caption), reply_markup=markup)
+        else:
+            await update.effective_message.reply_photo(png, caption=caption, reply_markup=markup)
+    elif sub == "procs":
+        by = parts[3] if len(parts) > 3 and parts[3] in ("cpu", "mem") else "cpu"
+        n = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 10
+        await show(update, await asyncio.to_thread(remote.procs_text, name, by, n), rprocs_kb(name, by, n))
+    elif sub == "svcs":
+        await show(update, remote.services_text(name), rsvcs_kb(name))
+    elif sub == "net":
+        await show(update, remote.net_text(name, STATE), kb([Btn(_('🔄 Обновить'), callback_data=f"rs:{name}:net"),
+                                                            rback(name)]))
+    elif sub == "upd":
+        force = len(parts) > 3 and parts[3] == "refresh"
+        await show(update, *(await asyncio.to_thread(rupd_view, name, force)))
+    elif sub == "logs" and len(parts) > 4:
+        await send_rlogs(update, name, parts[3], ":".join(parts[4:]))
+    elif sub == "menu":
+        if not actions_on():
+            return _('Действия выключены в config.yaml')
+        await show(update, *rmenu(name))
+    elif sub == "banned":
+        await show(update, *rbanned_view(name))
+    elif sub == "do" and len(parts) > 4:
+        if not actions_on():
+            return _('Действия выключены в config.yaml')
+        await rask(update, name, parts[3], ":".join(parts[4:]))
+    return None

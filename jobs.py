@@ -1,0 +1,281 @@
+"""Фоновые задачи: проверка и алерты, автобан, бэкапы, проверка копий, недельный отчёт, ленты статуса,
+расписание задач."""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import html
+import time
+
+from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup)
+from telegram.constants import ParseMode
+from telegram.ext import (Application, ContextTypes)
+
+import actions
+import backups
+import billing
+import checks
+import history
+import incidents
+import report
+import security
+import statusfeed
+from i18n import _
+from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, broadcast, host, kb, local_dt, log
+from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
+from settings_menu import report_apt, report_update, send_backups, verify_line
+from report_menu import billing_remind_job, report_daily_job, report_job
+from commands import maint_end_text
+
+
+async def monitor_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        alerts = await asyncio.to_thread(checks.step, CFG, STATE, None, None, HIST, INC)
+    except Exception:
+        log.exception("Ошибка проверки")
+        return
+    try:
+        await asyncio.to_thread(HIST.record, checks.LAST_SAMPLE)
+    except Exception:
+        log.exception("Не удалось записать историю")
+    if CFG.get("heartbeat_url"):
+        ok = await asyncio.to_thread(security.heartbeat, CFG["heartbeat_url"])
+        if ok != STATE.heartbeat_ok:
+            log.info("Сигнал во внешний сервис: %s", "ok" if ok else "не доходит")
+            STATE.heartbeat_ok = ok
+        if not ok:
+            STATE.net_fail_at = time.time()
+    if STATE.maint_until and not STATE.in_maintenance(time.time()):
+        STATE.maint_until = 0.0  # обслуживание кончилось по времени
+        STATE.save()
+        await broadcast(ctx.bot, maint_end_text())
+    try:
+        await run_autoban(ctx.bot)
+    except Exception:
+        log.exception("Ошибка автобана")
+    try:
+        await report_update(ctx.bot)
+    except Exception:
+        log.exception("Не удалось сообщить результат обновления")
+    try:
+        await report_apt(ctx.bot)
+    except Exception:
+        log.exception("Не удалось сообщить результат установки пакетов")
+    alerts = [a for a in alerts if a.send != "journal"]  # деплой и т.п.: только в журнале инцидентов
+    if CFG.get("group_alerts", True) and len(alerts) > 3:
+        await broadcast(ctx.bot, group_text(alerts), group_kb())
+        return
+    for a in alerts:
+        markup = alert_kb(a.key, a.kind in ("alert", "remind")) if a.kind in ("alert", "remind") or checks.local_key(a.key or "").startswith(("log:", "slog:", "brute:", "apt:updates")) else None
+        if a.key == "apt:updates":
+            markup = kb([Btn(_('📦 Показать и установить'), callback_data="pkg:view:new")])
+        body = a.text.replace(f"[{a.server}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
+        text = f"<b>{html.escape(a.server or host())}</b>\n{html.escape(body)}"
+        if a.send == "quiet":
+            await broadcast(ctx.bot, text, markup, silent=True)
+        else:
+            await broadcast(ctx.bot, text, markup)
+
+
+def ban_log(ip: str, kind: str, ok: bool, out: str) -> None:
+    ACT.log(actions.Pending(kind, ip), ok, out)
+
+
+def autoban_step(now: float) -> tuple[list[tuple[str, int]], list[str]]:
+    """Снять истёкшие автобаны и заблокировать новых подборщиков. ([(ip, попыток)], [снятые ip])."""
+    lifted = []
+    changed_unban = False
+    if not actions_on():
+        return [], lifted
+    for ip in security.expired_autobans(STATE, now):
+        ok, out = ACT._helper("unban-ip", ip, timeout=30)
+        ban_log(ip, "unban", ok, _('автобан истёк: ') + out)
+        if ok or out == _(actions.HELPER_ERRORS["not banned by monitor-bot"]):  # сняли или правила уже нет
+            STATE.autobans.pop(ip, None)
+            if ok:
+                lifted.append(ip)
+        else:  # не забываем бан, иначе он стал бы вечным: повторим через час
+            STATE.autobans[ip] = now + security.AUTOBAN_RETRY
+            changed_unban = True
+            log.warning("Не удалось снять автобан %s: %s", ip, out)
+    banned = []
+
+    def ban(target: str, n: int, why: str) -> None:
+        ok, out = ACT._helper("ban-ip", target, timeout=30)
+        ban_log(target, "ban", ok, _('автобан ({why}): {out}', why=why, out=out))
+        if ok and not out.startswith("already banned"):  # ручной бан не превращаем во временный
+            hours = security.ban_hours(CFG, STATE, target, now)  # повторно за 30 дней — навсегда
+            STATE.autobans[target] = now + hours * 3600 if hours else 0
+            security.remember_ban(STATE, target, now)
+            banned.append((target, n))
+        else:  # уже заблокирован вручную или помощник отказал — час не трогаем
+            STATE.autoban_skip[target] = now
+            if not ok:
+                log.warning("Автобан %s не удался: %s", target, out)
+    for ip, n in security.autoban_candidates(CFG, STATE, now):
+        ban(ip, n, _('{n} попыток', n=n))
+    for net, ips in security.net_candidates(CFG, STATE, now):  # после IP: свежезабаненные IP тоже считаются
+        ban(net, len(ips), _('подборщики из одной подсети: ') + ", ".join(ips[:5]))
+    STATE.autoban_skip = {ip: ts for ip, ts in STATE.autoban_skip.items() if now - ts < security.AUTOBAN_RETRY}
+    if banned or lifted or changed_unban:
+        STATE.save()
+    return banned, lifted
+
+
+def autoban_line(target: str, n: int) -> str:
+    until = STATE.autobans.get(target)
+    if until == 0:
+        repeat = (STATE.ban_history.get(target) or [0])[0] > 1
+        dur = _('навсегда') + (_(' (уже банили)') if repeat else "")
+    else:
+        hours = round(((until or 0) - time.time()) / 3600)
+        dur = security.ban_duration_text(max(hours, 1))
+    if "/" in target:
+        return _('подсеть {target} {dur} ({n} IP подбирали пароль)', target=target, dur=dur, n=n)
+    return _('{target} {dur} ({n} попыток за час)', target=target, dur=dur, n=n)
+
+
+async def run_autoban(bot) -> None:
+    now = time.time()
+    banned, __ = await asyncio.to_thread(autoban_step, now)
+    if not banned:
+        return
+    text = _('🚫 Автобан: ') + "; ".join(autoban_line(t, n) for t, n in banned)
+    try:
+        await asyncio.to_thread(INC.event, "autoban", text, now)
+    except Exception:
+        log.exception("Журнал инцидентов: автобан")
+    if STATE.muted(now) or checks.in_quiet_hours(CFG, now):
+        return  # не критично: видно в журнале, в «Заблокированных IP» и в недельном отчёте
+    btns = [[b] for b in (act_btn(_('✅ Разблокировать {ip}', ip=ip), f"act:unban:{ip}") for ip, __ in banned[:5]) if b]
+    await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(text)}", InlineKeyboardMarkup(btns) if btns else None)
+
+
+async def backup_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        path, size, __ = await asyncio.to_thread(backups.make_backup, CONFIG_PATH, S.dir,
+                                                int(CFG.get("backup_keep") or 14))
+        log.info("Копия бота: %s (%s байт)", path.name, size)
+    except Exception as e:
+        log.exception("Не удалось сделать копию бота")
+        await broadcast(ctx.bot, _('<b>{escape}</b>\n'
+                                   '❌ Не удалось сделать копию бота: {escape2}',
+                                   escape=html.escape(host()), escape2=html.escape(str(e))))
+        return
+    if CFG.get("backup_send_daily"):
+        try:
+            errors = await send_backups(ctx.bot, CFG["allowed_chats"], own=path)
+        except Exception as e:
+            log.exception("Не удалось отправить копии")
+            errors = [str(e)]
+        if errors:
+            await broadcast(ctx.bot, _('❌ Не все копии удалось отправить:\n') + html.escape("\n".join(errors)))
+
+
+async def run_verify() -> str:
+    results, err = await asyncio.to_thread(backups.verify_all, S.dir)
+    STATE.verify_last = {"ts": time.time(), "results": results, "err": err}
+    await asyncio.to_thread(STATE.save)
+    return backups.verify_text(results, err, local_dt(STATE.verify_last["ts"]))
+
+
+async def verify_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в неделю: копии читаются целиком? Пишем, только если что-то не так."""
+    try:
+        text = await run_verify()
+    except Exception as e:
+        log.exception("Ошибка проверки копий")
+        await broadcast(ctx.bot, _('<b>{escape}</b>\n'
+                                   '❌ Не удалось проверить копии: {escape2}',
+                                   escape=html.escape(host()), escape2=html.escape(str(e))))
+        return
+    v = STATE.verify_last
+    log.info("Проверка копий: %s", "есть ошибки" if backups.verify_failed(v["results"]) else "ok")
+    if backups.verify_failed(v["results"]) or v.get("err"):
+        await broadcast(ctx.bot, f"<b>{html.escape(host())}</b>\n{text}")
+
+
+def weekly_extra() -> list[str]:
+    lines = [_('💾 Бэкапы:'), "  " + verify_line(), "  " + backups.offsite_text(CFG, time.time())]
+    ips = banned_ips()
+    if ips is not None:
+        lines.append(_('🚫 Заблокировано IP ботом: {n}', n=len(ips)))
+    lines += security.ssh_week_lines(STATE, time.time())
+    return lines
+
+
+async def send_weekly(bot, chat_ids: list[int]) -> None:
+    def build():
+        now = time.time()
+        text = incidents.weekly_text(CFG, INC, HIST, now, weekly_extra())
+        try:
+            png = history.chart_png(HIST, "7d", checks.tz(CFG), host(), now)
+        except Exception:
+            log.exception("Не удалось построить график для отчёта")
+            png = None
+        return text, png
+    text, png = await asyncio.to_thread(build)
+    text = f"<b>{html.escape(host())}</b>\n{text}"
+    for c in chat_ids:
+        try:
+            await bot.send_message(c, text, parse_mode=ParseMode.HTML)
+            if png:
+                await bot.send_photo(c, photo=png, caption=_('📈 За 7 дней'))
+        except Exception:
+            log.exception("Не удалось отправить недельный отчёт в %s", c)
+
+
+async def weekly_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await send_weekly(ctx.bot, CFG["allowed_chats"])
+
+
+async def status_feed_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Новости со страниц статуса хостингов (status_feeds): сбои и плановые работы."""
+    try:
+        msgs, errors = await asyncio.to_thread(statusfeed.check, CFG, STATE.status_feeds)
+    except Exception:
+        log.exception("Не удалось проверить страницы статуса")
+        return
+    for e in errors:  # страница статуса недоступна — не авария, проверим в следующий раз
+        log.warning("Страница статуса: %s", e)
+    await asyncio.to_thread(STATE.save)
+    now = time.time()
+    silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+    for text in msgs:
+        await broadcast(ctx.bot, text, silent=silent)
+
+
+async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
+    await broadcast(ctx.bot, text, status_kb())
+
+
+def reschedule(app: Application) -> None:
+    jq = app.job_queue
+    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds"):
+        for job in jq.get_jobs_by_name(name):
+            job.schedule_removal()
+    interval = int(CFG.get("check_interval_sec", 60))
+    jq.run_repeating(monitor_job, interval=interval, first=10, name="monitor")
+    jq.run_repeating(report_job, interval=report.SNAP_EVERY, first=300, name="report")  # снимки для отчёта
+    bc = billing.configured(CFG)
+    if (bc["ovh"] or bc["manual"]) and CFG.get("billing_remind_days"):  # напоминание о списании OVH и ручных записей
+        jq.run_daily(billing_remind_job, time=dt.time(10, 0, tzinfo=checks.tz(CFG)), name="billing")
+    if statusfeed.feeds(CFG):  # новости со страниц статуса хостингов
+        every = max(5, int(CFG.get("status_feed_interval_min", 15))) * 60
+        jq.run_repeating(status_feed_job, interval=every, first=60, name="status_feeds")
+    if CFG.get("daily_summary"):
+        h, m = map(int, CFG["daily_summary"].split(":"))
+        jq.run_daily(summary_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="summary")
+    if CFG.get("backup_time"):
+        h, m = map(int, CFG["backup_time"].split(":"))
+        jq.run_daily(backup_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="backup")
+    if CFG.get("daily_report"):
+        h, m = map(int, CFG["daily_report"].split(":"))
+        jq.run_daily(report_daily_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="report_daily")
+    if CFG.get("weekly_report"):  # понедельник (в PTB 1 = понедельник)
+        h, m = map(int, CFG["weekly_report"].split(":"))
+        jq.run_daily(weekly_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), days=(1,), name="weekly")
+    if CFG.get("verify_backups", True):  # воскресенье (в PTB 0 = воскресенье), после ночных бэкапов
+        jq.run_daily(verify_job, time=dt.time(4, 30, tzinfo=checks.tz(CFG)), days=(0,), name="verify")
+    log.info("Проверка каждые %s с, сводка: %s", interval, CFG.get("daily_summary") or "выкл")

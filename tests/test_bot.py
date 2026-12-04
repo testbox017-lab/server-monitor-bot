@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 TMP = Path(tempfile.mkdtemp())
 CONF = TMP / "config.yaml"
 CONF.write_text('token: "123456:' + "A" * 35 + '"\nallowed_chats: [42]\nservices: [ssh]\n'
-                f'data_dir: "{TMP}"\n', encoding="utf-8")
+                f"data_dir: '{TMP}'\n", encoding="utf-8")
 
 import checks  # noqa: E402
 import history  # noqa: E402
@@ -1369,7 +1369,7 @@ class BotButtonsTest(unittest.TestCase):
         ctx.bot.send_message = mock.AsyncMock()
         ctx.bot.send_photo = mock.AsyncMock()
         self.ctx = ctx
-        with mock.patch.object(self.bot, "reschedule"):
+        with mock.patch.object(self.bot.buttons, "reschedule"):
             asyncio.run(self.bot.on_button(upd, ctx))
         return q, upd
 
@@ -1471,7 +1471,7 @@ class BotButtonsTest(unittest.TestCase):
         q, upd = self.press("chart:24h")  # истории ещё нет — текст вместо графика
         upd.effective_message.reply_text.assert_awaited()
         self.assertIn("chart:24h", self.all_callbacks(b.status_kb()))
-        with mock.patch.object(b, "HIST", filled_history(TMP / "bot_hist.db")), \
+        with mock.patch.object(b.views, "HIST", filled_history(TMP / "bot_hist.db")), \
              mock.patch.object(history.time, "time", return_value=T0):
             q, upd = self.press("chart:7d")
             upd.effective_message.reply_photo.assert_awaited()
@@ -1661,7 +1661,7 @@ class BotButtonsTest(unittest.TestCase):
             sent.append((text, markup))
         with mock.patch.object(checks, "step", return_value=alerts), \
              mock.patch.object(updater, "last_result", return_value=None), \
-             mock.patch.object(b, "broadcast", fake_broadcast), mock.patch.object(b.HIST, "record"):
+             mock.patch.object(b.jobs, "broadcast", fake_broadcast), mock.patch.object(b.HIST, "record"):
             asyncio.run(b.monitor_job(mock.MagicMock()))
             self.assertEqual(len(sent), 1)
             self.assertIn("Сразу 5 событий", sent[0][0])
@@ -1771,7 +1771,7 @@ class BotButtonsTest(unittest.TestCase):
             sent.append(text)
         res = {"ok": True, "sha": "b" * 40, "from": "a" * 40, "finished": 123.0, "notes": []}
         b.STATE.update_reported = None
-        with mock.patch.object(updater, "last_result", return_value=res), mock.patch.object(b, "broadcast", fake_broadcast):
+        with mock.patch.object(updater, "last_result", return_value=res), mock.patch.object(b.settings_menu, "broadcast", fake_broadcast):
             asyncio.run(b.report_update(None))
             asyncio.run(b.report_update(None))
         self.assertEqual(len(sent), 1)
@@ -3509,11 +3509,11 @@ class RemoteBotTest(unittest.TestCase):
                 sent.append(text)
             ctx = mock.MagicMock()
             with mock.patch.object(checks, "step", return_value=[alert]), \
-                 mock.patch.object(b, "broadcast", fake_broadcast), \
+                 mock.patch.object(b.jobs, "broadcast", fake_broadcast), \
                  mock.patch.object(b.HIST, "record"), \
-                 mock.patch.object(b, "run_autoban", mock.AsyncMock()), \
-                 mock.patch.object(b, "report_update", mock.AsyncMock()), \
-                 mock.patch.object(b, "report_apt", mock.AsyncMock()), \
+                 mock.patch.object(b.jobs, "run_autoban", mock.AsyncMock()), \
+                 mock.patch.object(b.jobs, "report_update", mock.AsyncMock()), \
+                 mock.patch.object(b.jobs, "report_apt", mock.AsyncMock()), \
                  mock.patch.dict(b.CFG, {"heartbeat_url": ""}):
                 asyncio.run(b.monitor_job(ctx))
             self.assertEqual(sent, ["<b>ovh</b>\n❌ Служба ssh не работает (failed)"])
@@ -3526,13 +3526,13 @@ class RemoteBotTest(unittest.TestCase):
         upd.effective_message.reply_text = mock.AsyncMock()
         ctx = mock.MagicMock()
         ctx.args = None
-        with mock.patch.object(b, "status_text", return_value="card"):
+        with mock.patch.object(b.commands, "status_text", return_value="card"):
             asyncio.run(b.cmd_servers(upd, ctx))  # другого сервера нет — сразу карточка своего
         self.assertEqual(upd.effective_message.reply_text.await_args.args[0], "card")
         self.assertIn("servers", {n for n, _ in b.COMMANDS})
         remote.ERRORS.clear()
         with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}), \
-             mock.patch.object(b, "last_row", side_effect=[(0, 12.4, 40.0, 55.0), None]), \
+             mock.patch.object(b.views, "last_row", side_effect=[(0, 12.4, 40.0, 55.0), None]), \
              mock.patch.object(b.STATE, "active", ["disk:/", "ovh|svc:cron", "ovh|down"]), \
              mock.patch.dict(remote.ERRORS, {"ovh": "timeout"}):
             asyncio.run(b.cmd_servers(upd, ctx))
@@ -3570,7 +3570,7 @@ class RemoteBotTest(unittest.TestCase):
     def test_split_server(self):
         b = self.bot
         with mock.patch.dict(b.CFG, {"remote_servers": [{"name": "ovh", "host": "203.0.113.5"}]}), \
-             mock.patch.object(b, "host", return_value="Hetzner"):
+             mock.patch.object(b.views, "host", return_value="Hetzner"):
             self.assertEqual(b.split_server(None), (None, []))
             self.assertEqual(b.split_server(["1.2.3.4", "OVH"]), ("ovh", ["1.2.3.4"]))
             self.assertEqual(b.split_server(["ovh", "ovh", "50"]), ("ovh", ["ovh", "50"]))  # контейнер ovh на ovh
@@ -3608,12 +3608,12 @@ class RemoteBotTest(unittest.TestCase):
                 self.cmd(b.cmd_logs, ["ovh", "alerts_bot-bot-1"])
                 logs.assert_called_once_with("ovh", "ctr", "alerts_bot-bot-1", 30)
                 self.assertIn("rs:ovh:logs:svc:cron", self.cbs(self.cmd(b.cmd_logs, ["ovh"]).kwargs["reply_markup"]))
-            with mock.patch.object(b, "rupd_view", return_value=("upd-ovh", None)) as rupd:
+            with mock.patch.object(b.commands, "rupd_view", return_value=("upd-ovh", None)) as rupd:
                 self.assertEqual(self.cmd(b.cmd_updates, ["ovh"]).args[0], "upd-ovh")
                 rupd.assert_called_once_with("ovh")
             with mock.patch.object(b.remote, "net_text", return_value="net-ovh"):
                 self.assertEqual(self.cmd(b.cmd_net, ["ovh"]).args[0], "net-ovh")
-            with mock.patch.object(b, "make_chart", mock.AsyncMock(return_value=(None, ""))) as chart:
+            with mock.patch.object(b.views, "make_chart", mock.AsyncMock(return_value=(None, ""))) as chart:
                 self.cmd(b.cmd_chart, ["7d", "ovh"])
                 chart.assert_awaited_once_with("7d", "ovh")
 
@@ -3898,7 +3898,7 @@ class RemoteCardBotTest(unittest.TestCase):
                 mock.patch.object(pkgupdates, "running", return_value=False), \
                 mock.patch.object(pkgupdates, "reboot_info", return_value=None), \
                 mock.patch.object(pkgupdates, "lists_age", return_value=1_700_000_000), \
-                mock.patch.object(b, "host", return_value="ovh"):
+                mock.patch.object(b.settings_menu, "host", return_value="ovh"):
             ltext, lkb = b.pkg_view()
         self.assertEqual(rtext, ltext)
         self.assertIn("✅ Все пакеты обновлены", rtext)

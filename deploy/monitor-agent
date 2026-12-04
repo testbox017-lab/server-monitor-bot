@@ -16,7 +16,8 @@
                             и строки с ошибками из логов работающих контейнеров (ctr_logs) и служб из logs=
                             (svc_logs); у перечисленных служб — InvocationID и NRestarts (svc_info), чтобы
                             бот отличал падение службы от обновления; всегда —
-                            свежесть копий в папках /etc/monitor-agent/backup-watch и когда их забирал ПК
+                            свежесть копий в папках /etc/monitor-agent/backup-watch и когда их забирал ПК;
+                            у контейнеров с healthcheck — вывод последней проверки (reason, v9)
     images                — образ каждого контейнера (repo:tag, ID, RepoDigests): главный бот сам спрашивает
                             реестр, есть ли новая версия; агент в сеть не ходит
     logs / restart / ban / unban / reboot / kill / cleanup — действия из бота, ровно в видах из parse_action().
@@ -205,11 +206,12 @@ def parse_ps(text: str) -> dict:
     return res
 
 
-INSPECT_FMT = "{{.Name}}\t{{.RestartCount}}\t{{.State.StartedAt}}"
+INSPECT_FMT = "{{.Name}}\t{{.RestartCount}}\t{{.State.StartedAt}}\t{{if .State.Health}}{{json .State.Health.Log}}{{end}}"
 
 
 def parse_inspect(text: str) -> dict:
-    """{имя: {restarts, started}} из docker inspect -f INSPECT_FMT."""
+    """{имя: {restarts, started[, reason]}} из docker inspect -f INSPECT_FMT.
+    reason — что вывела последняя проверка healthcheck контейнера (если он есть)."""
     res = {}
     for line in text.splitlines():
         p = line.split("\t")
@@ -219,7 +221,14 @@ def parse_inspect(text: str) -> dict:
             restarts = int(p[1])
         except ValueError:
             restarts = 0
-        res[p[0].lstrip("/")] = {"restarts": restarts, "started": p[2]}
+        item = {"restarts": restarts, "started": p[2]}
+        try:
+            log = json.loads(p[3]) if len(p) > 3 and p[3] else []
+            if log:
+                item["reason"] = " ".join(str(log[-1].get("Output") or "").split())[:200]
+        except (ValueError, AttributeError, TypeError):
+            pass
+        res[p[0].lstrip("/")] = item
     return res
 
 
@@ -577,7 +586,7 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         net = None
     ctrs = containers()
     return {
-        "v": 8,
+        "v": 9,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),

@@ -7,17 +7,19 @@ import html
 import re
 import time
 
-from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, Update)
+from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, InputMediaPhoto, Update)
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 import billing
 import checks
+import history
+import remote
 import report
 import statusfeed
 import i18n
 from i18n import N_, _
-from tgcore import BILL, CFG, HIST, INC, REP, S, STATE, allowed, broadcast, edit, kb, log, send
+from tgcore import BILL, CFG, HIST, INC, REP, S, STATE, allowed, broadcast, edit, host, kb, log, onoff, send
 from views import banned_ips, settings_text
 from settings_menu import backup_view, report_sched_btn, settings_kb
 
@@ -29,7 +31,9 @@ def report_kb() -> InlineKeyboardMarkup:
     return kb([Btn(_('За сутки'), callback_data="rep:d"), Btn(_('За неделю'), callback_data="rep:w"),
                Btn(_('За месяц'), callback_data="rep:m")],
               [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday")],
-              [Btn(report_sched_btn(), callback_data="rep:sched")])
+              [Btn(report_sched_btn(), callback_data="rep:sched")],
+              [Btn(_('{onoff} Графики в отчёте', onoff=onoff(CFG.get("report_charts", True))),
+                   callback_data="rep:charts")])
 
 
 # Расписание: отчёт за сутки каждый день в daily_report. Время выбирают кнопкой или присылают сообщением.
@@ -150,11 +154,36 @@ def report_live(server: str) -> dict | None:
     return report.local_snapshot(CFG, STATE, S.dir, banned_fn=banned_ips)
 
 
+def report_charts(kind: str, day: dt.date | None = None, now: float | None = None) -> list[tuple[bytes, str]]:
+    """Графики CPU/RAM, диска и сети за период отчёта: [(png, сервер)] — свой и другие, у кого есть история."""
+    now = now or time.time()
+    since, until, label = report.bounds(kind, CFG, now, day)
+    label = re.sub(r"<[^>]+>", "", label).replace("📋", "").strip()
+    out = []
+    for name, hist in [(host(), HIST)] + [(s["name"], remote.history(s["name"], S.dir)) for s in remote.servers(CFG)]:
+        try:
+            png = history.chart_png(hist, "24h", checks.tz(CFG), name, until, since, f"{name}: {label}")
+        except Exception:
+            log.exception("График для отчёта (%s)", name)
+            png = None
+        if png:
+            out.append((png, name))
+    return out
+
+
 async def send_report(bot, chat_id: int, kind: str, day: dt.date | None = None, silent: bool = False) -> None:
     texts = await asyncio.to_thread(report.build, CFG, STATE, INC, HIST, REP, kind, None, day, S.dir, report_live)
     for i, t in enumerate(texts):
         await bot.send_message(chat_id, t, parse_mode=ParseMode.HTML, disable_notification=silent,
                                reply_markup=report_kb() if i == len(texts) - 1 else None)
+    if not CFG.get("report_charts", True):
+        return
+    charts = await asyncio.to_thread(report_charts, kind, day)
+    if len(charts) == 1:
+        await bot.send_photo(chat_id, charts[0][0], caption=charts[0][1], disable_notification=silent)
+    for i in range(0, len(charts) if len(charts) > 1 else 0, 10):  # в альбоме Telegram до 10 картинок
+        await bot.send_media_group(chat_id, [InputMediaPhoto(png, caption=name) for png, name in charts[i:i + 10]],
+                                   disable_notification=silent)
 
 
 async def cmd_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -205,6 +234,10 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
     if sub == "sched":
         await edit(update, *report_sched_view())
         return ""
+    if sub == "charts":
+        S.set("report_charts", not CFG.get("report_charts", True))
+        await edit(update, report.menu_text(), report_kb())
+        return _('Сохранено')
     if sub == "time":
         val = ":".join(parts[2:])
         if val == "ask":

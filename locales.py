@@ -1611,6 +1611,8 @@ UK = {
         "Список процесів застарів, відкрийте його знову",
     "⛔ Остановить процесс <b>{escape}</b> (PID {pid})?":
         "⛔ Зупинити процес <b>{escape}</b> (PID {pid})?",
+    "{onoff} Графики в отчёте":
+        "{onoff} Графіки у звіті",
 }
 
 EN = {
@@ -3221,4 +3223,6 @@ EN = {
         "The process list is out of date, open it again",
     "⛔ Остановить процесс <b>{escape}</b> (PID {pid})?":
         "⛔ Stop process <b>{escape}</b> (PID {pid})?",
+    "{onoff} Графики в отчёте":
+        "{onoff} Charts in the report",
 }

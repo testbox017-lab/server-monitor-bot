@@ -176,15 +176,17 @@ def _bucket(rows: list[tuple], max_points: int = 400) -> list[tuple]:
     return out
 
 
-def chart_png(hist: History, period: str, tz, host: str, now: float | None = None) -> bytes | None:
-    """PNG: CPU/RAM, диск и сеть за период. None — данных нет."""
+def chart_png(hist: History, period: str, tz, host: str, now: float | None = None, since: float | None = None,
+              title: str | None = None) -> bytes | None:
+    """PNG: CPU/RAM, диск и сеть за период (или с since до now — для отчёта). None — данных нет."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.dates as mdates
     import matplotlib.pyplot as plt
 
     now = now or time.time()
-    rows = hist.rows(now - PERIODS[period], now)
+    start = since if since is not None else now - PERIODS[period]
+    rows = hist.rows(start, now)
     if len(rows) < 2:
         return None
     rows = _bucket(rows)
@@ -209,7 +211,8 @@ def chart_png(hist: History, period: str, tz, host: str, now: float | None = Non
     ax.set_ylim(0, 100)
     ax.set_ylabel("%")
     ax.legend(loc="upper left", frameon=False, ncol=2)
-    ax.set_title(_('{host}: последние {period}', host=host, period=_(PERIOD_NAMES[period])), loc="left", fontsize=12)
+    ax.set_title(title or _('{host}: последние {period}', host=host, period=_(PERIOD_NAMES[period])),
+                 loc="left", fontsize=12)
 
     ax = axes[1]
     disk = [r[3] for r in rows]
@@ -228,7 +231,7 @@ def chart_png(hist: History, period: str, tz, host: str, now: float | None = Non
     ax.set_ylabel(_('Мбит/с'))
     ax.set_ylim(bottom=0)
 
-    fmt = "%H:%M" if period != "7d" else "%d.%m"
+    fmt = "%H:%M" if now - start <= 2 * 86400 else "%d.%m"
     axes[2].xaxis.set_major_formatter(mdates.DateFormatter(fmt, tz=tz))
     for a in axes:
         a.grid(True, alpha=0.25)

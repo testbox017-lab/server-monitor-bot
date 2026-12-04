@@ -158,7 +158,7 @@ class AgentKillCleanTest(unittest.TestCase):
             k.assert_called_once_with(4242, a.signal.SIGTERM)
 
     def test_procs_have_start(self):
-        rows = self.a.top_procs("mem", 3, interval=0)
+        rows = self.a.top_procs("mem", 3, interval=0.05)
         self.assertTrue(rows and all(isinstance(r["start"], int) for r in rows))
 
     def test_cleanup_commands(self):

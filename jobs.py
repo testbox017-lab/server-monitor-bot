@@ -16,6 +16,7 @@ import backups
 import billing
 import checks
 import history
+import images
 import incidents
 import report
 import security
@@ -245,6 +246,20 @@ async def status_feed_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await broadcast(ctx.bot, text, silent=silent)
 
 
+async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в день: у образа контейнера на каком-то сервере в реестре вышла новая версия того же тега."""
+    try:
+        _servers, fresh = await asyncio.to_thread(images.check, CFG, STATE, host())
+    except Exception:
+        log.exception("Не удалось проверить образы Docker")
+        return
+    await asyncio.to_thread(STATE.save)
+    if fresh:
+        now = time.time()
+        silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+        await broadcast(ctx.bot, images.new_text(fresh), silent=silent)
+
+
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
     await broadcast(ctx.bot, text, status_kb())
@@ -252,7 +267,8 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds"):
+    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds",
+                 "images"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -261,6 +277,8 @@ def reschedule(app: Application) -> None:
     bc = billing.configured(CFG)
     if (bc["ovh"] or bc["manual"]) and CFG.get("billing_remind_days"):  # напоминание о списании OVH и ручных записей
         jq.run_daily(billing_remind_job, time=dt.time(10, 0, tzinfo=checks.tz(CFG)), name="billing")
+    if CFG.get("image_alerts", True):  # новые версии образов Docker на всех серверах
+        jq.run_daily(images_job, time=dt.time(10, 30, tzinfo=checks.tz(CFG)), name="images")
     if statusfeed.feeds(CFG):  # новости со страниц статуса хостингов
         every = max(5, int(CFG.get("status_feed_interval_min", 15))) * 60
         jq.run_repeating(status_feed_job, interval=every, first=60, name="status_feeds")

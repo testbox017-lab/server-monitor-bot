@@ -754,6 +754,7 @@ class AlertState:
     autoban_skip: dict[str, float] = field(default_factory=dict)  # IP, которые помощник не дал заблокировать
     maint_until: float = 0.0                                   # режим обслуживания: молчим и помечаем инциденты
     known_ip_at: dict[str, float] = field(default_factory=dict)   # IP → время последнего успешного входа по SSH
+    image_notified: dict[str, str] = field(default_factory=dict)  # «сервер|контейнер» → о каком digest образа писали
     seen_missing: dict[str, float] = field(default_factory=dict)  # авто-контейнер → с какого времени его нет
     deploy_at: float = 0.0                                     # последний вход по SSH ключом деплоя
     net_fail_at: float = 0.0                                   # когда у бота последний раз пропадала связь

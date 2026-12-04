@@ -15,6 +15,7 @@ import actions
 import backups
 import checks
 import history
+import images
 import incidents
 import network
 import pkgupdates
@@ -195,7 +196,17 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 S.set("log_alerts", not CFG.get("log_alerts", True))
             elif parts[1] == "every":
                 S.set("log_alert_min", int(parts[2]))
-            await edit(update, *docker_view())
+            elif parts[1] == "img":
+                S.set("image_alerts", not CFG.get("image_alerts", True))
+                reschedule(ctx.application)
+            elif parts[1] == "imgnow":
+                await q.answer(_('Проверяю образы, это до минуты…'))
+                answered = True
+                servers, _fresh = await asyncio.to_thread(images.check, CFG, STATE, host())
+                await asyncio.to_thread(STATE.save)
+                await send(update, images.status_text(servers), kb([Btn(_('⬅️ Назад'), callback_data="set:docker")]))
+            if parts[1] != "imgnow":
+                await edit(update, *docker_view())
         elif cmd == "chart":
             period = parts[1] if parts[1] in history.PERIODS else "24h"
             if len(parts) > 2:  # переключение периода под уже отправленным графиком

@@ -19,6 +19,7 @@ import history
 import incidents
 import remote
 import report
+import stock
 from settings import Settings
 from i18n import _
 
@@ -37,6 +38,7 @@ ACT = actions.Actions(S.dir / "actions.log")
 INC = incidents.Incidents(S.dir / "metrics.db")
 REP = report.Store(S.dir / "metrics.db")  # снимки состояния и дневные итоги для отчёта за прошлые даты
 BILL = billing.Billing()  # «💰 Оплата»: Hetzner Cloud API и OVH API (только чтение) + ручные записи billing.manual
+STOCK = stock.Stock()  # «📦 Наличие тарифов»: Hetzner Cloud API и публичный API заказа OVH
 remote.setup(CFG, S.dir)  # действия и история других серверов
 
 

@@ -4824,6 +4824,93 @@ class ReportBotTest(unittest.TestCase):
             asyncio.run(b.status_feed_job(ctx))  # ошибка не роняет задачу
         ctx.bot.send_message.assert_not_awaited()
 
+    def test_stock_buttons(self):
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        self.all_callbacks = BotButtonsTest.all_callbacks.__get__(self)
+        b.S.unset("stock_watch")
+        b.STATE.stock, b.STATE.stock_at = {}, 0.0
+        locs = {"fsn1": False, "nbg1": True}
+        with mock.patch.object(b.STATE, "save"), \
+             mock.patch.object(b.STOCK, "check", return_value=({"hetzner|cx33|fsn1": []}, [])), \
+             mock.patch.object(b.STOCK, "locations", return_value=locs), \
+             mock.patch.object(b.STOCK, "hetzner_types", return_value=[
+                 {"name": "cx33", "locations": [{"name": "fsn1", "available": False}]},
+                 {"name": "cx22", "locations": [{"name": "fsn1", "available": True, "deprecation": {"x": 1}}]}]), \
+             mock.patch.object(b.STOCK, "ovh_plans", return_value=[{"plan": "vps-2027-model1", "name": "VPS-1"}]), \
+             mock.patch("jobs.reschedule") as resch:
+            q, upd = press("stk")
+            self.assertIn("Список пуст", q.edit_message_text.await_args.args[0])
+            q, upd = press("stk:ah")
+            cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+            self.assertIn("stk:ah:cx33", cbs)
+            self.assertNotIn("stk:ah:cx22", cbs)  # снят с продажи везде
+            q, upd = press("stk:ao")
+            self.assertIn("stk:ao:vps-2027-model1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press("stk:ah:cx33")
+            cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+            self.assertIn("stk:aw:h:cx33:fsn1", cbs)
+            self.assertIn("stk:aw:h:cx33:*", cbs)
+            for d in cbs:
+                self.assertLessEqual(len(d.encode()), 64, d)
+            q, upd = press("stk:aw:h:cx33:fsn1")
+            text = q.edit_message_text.await_args.args[0]
+            self.assertIn("👁 Добавлено: Hetzner CX33 · FSN1", text)
+            self.assertIn("1. ❌ Hetzner CX33 · FSN1", text)
+            self.assertEqual(b.CFG["stock_watch"], [{"p": "hetzner", "plan": "cx33", "loc": "fsn1"}])
+            self.assertEqual(b.STATE.stock, {"hetzner|cx33|fsn1": []})  # первая проверка запомнена, без уведомления
+            resch.assert_called()
+            q, upd = press("stk:aw:h:cx33:fsn1")
+            self.assertIn("уже в списке", q.edit_message_text.await_args.args[0])
+            q, upd = press("stk:r")
+            self.assertTrue(b.STOCK.check.call_args.args[1])  # «Проверить сейчас» — мимо кэша
+            q, upd = press("stk:del")
+            self.assertIn("stk:d:1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press("stk:d:1")
+            self.assertIn("🗑 Убрано", q.edit_message_text.await_args.args[0])
+            self.assertEqual(b.CFG["stock_watch"], [])
+            self.assertEqual(b.STATE.stock, {})
+        with mock.patch.object(b.STOCK, "hetzner_servers", side_effect=b.report_menu.billing.ApiError("нужен токен")):
+            q, upd = press("stk:up")
+            self.assertIn("нужен токен", q.edit_message_text.await_args.args[0])
+        srv = {"id": 7, "name": "srv", "location": {"name": "fsn1"},
+               "server_type": {"name": "cx23", "cores": 2, "memory": 4, "disk": 40, "architecture": "x86"}}
+        big = {"name": "cx33", "cores": 4, "memory": 8, "disk": 80, "architecture": "x86",
+               "prices": [], "locations": [{"name": "fsn1", "available": False}]}
+        with mock.patch.object(b.STOCK, "hetzner_servers", return_value=[srv]), \
+             mock.patch.object(b.STOCK, "hetzner_types", return_value=[big]):
+            q, upd = press("stk:up")
+            self.assertIn("❌ CX33", q.edit_message_text.await_args.args[0])
+            self.assertIn("stk:aw:h:cx33:fsn1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+        self.assertIn("stk", self.all_callbacks(b.billing_kb()))
+        self.assertIn("stock", [c for c, __ in b.COMMANDS])
+        b.S.unset("stock_watch")
+
+    def test_stock_job(self):
+        b = self.bot
+        ctx = mock.MagicMock()
+        ctx.bot.send_message = mock.AsyncMock()
+        b.S.set("stock_watch", [{"p": "hetzner", "plan": "cx33", "loc": "fsn1"}])
+        b.STATE.stock = {"hetzner|cx33|fsn1": [], "hetzner|old|*": []}
+        try:
+            with mock.patch.object(b.STOCK, "check", return_value=({"hetzner|cx33|fsn1": ["fsn1"]}, [])), \
+                 mock.patch.object(b.checks, "in_quiet_hours", return_value=False), \
+                 mock.patch.object(b.STATE, "save"):
+                asyncio.run(b.jobs.stock_job(ctx))
+            self.assertIn("🟢 <b>Hetzner</b>: тариф CX33 можно заказать", ctx.bot.send_message.await_args.args[1])
+            self.assertEqual(b.STATE.stock, {"hetzner|cx33|fsn1": ["fsn1"]})  # убранные из списка забываются
+            ctx.bot.send_message.reset_mock()
+            with mock.patch.object(b.STOCK, "check", side_effect=RuntimeError("x")):
+                asyncio.run(b.jobs.stock_job(ctx))  # ошибка не роняет задачу
+            ctx.bot.send_message.assert_not_awaited()
+            app = mock.MagicMock()
+            b.jobs.reschedule(app)
+            names = [c.kwargs.get("name") for c in app.job_queue.run_repeating.call_args_list]
+            self.assertIn("stock", names)
+        finally:
+            b.S.unset("stock_watch")
+            b.STATE.stock = {}
+
     def test_report_job_and_text_button(self):
         b = self.bot
         with mock.patch.object(b.report, "record") as rec:

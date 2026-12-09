@@ -25,10 +25,10 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 import checks
 import backups, history, remote, report, statusfeed  # noqa: F401 — для bot.history и т.п. в тестах
-import buttons, commands, jobs, settings_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
+import buttons, commands, jobs, report_menu, settings_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
 from i18n import _
 from tgcore import (  # noqa: F401
-    ACT, BILL, CFG, CONFIG_PATH, HIST, INC, REP, S, STATE, allowed, back, broadcast, edit, host, kb, local_dt,
+    ACT, BILL, CFG, CONFIG_PATH, HIST, INC, REP, S, STATE, STOCK, allowed, back, broadcast, edit, host, kb, local_dt,
     log, onoff, rows_of, send, short_id)
 from views import (  # noqa: F401
     B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, act_btn,
@@ -48,7 +48,8 @@ from remote_menu import (  # noqa: F401
     rupd_kb, rupd_view, send_rlogs)
 from report_menu import (  # noqa: F401
     REPORT_ARGS, REPORT_TIMES, WAIT_TIME, WAIT_TIME_SEC, billing_kb, billing_remind_job, billing_text,
-    calendar_view, cmd_backup, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report,
+    calendar_view, cmd_backup, cmd_billing, cmd_news, cmd_report, cmd_settings, cmd_stock, handle_billing, handle_report,
+    handle_stock, stock_kb, stock_view,
     is_off, news_kb, news_text, oldest_report_day, parse_hm, quiet_at, report_daily_job, report_job, report_kb,
     report_live, report_sched_view, send_report, set_report_time, take_time_input, today_local)
 from commands import (  # noqa: F401
@@ -57,7 +58,7 @@ from commands import (  # noqa: F401
     maint_end_text, parse_duration, send_procs, set_maint, set_mute, status_text)
 from jobs import (  # noqa: F401
     autoban_line, autoban_step, backup_job, ban_log, monitor_job, reschedule, run_autoban, run_verify,
-    send_weekly, status_feed_job, summary_job, verify_job, weekly_extra, weekly_job)
+    send_weekly, status_feed_job, stock_job, summary_job, verify_job, weekly_extra, weekly_job)
 from buttons import (  # noqa: F401
 
 
@@ -108,7 +109,7 @@ def build_app() -> Application:
     for name, fn in [("start", cmd_start), ("help", cmd_start), ("menu", cmd_start), ("status", cmd_status),
                      ("procs", cmd_procs), ("mem", cmd_mem), ("services", cmd_services), ("servers", cmd_servers),
                      ("alerts", cmd_alerts), ("settings", cmd_settings), ("mute", cmd_mute), ("logs", cmd_logs), ("chart", cmd_chart), ("actions", cmd_actions),
-                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("hosting", cmd_news), ("net", cmd_net), ("speed", cmd_speed), ("ban", cmd_ban),
+                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("stock", cmd_stock), ("hosting", cmd_news), ("net", cmd_net), ("speed", cmd_speed), ("ban", cmd_ban),
                      ("unmute", cmd_unmute), ("maint", cmd_maint), ("lang", cmd_lang), ("name", cmd_name)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))

@@ -35,7 +35,7 @@ from settings_menu import (
     set_language, settings_kb, smart_view, summary_view, thresholds_view, update_view, watch_view)
 from remote_menu import handle_remote, rask, rback, send_speed
 from report_menu import (
-    WAIT_TIME, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report, news_kb, news_text,
+    WAIT_TIME, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
     take_time_input)
 from commands import (
     cmd_alerts, cmd_procs, cmd_servers, cmd_services, cmd_status, inc_kb, set_maint, set_mute, status_text)
@@ -94,6 +94,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             note = await handle_remote(update, parts)
         elif cmd == "bill":
             await handle_billing(update, parts)
+        elif cmd == "stk":
+            await handle_stock(update, parts, ctx.application)
         elif cmd == "news":
             await edit(update, await news_text(force=len(parts) > 1 and parts[1] == "r"), news_kb())
         elif cmd == "servers":

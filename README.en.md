@@ -23,7 +23,7 @@ The **Settings** menu (saved to `settings.json`, previous version in `settings.j
 
 **🐳 Docker** in settings: watch all containers automatically, alert on errors in container logs.
 
-Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/billing`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/speed`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
+Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/billing`, `/stock`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/speed`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
 
 ## Language
 
@@ -102,6 +102,22 @@ billing:
       auto: true              # charged to the card automatically
 ```
 Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes; "🔄 Refresh" asks again. You can connect just one of the providers.
+
+## Plan availability
+The **📦 Plan availability** button under "💰 Billing" or `/stock`. A watch list of plan + location, e.g.
+"Hetzner CX33 · FSN1" or "OVH VPS-2 · any location", added with buttons: host → plan → location (each location
+shows ✅ can be ordered / ❌ out of stock). Every 20 minutes (`stock_interval_min`, at least 10) the bot checks the
+list and sends "🟢 can be ordered" when a plan appears in a new location and "🔴 sold out" when it is gone from every
+watched location. Silent at night, with `/mute` and in maintenance.
+
+"⬆️ Upgrade options" lists the Hetzner plans the project's server can switch to in its location (same architecture,
+more cores or memory, disk not smaller), with price and availability; "👁" adds a plan to the list. The bot never
+changes the plan itself.
+
+- **Hetzner**: Cloud API (`/server_types`, `locations[].available`), the same read-only token as for billing.
+- **OVH**: the public order API (`/vps/order/rule/datacenter`, `linuxStatus`), no keys needed. The catalog country
+  follows `billing.ovh.endpoint` (CA for `ovh-ca`); set another with `stock_ovh_subsidiary: GB`.
+- **Contabo** has no availability API.
 
 ## Hosting status news
 The bot reads status page feeds (RSS/Atom) and sends new entries about outages and planned maintenance, and the latest update when an entry changes. Every 15 minutes (`status_feed_interval_min`); silent during quiet hours, `/mute` and maintenance. Old entries are not sent on the first poll.

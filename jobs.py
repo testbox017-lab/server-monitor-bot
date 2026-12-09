@@ -21,8 +21,9 @@ import incidents
 import report
 import security
 import statusfeed
+import stock
 from i18n import _
-from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, broadcast, host, kb, local_dt, log
+from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, host, kb, local_dt, log
 from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
 from settings_menu import report_apt, report_update, send_backups, verify_line
 from report_menu import billing_remind_job, report_daily_job, report_job
@@ -260,6 +261,27 @@ async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await broadcast(ctx.bot, images.new_text(fresh), silent=silent)
 
 
+async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Наличие тарифов из списка stock_watch: пишем, когда тариф появился в локации или закончился."""
+    try:
+        res, errors = await asyncio.to_thread(STOCK.check, CFG, True)
+    except Exception:
+        log.exception("Не удалось проверить наличие тарифов")
+        return
+    for e in errors:  # API хостинга не ответил — не авария, проверим в следующий раз
+        log.warning("Наличие тарифов: %s", e)
+    msgs = stock.changes(CFG, STATE.stock, res)
+    keep = {stock.key(w) for w in stock.watch_list(CFG)}
+    STATE.stock = {k: v for k, v in {**STATE.stock, **res}.items() if k in keep}
+    STATE.stock_at = time.time()
+    await asyncio.to_thread(STATE.save)
+    if msgs:
+        now = time.time()
+        silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+        await broadcast(ctx.bot, "\n".join(msgs), kb([Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]),
+                        silent=silent)
+
+
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
     await broadcast(ctx.bot, text, status_kb())
@@ -268,7 +290,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 def reschedule(app: Application) -> None:
     jq = app.job_queue
     for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds",
-                 "images"):
+                 "images", "stock"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -282,6 +304,8 @@ def reschedule(app: Application) -> None:
     if statusfeed.feeds(CFG):  # новости со страниц статуса хостингов
         every = max(5, int(CFG.get("status_feed_interval_min", 15))) * 60
         jq.run_repeating(status_feed_job, interval=every, first=60, name="status_feeds")
+    if stock.watch_list(CFG):  # наличие тарифов у хостингов
+        jq.run_repeating(stock_job, interval=stock.interval_min(CFG) * 60, first=90, name="stock")
     if CFG.get("daily_summary"):
         h, m = map(int, CFG["daily_summary"].split(":"))
         jq.run_daily(summary_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="summary")

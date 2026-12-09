@@ -190,7 +190,7 @@ billing:
 - **Hetzner** — Cloud API (`/server_types`, поле `locations[].available`), нужен тот же токен только на чтение,
   что и для «Оплаты» (`billing.hetzner_token`).
 - **OVH** — публичный API заказа (`/vps/order/rule/datacenter`, `linuxStatus`), ключи не нужны. Каталог — по
-  `billing.ovh.endpoint` (для `ovh-ca` — страна CA); другую страну можно задать `stock_ovh_subsidiary: GB`.
+  `billing.ovh.endpoint` (для `ovh-ca` — страна CA); другую страну можно выбрать кнопкой «🌍 Каталог OVH» при выборе тарифа OVH (или `stock_ovh_subsidiary: GB`).
 - У **Contabo** API наличия нет.
 
 ## Новости хостингов

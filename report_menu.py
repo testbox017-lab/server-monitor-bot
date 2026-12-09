@@ -427,8 +427,22 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         if not plans:
             await edit(update, _('В каталоге OVH не нашлось тарифов VPS'), kb([_back()]))
             return
-        await edit(update, _('🆕 <b>OVH</b>: какой тариф для нового сервера?'),
-                   kb(*rows_of([Btn(x["name"], callback_data=f"stk:ao:{x['plan']}") for x in plans], 3), [_back()]))
+        await edit(update, _('🆕 <b>OVH</b>: какой тариф для нового сервера?') + "\n"
+                   + _('Каталог OVH: {c}. Набор датацентров может зависеть от страны каталога.',
+                       c=stock.ovh_endpoint(CFG)[1]),
+                   kb(*rows_of([Btn(x["name"], callback_data=f"stk:ao:{x['plan']}") for x in plans], 3),
+                      [Btn(_('🌍 Каталог OVH: {c}', c=stock.ovh_endpoint(CFG)[1]), callback_data="stk:sub")],
+                      [_back()]))
+    elif sub == "sub" and len(parts) > 2:
+        S.set("stock_ovh_subsidiary", None if parts[2] == "auto" else parts[2])
+        await handle_stock(update, ["stk", "ao"], app)
+    elif sub == "sub":
+        cur = stock.ovh_endpoint(CFG)[1]
+        btns = [Btn(("✅ " if c == cur else "") + c, callback_data=f"stk:sub:{c}")
+                for c in ("CA", "GB", "FR", "DE", "PL", "US")]
+        await edit(update, _('🌍 Каталог какой страны OVH смотреть? Сейчас: {c}. «Авто» — по региону аккаунта.', c=cur),
+                   kb(*rows_of(btns, 3), [Btn(_('Авто'), callback_data="stk:sub:auto")],
+                      [Btn(_('⬅️ Назад'), callback_data="stk:ao")]))
     elif sub == "aw" and len(parts) > 4:
         prov = "hetzner" if parts[2] == "h" else "ovh"
         await stock_add(update, {"p": prov, "plan": parts[3], "loc": ":".join(parts[4:])}, app)

@@ -69,11 +69,19 @@ def key(w: dict) -> str:
     return f"{w['p']}|{w['plan']}|{w['loc']}" + (f"|{w['for']}" if w.get("for") else "")
 
 
+# Каталог какой страны смотреть (кнопка «🌍 Каталог OVH»): страна → регион API, который её обслуживает
+OVH_SUBSIDIARIES = {"CA": "ovh-ca", "GB": "ovh-eu", "FR": "ovh-eu", "DE": "ovh-eu", "PL": "ovh-eu",
+                    "ES": "ovh-eu", "IT": "ovh-eu", "IE": "ovh-eu", "NL": "ovh-eu", "US": "ovh-us",
+                    "QC": "ovh-ca", "WE": "ovh-ca", "ASIA": "ovh-ca", "AU": "ovh-ca", "SG": "ovh-ca", "IN": "ovh-ca"}
+
+
 def ovh_endpoint(cfg: dict) -> tuple[str, str]:
-    """(адрес API, ovhSubsidiary): по endpoint из billing.ovh, страна — stock_ovh_subsidiary или по endpoint."""
+    """(адрес API, ovhSubsidiary). Страна — stock_ovh_subsidiary (кнопкой или в config.yaml), иначе по endpoint
+    из billing.ovh. API публичный, поэтому регион API берём по стране, а не по ключам."""
     ep = (((cfg.get("billing") or {}).get("ovh") or {}).get("endpoint")) or "ovh-eu"
-    base = billing.OVH_ENDPOINTS.get(ep) or billing.OVH_ENDPOINTS["ovh-eu"]
     sub = str(cfg.get("stock_ovh_subsidiary") or SUBSIDIARY.get(ep, "FR")).upper()
+    ep = OVH_SUBSIDIARIES.get(sub, ep)
+    base = billing.OVH_ENDPOINTS.get(ep) or billing.OVH_ENDPOINTS["ovh-eu"]
     return base, sub
 
 

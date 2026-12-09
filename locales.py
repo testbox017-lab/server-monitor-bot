@@ -1799,6 +1799,14 @@ UK = {
         'Список тарифів узято з каталогу OVH (у ключа немає права GET /order/*): які з них OVH справді запропонує для апгрейду, видно в панелі.',
     'нужны ключи OVH (billing.ovh в config.yaml, права GET)':
         'потрібні ключі OVH (billing.ovh у config.yaml, права GET)',
+    'Каталог OVH: {c}. Набор датацентров может зависеть от страны каталога.':
+        'Каталог OVH: {c}. Набір датацентрів може залежати від країни каталогу.',
+    '🌍 Каталог OVH: {c}':
+        '🌍 Каталог OVH: {c}',
+    '🌍 Каталог какой страны OVH смотреть? Сейчас: {c}. «Авто» — по региону аккаунта.':
+        '🌍 Каталог якої країни OVH дивитися? Зараз: {c}. «Авто» — за регіоном акаунта.',
+    'Авто':
+        'Авто',
 }
 
 EN = {
@@ -3597,4 +3605,12 @@ EN = {
         'The plan list comes from the OVH catalog (the key has no GET /order/* right): which of them OVH actually offers as an upgrade is shown in the panel.',
     'нужны ключи OVH (billing.ovh в config.yaml, права GET)':
         'OVH keys are needed (billing.ovh in config.yaml, GET rights)',
+    'Каталог OVH: {c}. Набор датацентров может зависеть от страны каталога.':
+        'OVH catalog: {c}. The set of datacenters may depend on the catalog country.',
+    '🌍 Каталог OVH: {c}':
+        '🌍 OVH catalog: {c}',
+    '🌍 Каталог какой страны OVH смотреть? Сейчас: {c}. «Авто» — по региону аккаунта.':
+        '🌍 Which country\'s OVH catalog to use? Now: {c}. "Auto" follows the account region.',
+    'Авто':
+        'Auto',
 }

@@ -23,7 +23,8 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "probes", "probe_fail_count", "ssl_alerts", "ssl_warn_days",
             "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
-            "offsite_max_age_h", "verify_backups", "weekly_report", "daily_report", "report_charts", "lang", "server_name")
+            "offsite_max_age_h", "verify_backups", "weekly_report", "daily_report", "report_charts", "lang", "server_name",
+            "stock_watch")
 
 DEFAULTS = {
     "check_interval_sec": 60,
@@ -93,6 +94,9 @@ DEFAULTS = {
     "heartbeat_url": None,          # URL для пинга раз в проверку (healthchecks.io и т.п.), только config.yaml
     "billing": None,                # ключи API только на чтение для «💰 Оплата» (только config.yaml)
     "billing_remind_days": [7, 1],  # напомнить о списании OVH за столько дней (в 10:00), [] = не напоминать
+    "stock_watch": [],              # наличие тарифов: [{"p": "hetzner"|"ovh", "plan": "cx33", "loc": "fsn1"|"*"}]
+    "stock_interval_min": 20,       # как часто проверять наличие (не чаще раза в 10 мин)
+    "stock_ovh_subsidiary": None,   # страна каталога OVH (FR, GB, PL, CA…); по умолчанию по billing.ovh.endpoint
     # Действия из Telegram (только config.yaml, кнопками не меняются)
     "actions_enabled": True,
     "action_services": [],      # какие службы можно перезапускать; должны совпадать с /etc/monitor-bot/allowed-services

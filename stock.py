@@ -1,0 +1,299 @@
+"""Наличие тарифов у хостингов: можно ли сейчас заказать тариф в локации (кнопка «📦 Наличие тарифов», /stock).
+
+Список наблюдения (`stock_watch` в settings.json, меняется из Telegram) — записи {"p": "hetzner"|"ovh",
+"plan": "cx33", "loc": "fsn1"|"*"}; "*" — любая локация. Раз в stock_interval_min минут бот проверяет список
+и пишет, когда тариф появился в локации или пропал отовсюду, где за ним следят.
+
+Hetzner Cloud: GET /server_types — у каждого тарифа locations[] с полем available («ресурсы сейчас есть»,
+с апреля 2026 вместо datacenters.server_types.available и available_for_migration — то есть это же годится
+и для смены тарифа сервера). Нужен токен из billing.hetzner_token (права Read).
+OVH: публичный GET /vps/order/rule/datacenter?ovhSubsidiary=…&planCode=… — по каждому датацентру
+linuxStatus available / out-of-stock; ключи не нужны. Тарифы берём из публичного каталога
+/order/catalog/public/vps. У Contabo API наличия нет.
+"""
+from __future__ import annotations
+
+import html
+import re
+import time
+import urllib.parse
+
+import billing
+from billing import ApiError, http_json, num
+from i18n import N_, _
+
+PROVIDERS = {"hetzner": "Hetzner", "ovh": "OVH"}
+SUBSIDIARY = {"ovh-eu": "FR", "ovh-ca": "CA", "ovh-us": "US"}
+CACHE_SEC = 60          # список тарифов Hetzner и ответы OVH на время одной проверки и кнопок
+CATALOG_SEC = 6 * 3600  # каталог тарифов OVH меняется редко
+HETZNER_CITY = {"fsn1": N_('Фалькенштайн'), "nbg1": N_('Нюрнберг'), "hel1": N_('Хельсинки'), "ash": N_('Эшберн'),
+                "hil": N_('Хиллсборо'), "sin": N_('Сингапур')}
+OVH_CITY = {"GRA": N_('Гравлин'), "SBG": N_('Страсбург'), "RBX": N_('Рубе'), "BHS": N_('Монреаль'),
+            "WAW": N_('Варшава'), "UK": N_('Лондон'), "DE": N_('Франкфурт'), "SGP": N_('Сингапур'),
+            "SYD": N_('Сидней'), "YNM": N_('Мумбаи'), "YYZ": N_('Торонто'), "US-EAST-VA": N_('Вирджиния'),
+            "US-WEST-OR": N_('Орегон')}
+
+
+def loc_name(provider: str, loc: str) -> str:
+    """«FSN1 (Фалькенштайн)»; «*» — «любая локация»."""
+    if loc == "*":
+        return _('любая локация')
+    if provider == "hetzner":
+        city = HETZNER_CITY.get(loc.lower())
+        return f"{loc.upper()} ({_(city)})" if city else loc.upper()
+    city = OVH_CITY.get(loc.upper())
+    return f"{loc.upper()} ({_(city)})" if city else loc.upper()
+
+
+def plan_name(provider: str, plan: str) -> str:
+    """cx33 → CX33, vps-2027-model2 → VPS-2 (2027)."""
+    if provider == "ovh":
+        m = re.fullmatch(r"vps-(\d{4})-model(\d+)", plan)
+        return f"VPS-{m.group(2)} ({m.group(1)})" if m else plan
+    return plan.upper()
+
+
+def watch_list(cfg: dict) -> list[dict]:
+    out = []
+    for w in cfg.get("stock_watch") or []:
+        if isinstance(w, dict) and w.get("p") in PROVIDERS and w.get("plan"):
+            out.append({"p": w["p"], "plan": str(w["plan"]), "loc": str(w.get("loc") or "*")})
+    return out
+
+
+def key(w: dict) -> str:
+    return f"{w['p']}|{w['plan']}|{w['loc']}"
+
+
+def ovh_endpoint(cfg: dict) -> tuple[str, str]:
+    """(адрес API, ovhSubsidiary): по endpoint из billing.ovh, страна — stock_ovh_subsidiary или по endpoint."""
+    ep = (((cfg.get("billing") or {}).get("ovh") or {}).get("endpoint")) or "ovh-eu"
+    base = billing.OVH_ENDPOINTS.get(ep) or billing.OVH_ENDPOINTS["ovh-eu"]
+    sub = str(cfg.get("stock_ovh_subsidiary") or SUBSIDIARY.get(ep, "FR")).upper()
+    return base, sub
+
+
+class Stock:
+    """Запросы к API с коротким кэшем. http(method, url, headers) -> dict подменяется в тестах."""
+
+    def __init__(self, http=http_json):
+        self.http = http
+        self.cache: dict[str, tuple[float, object]] = {}
+
+    def _get(self, url: str, headers: dict, ttl: int = CACHE_SEC, force: bool = False):
+        hit = self.cache.get(url)
+        if hit and not force and time.time() - hit[0] < ttl:
+            return hit[1]
+        data = self.http("GET", url, headers)
+        self.cache[url] = (time.time(), data)
+        return data
+
+    # ---------- Hetzner ----------
+
+    def hetzner_types(self, cfg: dict, force: bool = False) -> list[dict]:
+        tok = billing.configured(cfg)["hetzner"]
+        if not tok:
+            raise ApiError(_('нужен токен Hetzner (billing.hetzner_token в config.yaml, права Read)'))
+        out, page = [], 1
+        while page and page <= 5:
+            d = self._get(f"{billing.HETZNER_API}/server_types?per_page=50&page={page}",
+                          {"Authorization": f"Bearer {tok}"}, force=force) or {}
+            out += d.get("server_types") or []
+            page = ((d.get("meta") or {}).get("pagination") or {}).get("next_page")
+        return out
+
+    def hetzner_servers(self, cfg: dict) -> list[dict]:
+        tok = billing.configured(cfg)["hetzner"]
+        if not tok:
+            raise ApiError(_('нужен токен Hetzner (billing.hetzner_token в config.yaml, права Read)'))
+        d = self._get(f"{billing.HETZNER_API}/servers?per_page=50", {"Authorization": f"Bearer {tok}"}) or {}
+        return d.get("servers") or []
+
+    # ---------- OVH ----------
+
+    def ovh_plans(self, cfg: dict, force: bool = False) -> list[dict]:
+        """[{"plan": "vps-2027-model1", "name": "VPS-1"}] — тарифы VPS последнего поколения из каталога."""
+        base, sub = ovh_endpoint(cfg)
+        d = self._get(f"{base}/order/catalog/public/vps?ovhSubsidiary={urllib.parse.quote(sub)}", {},
+                      ttl=CATALOG_SEC, force=force) or {}
+        return ovh_plan_list(d)
+
+    def ovh_datacenters(self, cfg: dict, plan: str, force: bool = False) -> dict[str, bool]:
+        """{"WAW": True, "UK": False, …} для тарифа."""
+        base, sub = ovh_endpoint(cfg)
+        q = urllib.parse.urlencode({"ovhSubsidiary": sub, "planCode": plan})
+        d = self._get(f"{base}/vps/order/rule/datacenter?{q}", {}, force=force) or {}
+        return ovh_status(d)
+
+    # ---------- Вместе ----------
+
+    def locations(self, cfg: dict, provider: str, plan: str, force: bool = False) -> dict[str, bool] | None:
+        """Где тариф есть в каталоге: {локация: можно заказать}; None — такого тарифа нет."""
+        if provider == "hetzner":
+            for t in self.hetzner_types(cfg, force):
+                if t.get("name") == plan:
+                    return hetzner_status(t)
+            return None
+        dcs = self.ovh_datacenters(cfg, plan, force)
+        return dcs or None
+
+    def check(self, cfg: dict, force: bool = False) -> tuple[dict[str, list | None], list[str]]:
+        """По каждой записи списка: локации, где сейчас можно заказать (None — тариф не найден).
+        Записи провайдера, который не ответил, пропускаются; ошибки — вторым значением."""
+        res, errors, failed = {}, [], set()
+        for w in watch_list(cfg):
+            if w["p"] in failed:
+                continue
+            try:
+                locs = self.locations(cfg, w["p"], w["plan"], force)
+            except ApiError as e:
+                errors.append(f"{PROVIDERS[w['p']]}: {e}")
+                if w["p"] == "hetzner":  # один запрос на все тарифы — дальше будет та же ошибка
+                    failed.add("hetzner")
+                continue
+            res[key(w)] = None if locs is None else available_in(locs, w["loc"])
+        return res, errors
+
+
+def hetzner_status(t: dict) -> dict[str, bool]:
+    """{локация: можно заказать}; локации, где тариф снят с продажи (deprecation), — False."""
+    out = {}
+    for loc in t.get("locations") or []:
+        name = loc.get("name") or (loc.get("location") or {}).get("name")
+        if name:
+            out[name] = bool(loc.get("available")) and not loc.get("deprecation")
+    return out
+
+
+def ovh_status(d) -> dict[str, bool]:
+    out = {}
+    for dc in (d.get("datacenters") if isinstance(d, dict) else None) or []:
+        code = dc.get("datacenter")
+        if code:
+            st = dc.get("linuxStatus") or dc.get("status")
+            out[str(code)] = st == "available"
+    return out
+
+
+def ovh_plan_list(catalog: dict) -> list[dict]:
+    plans = {}
+    for p in (catalog.get("plans") if isinstance(catalog, dict) else None) or []:
+        m = re.fullmatch(r"vps-(\d{4})-model(\d+)", str(p.get("planCode") or ""))
+        if m:
+            plans[p["planCode"]] = (int(m.group(1)), int(m.group(2)), p.get("invoiceName") or "")
+    if not plans:
+        return []
+    newest = max(y for y, _n, _i in plans.values())
+    return [{"plan": code, "name": f"VPS-{n}"}
+            for code, (y, n, _i) in sorted(plans.items(), key=lambda kv: kv[1][1]) if y == newest]
+
+
+def available_in(locs: dict[str, bool], want: str) -> list[str]:
+    if want == "*":
+        return sorted(k for k, v in locs.items() if v)
+    return [k for k, v in locs.items() if v and k.lower() == want.lower()]
+
+
+def changes(cfg: dict, old: dict, new: dict) -> list[str]:
+    """Тексты уведомлений: тариф появился в новых локациях или пропал отовсюду, где за ним следят.
+    Первая проверка записи (её нет в old) — без уведомления."""
+    out = []
+    for w in watch_list(cfg):
+        k = key(w)
+        if k not in new or k not in old:
+            continue
+        was, now = set(old[k] or []), set(new[k] or [])
+        name, prov = html.escape(plan_name(w["p"], w["plan"])), PROVIDERS[w["p"]]
+        gained = sorted(now - was)
+        if gained:
+            out.append(_('🟢 <b>{p}</b>: тариф {plan} можно заказать — {locs}', p=prov, plan=name,
+                         locs=html.escape(", ".join(loc_name(w["p"], x) for x in gained))))
+        elif was and not now:
+            where = loc_name(w["p"], w["loc"])
+            if new[k] is None:
+                out.append(_('🔴 <b>{p}</b>: тариф {plan} пропал из каталога', p=prov, plan=name))
+            else:
+                out.append(_('🔴 <b>{p}</b>: тариф {plan} закончился ({where})', p=prov, plan=name,
+                             where=html.escape(where)))
+    return out
+
+
+def status_line(w: dict, locs) -> str:
+    name = html.escape(plan_name(w["p"], w["plan"]))
+    where = html.escape(loc_name(w["p"], w["loc"]))
+    prov = PROVIDERS[w["p"]]
+    if locs is None:
+        return _('❔ {p} {plan} · {where} — нет в каталоге', p=prov, plan=name, where=where)
+    if locs == "?":
+        return _('⚪ {p} {plan} · {where} — не удалось проверить', p=prov, plan=name, where=where)
+    if locs:
+        if w["loc"] == "*":
+            return _('✅ {p} {plan} · есть: {locs}', p=prov, plan=name,
+                     locs=html.escape(", ".join(x.upper() for x in locs)))
+        return _('✅ {p} {plan} · {where} — можно заказать', p=prov, plan=name, where=where)
+    return _('❌ {p} {plan} · {where} — нет в наличии', p=prov, plan=name, where=where)
+
+
+def view_text(cfg: dict, state: dict, errors: list[str], checked_at: str | None) -> str:
+    lines = [_('📦 <b>Наличие тарифов</b>'),
+             _('Бот проверяет список раз в {n} мин и пишет, когда тариф появился или закончился.',
+               n=interval_min(cfg)), ""]
+    items = watch_list(cfg)
+    if not items:
+        lines.append(_('Список пуст. Добавьте тариф кнопкой ниже: сначала хостинг, потом тариф и локация.'))
+    for i, w in enumerate(items, 1):
+        lines.append(f"{i}. " + status_line(w, state.get(key(w), "?")))
+    for e in errors:
+        lines.append(_('⚠️ {e}', e=html.escape(e)))
+    if checked_at:
+        lines += ["", _('Проверено {t}. У Contabo API наличия нет.', t=checked_at)]
+    return "\n".join(lines)
+
+
+def interval_min(cfg: dict) -> int:
+    return max(10, int(num(cfg.get("stock_interval_min")) or 20))
+
+
+# ---------- Смена тарифа своего сервера (Hetzner) ----------
+
+def upgrade_options(server: dict, types: list[dict]) -> list[dict]:
+    """Тарифы, на которые можно перейти в той же локации: та же архитектура, больше ядер или памяти, диск не
+    меньше (смена тарифа без увеличения диска требует диск не меньше нынешнего), не сняты с продажи.
+    [{"name", "cores", "memory", "disk", "available", "price"}], по цене."""
+    cur = server.get("server_type") or {}
+    loc = billing._location(server)
+    out = []
+    for t in types:
+        if t.get("name") == cur.get("name") or t.get("architecture") != cur.get("architecture"):
+            continue
+        if num(t.get("disk")) < num(cur.get("disk")):
+            continue
+        if num(t.get("cores")) <= num(cur.get("cores")) and num(t.get("memory")) <= num(cur.get("memory")):
+            continue
+        st = hetzner_status(t)
+        if loc not in st:
+            continue
+        here = next((x for x in t.get("locations") or [] if x.get("name") == loc), {})
+        if here.get("deprecation"):
+            continue
+        out.append({"name": t["name"], "cores": t.get("cores"), "memory": t.get("memory"), "disk": t.get("disk"),
+                    "available": st[loc], "price": billing._price(t.get("prices"), loc, "price_monthly")})
+    return sorted(out, key=lambda x: (x["price"], x["name"]))
+
+
+def upgrade_text(server: dict, opts: list[dict], currency: str = "EUR") -> str:
+    cur = server.get("server_type") or {}
+    loc = billing._location(server) or "?"
+    lines = [_('⬆️ <b>Смена тарифа · {name}</b>', name=html.escape(server.get("name") or "?")),
+             _('Сейчас: {t} ({c} vCPU, {m:g} ГБ RAM, {d} ГБ диск), {loc}', t=html.escape(str(cur.get("name") or "?").upper()),
+               c=cur.get("cores") or "?", m=num(cur.get("memory")), d=cur.get("disk") or "?",
+               loc=html.escape(loc_name("hetzner", loc))), ""]
+    if not opts:
+        lines.append(_('Больших тарифов в этой локации нет.'))
+    for o in opts:
+        lines.append(_('{mark} {t} — {c} vCPU, {m:g} ГБ RAM, {d} ГБ диск, {price} в месяц',
+                       mark="✅" if o["available"] else "❌", t=html.escape(o["name"].upper()), c=o["cores"],
+                       m=num(o["memory"]), d=o["disk"], price=billing.money(o["price"], currency)))
+    lines += ["", _('✅ — можно перейти сейчас, ❌ — в этой локации нет ресурсов. Кнопка «👁» добавит тариф в '
+                    'список наблюдения: бот напишет, когда он появится. Сам тариф бот не меняет.')]
+    return "\n".join(lines)

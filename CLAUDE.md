@@ -28,7 +28,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 с откатом). Один бот следит и за **вторым сервером** через ограниченного SSH-агента.
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
-`/status /procs /mem /services /servers /alerts /incidents /report /billing /settings /logs /chart /probe /backup /net /speed /updates
+`/status /procs /mem /services /servers /alerts /incidents /report /billing /stock /settings /logs /chart /probe /backup /net /speed /updates
 /ban /actions /mute /unmute /maint /lang /name`.
 
 ## Инфраструктура (без адресов)
@@ -90,6 +90,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `incidents.py` | Журнал инцидентов (180 дней) и недельный отчёт |
 | `report.py` | Отчёт о состоянии серверов (сутки/неделя/месяц/дата): снимки состояния раз в час (`snap`), дневные итоги метрик (`daily`), текст по серверам, календарь |
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
+| `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30 |
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
@@ -114,7 +115,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 386 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 394 теста, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -296,6 +297,13 @@ python -m unittest discover tests      # сейчас 386 тестов, ~2 ми�
   0 — Cloudflare, дальше `speed_targets` из config.yaml или `DEFAULT_TARGETS` (файлы Hetzner FSN/NBG/HEL, OVH;
   только https, `parse_url`). У файла — пинг и загрузка, отдачи нет. Пинг теперь — медиана времени TCP-соединения
   (раньше HTTP-запрос, завышал). Агент v11: `speedtest URL`. **Агент ставится вручную на OVH и Contabo.**
+
+- 2026-12-09 — наличие тарифов (`stock.py`, кнопка «📦 Наличие тарифов» под «💰 Оплатой», `/stock`): список
+  `stock_watch` в settings.json (хостинг, тариф, локация или «*»), задача `stock` раз в `stock_interval_min` (20) мин,
+  «🟢 можно заказать» при новой локации, «🔴 закончился», когда пропал отовсюду; первая проверка записи — молча
+  (`STATE.stock`). Hetzner — токен из `billing`, `/datacenters` не использовать (410 с 01.10.2026). OVH — публичный
+  API без ключей, страна каталога по `billing.ovh.endpoint` или `stock_ovh_subsidiary`. «⬆️ Тарифы для смены» — тарифы
+  Hetzner больше нынешнего в той же локации. Contabo API наличия нет. Помощник и агент не менялись.
 
 ## Что осталось
 

@@ -334,10 +334,10 @@ STOCK_MAX = 20  # записей в списке наблюдения
 
 def stock_kb() -> InlineKeyboardMarkup:
     has = bool(stock.watch_list(CFG))
-    return kb([Btn(_('➕ Добавить тариф'), callback_data="stk:add"),
-               Btn(_('🗑 Убрать'), callback_data="stk:del") if has else None],
+    return kb([Btn(_('🆕 Новый сервер'), callback_data="stk:add"),
+               Btn(_('⬆️ Апгрейд текущего'), callback_data="stk:up")],
               [Btn(_('🔄 Проверить сейчас'), callback_data="stk:r") if has else None,
-               Btn(_('⬆️ Тарифы для смены'), callback_data="stk:up")])
+               Btn(_('🗑 Убрать'), callback_data="stk:del") if has else None])
 
 
 def stock_view(errors: list[str] | None = None, note: str = "") -> str:
@@ -386,7 +386,7 @@ async def stock_add_locations(update: Update, prov: str, plan: str) -> None:
         return
     btns = [Btn(("✅ " if ok else "❌ ") + loc.upper(), callback_data=f"stk:aw:{p}:{plan}:{loc}")
             for loc, ok in sorted(locs.items())]
-    text = "\n".join([_('📦 <b>{p} {plan}</b>: где следить?', p=stock.PROVIDERS[prov],
+    text = "\n".join([_('🆕 <b>{p} {plan}</b> для нового сервера: в какой локации ждать?', p=stock.PROVIDERS[prov],
                         plan=html.escape(stock.plan_name(prov, plan))), ""]
                      + [("✅ " if ok else "❌ ") + html.escape(stock.loc_name(prov, loc)) for loc, ok in sorted(locs.items())]
                      + ["", _('✅ — можно заказать сейчас, ❌ — нет в наличии.')])
@@ -402,7 +402,7 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         errors = await asyncio.to_thread(stock_check)
         await edit(update, stock_view(errors), stock_kb())
     elif sub == "add":
-        await edit(update, _('📦 Какой хостинг? У Contabo API наличия нет.'),
+        await edit(update, _('🆕 <b>Новый сервер</b>: какой хостинг? У Contabo API наличия нет.'),
                    kb([Btn("Hetzner", callback_data="stk:ah"), Btn("OVH", callback_data="stk:ao")], [_back()]))
     elif sub == "ah" and len(parts) > 2:
         await stock_add_locations(update, "hetzner", parts[2])
@@ -414,7 +414,7 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
             return
         names = sorted({t["name"] for t in types if t.get("name") and any(
             not loc.get("deprecation") for loc in t.get("locations") or [])})
-        await edit(update, _('📦 <b>Hetzner</b>: какой тариф?'),
+        await edit(update, _('🆕 <b>Hetzner</b>: какой тариф для нового сервера?'),
                    kb(*rows_of([Btn(n.upper(), callback_data=f"stk:ah:{n}") for n in names], 4), [_back()]))
     elif sub == "ao" and len(parts) > 2:
         await stock_add_locations(update, "ovh", parts[2])
@@ -427,27 +427,27 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         if not plans:
             await edit(update, _('В каталоге OVH не нашлось тарифов VPS'), kb([_back()]))
             return
-        await edit(update, _('📦 <b>OVH</b>: какой тариф?'),
+        await edit(update, _('🆕 <b>OVH</b>: какой тариф для нового сервера?'),
                    kb(*rows_of([Btn(x["name"], callback_data=f"stk:ao:{x['plan']}") for x in plans], 3), [_back()]))
     elif sub == "aw" and len(parts) > 4:
         prov = "hetzner" if parts[2] == "h" else "ovh"
-        w = {"p": prov, "plan": parts[3], "loc": ":".join(parts[4:])}
-        items = stock.watch_list(CFG)
-        if any(stock.key(x) == stock.key(w) for x in items):
-            note = _('Этот тариф уже в списке')
-        elif len(items) >= STOCK_MAX:
-            note = _('В списке уже {n} тарифов — сначала уберите лишние', n=STOCK_MAX)
-        else:
-            S.set("stock_watch", items + [w])
-            stock_reschedule(app)
-            note = _('👁 Добавлено: {p} {plan} · {where}', p=stock.PROVIDERS[prov],
-                     plan=html.escape(stock.plan_name(prov, w["plan"])),
-                     where=html.escape(stock.loc_name(prov, w["loc"])))
-        errors = await asyncio.to_thread(stock_check, False)
-        await edit(update, stock_view(errors, note), stock_kb())
+        await stock_add(update, {"p": prov, "plan": parts[3], "loc": ":".join(parts[4:])}, app)
+    elif sub == "au" and len(parts) > 3:  # апгрейд: stk:au:ID сервера:тариф
+        try:
+            servers = await asyncio.to_thread(STOCK.hetzner_servers, CFG)
+        except billing.ApiError as e:
+            await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
+            return
+        srv = next((x for x in servers if str(x.get("id")) == parts[2]), None)
+        if srv is None:
+            await edit(update, stock_view(note=_('Сервер не найден в проекте Hetzner')), stock_kb())
+            return
+        await stock_add(update, {"p": "hetzner", "plan": parts[3], "loc": billing._location(srv) or "*",
+                                 "for": str(srv.get("name") or srv.get("id"))}, app)
     elif sub == "del":
         items = stock.watch_list(CFG)
-        btns = [Btn(f"🗑 {i}. {stock.plan_name(w['p'], w['plan'])} {w['loc'].upper()}", callback_data=f"stk:d:{i}")
+        btns = [Btn(f"🗑 {i}. " + (f"⬆️ {w['for']} → " if w.get("for") else "")
+                    + f"{stock.plan_name(w['p'], w['plan'])} {w['loc'].upper()}", callback_data=f"stk:d:{i}")
                 for i, w in enumerate(items, 1)]
         await edit(update, _('Что убрать из списка?'), kb(*rows_of(btns, 2), [_back()]))
     elif sub == "d" and len(parts) > 2:
@@ -470,6 +470,27 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         await edit(update, stock_view(), stock_kb())
 
 
+async def stock_add(update: Update, w: dict, app) -> None:
+    items = stock.watch_list(CFG)
+    prov = w["p"]
+    if any(stock.key(x) == stock.key(w) for x in items):
+        note = _('Этот тариф уже в списке')
+    elif len(items) >= STOCK_MAX:
+        note = _('В списке уже {n} тарифов — сначала уберите лишние', n=STOCK_MAX)
+    else:
+        S.set("stock_watch", items + [w])
+        stock_reschedule(app)
+        if w.get("for"):
+            note = _('👁 Слежу за апгрейдом: {srv} → {plan}', srv=html.escape(w["for"]),
+                     plan=html.escape(stock.plan_name(prov, w["plan"])))
+        else:
+            note = _('👁 Добавлено: {p} {plan} · {where}', p=stock.PROVIDERS[prov],
+                     plan=html.escape(stock.plan_name(prov, w["plan"])),
+                     where=html.escape(stock.loc_name(prov, w["loc"])))
+    errors = await asyncio.to_thread(stock_check, False)
+    await edit(update, stock_view(errors, note), stock_kb())
+
+
 async def stock_upgrade(update: Update, server_id: str) -> None:
     """Тарифы Hetzner, на которые можно сменить сервер проекта, и есть ли они сейчас в его локации."""
     try:
@@ -483,14 +504,13 @@ async def stock_upgrade(update: Update, server_id: str) -> None:
         return
     srv = next((x for x in servers if str(x.get("id")) == server_id), None)
     if srv is None and len(servers) > 1:
-        await edit(update, _('⬆️ Для какого сервера?'),
+        await edit(update, _('⬆️ Апгрейд какого сервера?'),
                    kb(*rows_of([Btn(str(x.get("name") or x.get("id")), callback_data=f"stk:up:{x.get('id')}")
                                 for x in servers], 2), [_back()]))
         return
     srv = srv or servers[0]
     opts = stock.upgrade_options(srv, types)
-    loc = billing._location(srv) or "*"
-    btns = [Btn(f"👁 {o['name'].upper()}", callback_data=f"stk:aw:h:{o['name']}:{loc}") for o in opts[:12]]
+    btns = [Btn(f"👁 {o['name'].upper()}", callback_data=f"stk:au:{srv.get('id')}:{o['name']}") for o in opts[:12]]
     await edit(update, stock.upgrade_text(srv, opts), kb(*rows_of(btns, 4), [_back()]))
 
 

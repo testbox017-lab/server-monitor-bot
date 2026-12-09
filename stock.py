@@ -1,7 +1,8 @@
 """Наличие тарифов у хостингов: можно ли сейчас заказать тариф в локации (кнопка «📦 Наличие тарифов», /stock).
 
 Список наблюдения (`stock_watch` в settings.json, меняется из Telegram) — записи {"p": "hetzner"|"ovh",
-"plan": "cx33", "loc": "fsn1"|"*"}; "*" — любая локация. Раз в stock_interval_min минут бот проверяет список
+"plan": "cx33", "loc": "fsn1"|"*"}; "*" — любая локация. Две части: тарифы для нового сервера и тарифы, на которые
+можно перевести свой сервер Hetzner (апгрейд; у записи "for": имя сервера). Раз в stock_interval_min минут бот проверяет список
 и пишет, когда тариф появился в локации или пропал отовсюду, где за ним следят.
 
 Hetzner Cloud: GET /server_types — у каждого тарифа locations[] с полем available («ресурсы сейчас есть»,
@@ -57,12 +58,15 @@ def watch_list(cfg: dict) -> list[dict]:
     out = []
     for w in cfg.get("stock_watch") or []:
         if isinstance(w, dict) and w.get("p") in PROVIDERS and w.get("plan"):
-            out.append({"p": w["p"], "plan": str(w["plan"]), "loc": str(w.get("loc") or "*")})
+            x = {"p": w["p"], "plan": str(w["plan"]), "loc": str(w.get("loc") or "*")}
+            if w.get("for"):
+                x["for"] = str(w["for"])
+            out.append(x)
     return out
 
 
 def key(w: dict) -> str:
-    return f"{w['p']}|{w['plan']}|{w['loc']}"
+    return f"{w['p']}|{w['plan']}|{w['loc']}" + (f"|{w['for']}" if w.get("for") else "")
 
 
 def ovh_endpoint(cfg: dict) -> tuple[str, str]:
@@ -205,13 +209,20 @@ def changes(cfg: dict, old: dict, new: dict) -> list[str]:
         was, now = set(old[k] or []), set(new[k] or [])
         name, prov = html.escape(plan_name(w["p"], w["plan"])), PROVIDERS[w["p"]]
         gained = sorted(now - was)
-        if gained:
+        if gained and w.get("for"):
+            out.append(_('⬆️ <b>{p}</b>: сервер {srv} можно перевести на тариф {plan} — ресурсы в {locs} появились',
+                         p=prov, srv=html.escape(w["for"]), plan=name,
+                         locs=html.escape(", ".join(loc_name(w["p"], x) for x in gained))))
+        elif gained:
             out.append(_('🟢 <b>{p}</b>: тариф {plan} можно заказать — {locs}', p=prov, plan=name,
                          locs=html.escape(", ".join(loc_name(w["p"], x) for x in gained))))
         elif was and not now:
             where = loc_name(w["p"], w["loc"])
             if new[k] is None:
                 out.append(_('🔴 <b>{p}</b>: тариф {plan} пропал из каталога', p=prov, plan=name))
+            elif w.get("for"):
+                out.append(_('🔴 <b>{p}</b>: перейти на {plan} на сервере {srv} снова нельзя — ресурсы в {where} '
+                             'закончились', p=prov, plan=name, srv=html.escape(w["for"]), where=html.escape(where)))
             else:
                 out.append(_('🔴 <b>{p}</b>: тариф {plan} закончился ({where})', p=prov, plan=name,
                              where=html.escape(where)))
@@ -238,11 +249,19 @@ def view_text(cfg: dict, state: dict, errors: list[str], checked_at: str | None)
     lines = [_('📦 <b>Наличие тарифов</b>'),
              _('Бот проверяет список раз в {n} мин и пишет, когда тариф появился или закончился.',
                n=interval_min(cfg)), ""]
-    items = watch_list(cfg)
-    if not items:
-        lines.append(_('Список пуст. Добавьте тариф кнопкой ниже: сначала хостинг, потом тариф и локация.'))
-    for i, w in enumerate(items, 1):
+    items = list(enumerate(watch_list(cfg), 1))
+    new = [(i, w) for i, w in items if not w.get("for")]
+    up = [(i, w) for i, w in items if w.get("for")]
+    lines.append(_('🆕 <b>Для нового сервера</b> — тариф можно заказать в локации:'))
+    if not new:
+        lines.append(_('пока ничего — кнопка «🆕 Новый сервер»'))
+    for i, w in new:
         lines.append(f"{i}. " + status_line(w, state.get(key(w), "?")))
+    lines += ["", _('⬆️ <b>Апгрейд текущего сервера</b> — можно перейти на тариф, не меняя локацию:')]
+    if not up:
+        lines.append(_('пока ничего — кнопка «⬆️ Апгрейд текущего»'))
+    for i, w in up:
+        lines.append(f"{i}. " + html.escape(w["for"]) + " → " + status_line(w, state.get(key(w), "?")))
     for e in errors:
         lines.append(_('⚠️ {e}', e=html.escape(e)))
     if checked_at:
@@ -284,7 +303,7 @@ def upgrade_options(server: dict, types: list[dict]) -> list[dict]:
 def upgrade_text(server: dict, opts: list[dict], currency: str = "EUR") -> str:
     cur = server.get("server_type") or {}
     loc = billing._location(server) or "?"
-    lines = [_('⬆️ <b>Смена тарифа · {name}</b>', name=html.escape(server.get("name") or "?")),
+    lines = [_('⬆️ <b>Апгрейд текущего сервера · {name}</b>', name=html.escape(server.get("name") or "?")),
              _('Сейчас: {t} ({c} vCPU, {m:g} ГБ RAM, {d} ГБ диск), {loc}', t=html.escape(str(cur.get("name") or "?").upper()),
                c=cur.get("cores") or "?", m=num(cur.get("memory")), d=cur.get("disk") or "?",
                loc=html.escape(loc_name("hetzner", loc))), ""]
@@ -294,6 +313,7 @@ def upgrade_text(server: dict, opts: list[dict], currency: str = "EUR") -> str:
         lines.append(_('{mark} {t} — {c} vCPU, {m:g} ГБ RAM, {d} ГБ диск, {price} в месяц',
                        mark="✅" if o["available"] else "❌", t=html.escape(o["name"].upper()), c=o["cores"],
                        m=num(o["memory"]), d=o["disk"], price=billing.money(o["price"], currency)))
-    lines += ["", _('✅ — можно перейти сейчас, ❌ — в этой локации нет ресурсов. Кнопка «👁» добавит тариф в '
-                    'список наблюдения: бот напишет, когда он появится. Сам тариф бот не меняет.')]
+    lines += ["", _('✅ — можно перейти сейчас, ❌ — в этой локации нет ресурсов. Нажмите тариф, чтобы следить: '
+                    'бот напишет, когда на него можно будет перейти. Сам тариф бот не меняет — переход делается в '
+                    'Hetzner Console (Rescale).')]
     return "\n".join(lines)

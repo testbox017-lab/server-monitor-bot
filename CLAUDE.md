@@ -28,7 +28,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 с откатом). Один бот следит и за **вторым сервером** через ограниченного SSH-агента.
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
-`/status /procs /mem /services /servers /alerts /incidents /report /billing /settings /logs /chart /probe /backup /net /updates
+`/status /procs /mem /services /servers /alerts /incidents /report /billing /settings /logs /chart /probe /backup /net /speed /updates
 /ban /actions /mute /unmute /maint /lang /name`.
 
 ## Инфраструктура (без адресов)
@@ -95,6 +95,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
 | `smart.py` | Аномалии «необычно для этого часа», прогноз роста RAM и заполнения диска |
 | `network.py` | `/net`: скорость интерфейсов, трафик, соединения, io-top |
+| `speedtest.py` | Тест скорости до speed.cloudflare.com (`measure_speed`, копия в агенте — тест сравнивает исходники), `run`, текст |
 | `i18n.py`, `locales.py` | Язык: `_()`/`N_()`, переводы UK/EN по русскому ключу |
 | `deploy/monitor-bot-action` | **Root-помощник** (stdlib, `python3 -I`): проверяет каждый аргумент; команды перечислены в его docstring |
 | `deploy/monitor-agent` | **Агент второго сервера** (stdlib, root): `status`, действия, `pull-stream` |
@@ -113,7 +114,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 331 тест, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 381 тест, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -284,6 +285,12 @@ python -m unittest discover tests      # сейчас 331 тест, ~2 мин н
   — как у своих контейнеров. Нужно для alerts_bot на OVH: его HEALTHCHECK (`python -m bot.selfcheck`) пишет, что
   сломалось (завис цикл, тревоги не опрашиваются, запасной источник, не грузится график). Без агента v9 алерт
   приходит без причины. **Агент ставится вручную на OVH.**
+
+- 2026-12-09 — тест скорости: кнопка «🚀 Тест скорости» в карточках (`speed`, `rs:ИМЯ:speed`) и `/speed [сервер]`.
+  Пинг (медиана 8 запросов нулевой длины минус `cfReqDur`), загрузка и отдача — 4 соединения, до 100 МБ вниз и
+  40 МБ вверх, по 10 с на часть; `cf-ray` даёт точку Cloudflare. Свой сервер меряет сам бот (помощник не нужен),
+  другой — агент v10 `speedtest` (замок `/run/monitor-agent-speedtest.lock`, «busy»). `measure_speed` в
+  `speedtest.py` и в агенте должны совпадать слово в слово. **Агент ставится вручную на OVH и Contabo.**
 
 ## Что осталось
 

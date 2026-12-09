@@ -53,7 +53,7 @@ from report_menu import (  # noqa: F401
     report_live, report_sched_view, send_report, set_report_time, take_time_input, today_local)
 from commands import (  # noqa: F401
     MAX_MUTE_SEC, cmd_actions, cmd_alerts, cmd_chart, cmd_incidents, cmd_logs, cmd_maint, cmd_mem, cmd_mute,
-    cmd_probe, cmd_procs, cmd_servers, cmd_services, cmd_start, cmd_status, cmd_unmute, cmd_updates, inc_kb,
+    cmd_probe, cmd_procs, cmd_servers, cmd_services, cmd_speed, cmd_start, cmd_status, cmd_unmute, cmd_updates, inc_kb,
     maint_end_text, parse_duration, send_procs, set_maint, set_mute, status_text)
 from jobs import (  # noqa: F401
     autoban_line, autoban_step, backup_job, ban_log, monitor_job, reschedule, run_autoban, run_verify,
@@ -108,7 +108,7 @@ def build_app() -> Application:
     for name, fn in [("start", cmd_start), ("help", cmd_start), ("menu", cmd_start), ("status", cmd_status),
                      ("procs", cmd_procs), ("mem", cmd_mem), ("services", cmd_services), ("servers", cmd_servers),
                      ("alerts", cmd_alerts), ("settings", cmd_settings), ("mute", cmd_mute), ("logs", cmd_logs), ("chart", cmd_chart), ("actions", cmd_actions),
-                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("hosting", cmd_news), ("net", cmd_net), ("ban", cmd_ban),
+                     ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("hosting", cmd_news), ("net", cmd_net), ("speed", cmd_speed), ("ban", cmd_ban),
                      ("unmute", cmd_unmute), ("maint", cmd_maint), ("lang", cmd_lang), ("name", cmd_name)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))

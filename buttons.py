@@ -33,7 +33,7 @@ from settings_menu import (
     LATEST, add_view, backup_view, check_updates, docker_view, interval_view, lang_view, name_view, pkg_view,
     probe_id, probes_view, quiet_view, remind_view, run_probes_now, security_view, send_backups, send_file,
     set_language, settings_kb, smart_view, summary_view, thresholds_view, update_view, watch_view)
-from remote_menu import handle_remote, rask, rback
+from remote_menu import handle_remote, rask, rback, send_speed
 from report_menu import (
     WAIT_TIME, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report, news_kb, news_text,
     take_time_input)
@@ -79,6 +79,14 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await send(update, text, status_kb())
             else:
                 await edit(update, text, status_kb())
+        elif cmd == "speed" or (cmd == "rs" and len(parts) > 2 and parts[2] == "speed"):
+            name = parts[1] if cmd == "rs" else ""
+            if name and remote.server(name, CFG) is None:
+                note = _('Сервера {name} нет в remote_servers', name=name)
+            else:
+                await q.answer(_('Меряю скорость…'))  # тест идёт ~30 с, кнопку отпускаем сразу
+                answered = True
+                await send_speed(update, name)
         elif cmd == "rs":
             note = await handle_remote(update, parts)
         elif cmd == "bill":

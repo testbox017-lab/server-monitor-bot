@@ -19,7 +19,7 @@ from views import (
     actions_entry, actions_menu, actions_on, alerts_kb, alerts_text, banned_ips, is_service_log, log_names,
     logs_btn, logs_kb, main_kb, procs_kb, send_chart, servers_view, services_kb, split_server, status_kb)
 from settings_menu import PROBES_HELP, pkg_view, probes_view, run_probes_now
-from remote_menu import rcard_kb, rlogs_command, rmenu, rprocs_kb, rsvcs_kb, rupd_view
+from remote_menu import rcard_kb, rlogs_command, rmenu, rprocs_kb, rsvcs_kb, rupd_view, send_speed
 
 # ---------- Команды и кнопки клавиатуры ----------
 
@@ -152,6 +152,14 @@ async def cmd_updates(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await send(update, *(await asyncio.to_thread(rupd_view, name)))
     else:
         await send(update, *(await asyncio.to_thread(pkg_view)))
+
+
+async def cmd_speed(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/speed [сервер] — тест скорости: пинг, загрузка и отдача до speed.cloudflare.com."""
+    if not allowed(update):
+        return
+    name, _rest = split_server(ctx.args)
+    await send_speed(update, name or "")
 
 
 async def cmd_probe(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

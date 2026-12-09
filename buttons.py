@@ -81,12 +81,15 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await edit(update, text, status_kb())
         elif cmd == "speed" or (cmd == "rs" and len(parts) > 2 and parts[2] == "speed"):
             name = parts[1] if cmd == "rs" else ""
+            rest = parts[3:] if cmd == "rs" else parts[1:]
+            idx = int(rest[0]) if rest and rest[0].isdigit() else None
             if name and remote.server(name, CFG) is None:
                 note = _('Сервера {name} нет в remote_servers', name=name)
             else:
-                await q.answer(_('Меряю скорость…'))  # тест идёт ~30 с, кнопку отпускаем сразу
-                answered = True
-                await send_speed(update, name)
+                if idx is not None:
+                    await q.answer(_('Меряю скорость…'))  # тест идёт ~30 с, кнопку отпускаем сразу
+                    answered = True
+                await send_speed(update, name, idx)
         elif cmd == "rs":
             note = await handle_remote(update, parts)
         elif cmd == "bill":

@@ -84,6 +84,14 @@ remote_servers: []
 # Новости со страниц статуса хостингов (сбои, плановые работы): новая запись или её обновление приходят в Telegram.
 # match — необязательный фильтр: слова ищутся целиком без учёта регистра; список слов = хоть одно из них,
 # список групп [[…], […]] = из каждой группы хоть одно. При первом опросе старые записи не присылаются.
+# Цели теста скорости («🚀 Тест скорости», /speed) после Cloudflare. Без этого ключа — тестовые файлы Hetzner
+# (FSN, NBG, HEL) и OVH. Только https; файл лучше от 100 МБ, бот берёт не больше 100 МБ за тест.
+# speed_targets:
+#   - name: Hetzner FSN
+#     url: https://fsn1-speed.hetzner.com/100MB.bin
+#   - name: OVH
+#     url: https://proof.ovh.net/files/100Mb.dat
+
 # status_feeds:
 #   - name: Contabo
 #     url: https://contabo-status.com/rss

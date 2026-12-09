@@ -1,7 +1,9 @@
-"""Тест скорости сервера: пинг, загрузка и отдача до speed.cloudflare.com (только стандартная библиотека).
+"""Тест скорости сервера: пинг, загрузка и отдача (только стандартная библиотека).
 
-Функция measure_speed слово в слово скопирована в deploy/monitor-agent (агент другого сервера — один файл
-без зависимостей); тест сравнивает их исходники, поэтому менять обе копии вместе.
+Цель — speed.cloudflare.com (пинг, загрузка и отдача) или https-адрес большого тестового файла
+(пинг и загрузка; отдачу такие сайты не принимают). Список целей — speed_targets в config.yaml.
+Функции parse_url и measure_speed слово в слово скопированы в deploy/monitor-agent (агент другого сервера —
+один файл без зависимостей); тест сравнивает их исходники, поэтому менять обе копии вместе.
 Трафик за тест: не больше 100 МБ загрузки и 40 МБ отдачи; на медленном канале каждая часть
 останавливается через 10 секунд.
 """
@@ -9,68 +11,74 @@ from __future__ import annotations
 
 import http.client
 import os
+import re
+import socket
 import threading
 import time
 
 SPEED_HOST = "speed.cloudflare.com"
+URL_RE = re.compile(r"^https://([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(/[A-Za-z0-9._~/%+=&?-]{0,300})?$")
+DEFAULT_TARGETS = [  # цели после Cloudflare, если в config.yaml нет своего speed_targets
+    {"name": "Hetzner FSN", "url": "https://fsn1-speed.hetzner.com/100MB.bin"},
+    {"name": "Hetzner NBG", "url": "https://nbg1-speed.hetzner.com/100MB.bin"},
+    {"name": "Hetzner HEL", "url": "https://hel1-speed.hetzner.com/100MB.bin"},
+    {"name": "OVH", "url": "https://proof.ovh.net/files/100Mb.dat"},
+]
 
 
-def measure_speed(host: str = SPEED_HOST, down_total: int = 100_000_000, up_total: int = 40_000_000,
-                  chunk: int = 10_000_000, streams: int = 4, max_s: float = 10.0, pings: int = 8,
-                  conn=None, clock=time.monotonic) -> dict:
-    """{"ping_ms", "jitter_ms", "down_bps", "up_bps", "down_bytes", "up_bytes", "colo"} или {"error": …}.
+def parse_url(url: str) -> tuple[str, int, str] | None:
+    """(хост, порт, путь) из https-адреса цели; None — адрес не подходит (только https, без пробелов и кавычек)."""
+    m = URL_RE.match(url or "")
+    if not m or ".." in m.group(1) or (m.group(2) and not 0 < int(m.group(2)) < 65536):
+        return None
+    return m.group(1), int(m.group(2) or 443), m.group(3) or "/"
 
-    Пинг — время запроса нулевой длины по уже открытому соединению (без времени обработки на стороне
-    Cloudflare из Server-Timing), медиана из pings. Загрузка и отдача — streams параллельных соединений,
-    каждое повторяет запросы по chunk байт, пока вместе не наберут down_total/up_total или не пройдёт max_s;
-    скорость = байты / время от общего старта до конца последнего соединения (TLS-рукопожатие не в счёт).
-    conn — фабрика соединений (для тестов), по умолчанию HTTPSConnection."""
-    conn = conn or (lambda: http.client.HTTPSConnection(host, timeout=30))
+
+def measure_speed(url: str | None = None, down_total: int = 100_000_000, up_total: int = 40_000_000,
+                  chunk: int = 10_000_000, streams: int = 4, max_s: float = 10.0, pings: int = 7,
+                  conn=None, tcp=None, clock=time.monotonic) -> dict:
+    """{"host", "ping_ms", "jitter_ms", "down_bps", "up_bps", "down_bytes", "up_bytes", "colo"} или {"error": …}.
+
+    url None — speed.cloudflare.com: загрузка /__down, отдача /__up, точка Cloudflare из cf-ray. Иначе url —
+    https-адрес тестового файла: только загрузка (up_bps None). Пинг — медиана времени TCP-соединения (pings
+    раз, это одно касание туда-обратно, как у ping). Загрузка и отдача — streams параллельных соединений,
+    которые вместе берут не больше down_total/up_total байт и не дольше max_s; скорость = байты / время от
+    общего старта до конца последнего соединения (TLS-рукопожатие не в счёт).
+    conn(host, port) и tcp(host, port) — для тестов; по умолчанию HTTPSConnection и socket.create_connection."""
+    if url is None:
+        host, port, path = SPEED_HOST, 443, None
+    else:
+        parsed = parse_url(url)
+        if parsed is None:
+            return {"error": "bad url", "host": str(url)[:100]}
+        host, port, path = parsed
+    conn = conn or (lambda h, p: http.client.HTTPSConnection(h, p, timeout=30))
+    tcp = tcp or (lambda h, p: socket.create_connection((h, p), timeout=10).close())
     hdrs = {"User-Agent": "monitor-bot-speedtest"}
-
-    def server_ms(resp) -> float:
-        for part in (resp.getheader("Server-Timing") or "").split(","):
-            name, _sep, rest = part.strip().partition(";")
-            if name == "cfReqDur" and "dur=" in rest:
-                try:
-                    return float(rest.split("dur=", 1)[1].split(";")[0])
-                except ValueError:
-                    return 0.0
-        return 0.0
-
-    def drain(resp) -> int:
-        n = 0
-        while True:
-            b = resp.read(1 << 18)
-            if not b:
-                return n
-            n += len(b)
-
-    res = {"host": host}
-    rtts, colo, c = [], None, None
+    res = {"host": host, "colo": None}
+    rtts = []
     try:
-        c = conn()
-        for _i in range(pings + 1):  # первый запрос открывает соединение — не считается
+        for _i in range(pings):
             t = clock()
-            c.request("GET", "/__down?bytes=0", headers=hdrs)
-            r = c.getresponse()
-            drain(r)
-            dt = (clock() - t) * 1000
+            tcp(host, port)
+            rtts.append((clock() - t) * 1000)
+        if path is None:  # точка Cloudflare и что сервис отвечает
+            c = conn(host, port)
+            try:
+                c.request("GET", "/__down?bytes=0", headers=hdrs)
+                r = c.getresponse()
+                r.read()
+            finally:
+                c.close()
             if r.status != 200:
                 return {"error": f"HTTP {r.status}", "host": host}
             ray = r.getheader("cf-ray") or ""
-            colo = colo or (ray.rsplit("-", 1)[1] if "-" in ray else None)
-            if _i:
-                rtts.append(max(0.0, dt - server_ms(r)))
+            res["colo"] = ray.rsplit("-", 1)[1] if "-" in ray else None
     except (OSError, http.client.HTTPException) as e:
         return {"error": str(e) or type(e).__name__, "host": host}
-    finally:
-        if c is not None:
-            c.close()
     rtts.sort()
     res["ping_ms"] = round(rtts[len(rtts) // 2], 1)
     res["jitter_ms"] = round(sum(abs(a - b) for a, b in zip(rtts, rtts[1:])) / max(1, len(rtts) - 1), 1)
-    res["colo"] = colo
     body = os.urandom(1 << 20) * (chunk // (1 << 20) + 1)   # случайные байты: не сжимаются по пути
 
     def run(kind: str, total: int) -> tuple[int, float, str | None]:
@@ -79,7 +87,7 @@ def measure_speed(host: str = SPEED_HOST, down_total: int = 100_000_000, up_tota
         conns = []
         for _i in range(streams):  # соединения открываются до старта, рукопожатие не входит во время
             try:
-                cc = conn()
+                cc = conn(host, port)
                 cc.connect()
                 conns.append(cc)
             except (OSError, http.client.HTTPException) as e:
@@ -88,30 +96,50 @@ def measure_speed(host: str = SPEED_HOST, down_total: int = 100_000_000, up_tota
             return 0, 0.0, state["err"]
         start = threading.Barrier(len(conns), action=lambda: state.__setitem__("t0", clock()))
 
+        def take(n: int) -> int:
+            """Сколько байт ещё можно взять (0 — хватит: набрали total или вышло время)."""
+            with lock:
+                n = min(n, state["left"])
+                if n <= 0 or clock() - state["t0"] >= max_s:
+                    return 0
+                state["left"] -= n
+                return n
+
+        def done(n: int) -> None:
+            with lock:
+                state["bytes"] += n
+                state["end"] = max(state["end"], clock())
+
         def worker(cc) -> None:
             try:
                 start.wait()
                 while True:
-                    with lock:
-                        n = min(chunk, state["left"])
-                        if n <= 0 or clock() - state["t0"] >= max_s:
+                    if kind == "up":
+                        n = take(chunk)
+                        if not n:
                             return
-                        state["left"] -= n
-                    if kind == "down":
-                        cc.request("GET", f"/__down?bytes={n}", headers=hdrs)
-                        r = cc.getresponse()
-                        got = drain(r)
-                    else:
                         cc.request("POST", f"/__up?bytes={n}", body=body[:n],
                                    headers={**hdrs, "Content-Type": "application/octet-stream"})
                         r = cc.getresponse()
-                        drain(r)
-                        got = n
+                        r.read()
+                        if r.status != 200:
+                            raise http.client.HTTPException(f"HTTP {r.status}")
+                        done(n)
+                        continue
+                    cc.request("GET", path or f"/__down?bytes={chunk}", headers=hdrs)
+                    r = cc.getresponse()
                     if r.status != 200:
                         raise http.client.HTTPException(f"HTTP {r.status}")
-                    with lock:
-                        state["bytes"] += got
-                        state["end"] = max(state["end"], clock())
+                    while True:
+                        n = take(1 << 18)
+                        if not n:
+                            return  # недочитанный ответ: соединение просто закрывается
+                        b = r.read(n)
+                        done(len(b))
+                        if len(b) < n:
+                            with lock:
+                                state["left"] += n - len(b)
+                            break  # файл кончился — следующий запрос
             except (OSError, http.client.HTTPException, threading.BrokenBarrierError) as e:
                 with lock:
                     state["err"] = state["err"] or (str(e) or type(e).__name__)
@@ -126,8 +154,8 @@ def measure_speed(host: str = SPEED_HOST, down_total: int = 100_000_000, up_tota
         secs = state["end"] - state["t0"] if state["end"] else 0.0
         return state["bytes"], secs, state["err"]
 
-    for kind, total in (("down", down_total), ("up", up_total)):
-        n, secs, err = run(kind, total)
+    for kind, total in (("down", down_total), ("up", up_total if path is None else 0)):
+        n, secs, err = run(kind, total) if total else (0, 0.0, None)
         res[f"{kind}_bytes"] = n
         res[f"{kind}_bps"] = round(n * 8 / secs) if n and secs > 0 else None
         if err and not n:
@@ -135,10 +163,23 @@ def measure_speed(host: str = SPEED_HOST, down_total: int = 100_000_000, up_tota
     return res
 
 
-# ---------- Для бота: запуск на своём или другом сервере и текст результата ----------
+
+# ---------- Для бота: цели, запуск на своём или другом сервере и текст результата ----------
 
 RUNNING: set[str] = set()   # имена серверов, где тест идёт сейчас ("" — свой)
 _RUN_LOCK = threading.Lock()
+
+
+def targets(cfg: dict) -> list[dict]:
+    """Цели по порядку кнопок: 0 — Cloudflare (url None), дальше speed_targets из config.yaml или DEFAULT_TARGETS.
+    Записи с неверным адресом пропускаются."""
+    own = cfg.get("speed_targets")
+    lst = own if isinstance(own, list) else DEFAULT_TARGETS
+    out = [{"name": "Cloudflare", "url": None}]
+    for t in lst:
+        if isinstance(t, dict) and parse_url(str(t.get("url") or "")):
+            out.append({"name": str(t.get("name") or parse_url(t["url"])[0])[:30], "url": str(t["url"])})
+    return out
 
 
 def mbit(bps) -> str:
@@ -149,7 +190,7 @@ def mbit(bps) -> str:
     return _('{v} Мбит/с', v=f"{v:.0f}" if v >= 100 else f"{v:.1f}")
 
 
-def run(name: str = "") -> tuple[dict | None, str]:
+def run(name: str = "", url: str | None = None) -> tuple[dict | None, str]:
     """Тест на своём сервере ("") или через агента другого: (результат, ошибка). Блокирующая, ~30 с."""
     import json
 
@@ -161,12 +202,14 @@ def run(name: str = "") -> tuple[dict | None, str]:
         RUNNING.add(name)
     try:
         if not name:
-            res = measure_speed()
+            res = measure_speed(url)
         else:
             srv = remote.server(name)
             if srv is None:
                 return None, _('Сервера {name} нет в remote_servers', name=name)
-            ok, out = remote.run_agent(srv, ["speedtest"], timeout=150)
+            if url is not None and parse_url(url) is None:
+                return None, _('неверная цель: {target}', target=url)
+            ok, out = remote.run_agent(srv, ["speedtest"] + ([url] if url else []), timeout=150)
             if not ok:
                 return None, _('тест уже идёт, подождите') if out == "busy" else remote.agent_error(out)
             try:
@@ -181,13 +224,15 @@ def run(name: str = "") -> tuple[dict | None, str]:
             RUNNING.discard(name)
 
 
-def result_text(title: str, res: dict | None, err: str = "") -> str:
+def result_text(title: str, res: dict | None, err: str = "", target: str = "") -> str:
     """Сообщение с результатом теста (HTML)."""
     import html
 
     import checks
     from i18n import _
     head = _('🚀 <b>Скорость · {name}</b>', name=html.escape(title))
+    if target:
+        head += f" → {html.escape(target)}"
     if res is None:
         return head + "\n❌ " + html.escape(err)
     where = res.get("host") or SPEED_HOST
@@ -195,11 +240,16 @@ def result_text(title: str, res: dict | None, err: str = "") -> str:
         where += f" ({res['colo']})"
     lines = [head, _('До {where}', where=html.escape(where)),
              _('📶 Пинг: {ping} мс (разброс {jit} мс)', ping=res.get("ping_ms"), jit=res.get("jitter_ms"))]
-    for kind, label in (("down", _('⬇️ Загрузка')), ("up", _('⬆️ Отдача'))):
+    kinds = [("down", _('⬇️ Загрузка'))]
+    if res.get("up_bps") or res.get("up_bytes") or res.get("up_error"):
+        kinds.append(("up", _('⬆️ Отдача')))
+    for kind, label in kinds:
         val = mbit(res.get(f"{kind}_bps"))
         if res.get(f"{kind}_error"):
             val += " ❌ " + html.escape(str(res[f"{kind}_error"])[:100])
         lines.append(f"{label}: {val}")
+    if len(kinds) == 1:
+        lines.append(_('⬆️ Отдачу меряет только Cloudflare'))
     used = (res.get("down_bytes") or 0) + (res.get("up_bytes") or 0)
     lines.append(_('Трафик теста: {size}', size=checks.fmt_bytes(used)))
     return "\n".join(lines)

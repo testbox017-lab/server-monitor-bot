@@ -27,16 +27,38 @@ def rcard_kb(name: str) -> InlineKeyboardMarkup:
                if b],
               [b for b in [all_servers_btn()] if b])
 
-async def send_speed(update: Update, name: str = "") -> None:
-    """Тест скорости на своём ("") или другом сервере: сообщение «⏳ меряю», через ~30 с — результат в нём же."""
+def speed_choice(name: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    """Выбор цели теста скорости: Cloudflare и тестовые файлы из speed_targets."""
+    p = f"rs:{name}:speed" if name else "speed"
+    btns = [rbtn(("☁️ " if t["url"] is None else "📦 ") + t["name"], f"{p}:{i}")
+            for i, t in enumerate(speedtest.targets(CFG))]
+    text = (_('🚀 <b>Тест скорости · {name}</b>', name=html.escape(name or host())) + "\n"
+            + _('До чего мерить? Cloudflare меряет пинг, загрузку и отдачу, остальные — пинг и загрузку '
+                'тестового файла. Около 30 секунд и до 140 МБ трафика.\n'
+                'Свой список — <code>speed_targets</code> в config.yaml.'))
+    return text, InlineKeyboardMarkup(rows_of(btns, 2))
+
+
+async def send_speed(update: Update, name: str = "", idx: int | None = None) -> None:
+    """Тест скорости на своём ("") или другом сервере. Без idx — выбор цели; с idx — сообщение «⏳ меряю»,
+    через ~30 с результат в нём же."""
+    if idx is None:
+        await send(update, *speed_choice(name))
+        return
+    lst = speedtest.targets(CFG)
+    if not 0 <= idx < len(lst):
+        await send(update, *speed_choice(name))
+        return
+    t = lst[idx]
     title = name or host()
-    data = f"rs:{name}:speed" if name else "speed"
+    data = f"rs:{name}:speed:{idx}" if name else f"speed:{idx}"
     msg = await update.effective_message.reply_text(
-        _('🚀 Меряю скорость на {name}… Это около 30 секунд и до 140 МБ трафика.', name=html.escape(title)),
-        parse_mode=ParseMode.HTML)
-    res, err = await asyncio.to_thread(speedtest.run, name)
-    await msg.edit_text(speedtest.result_text(title, res, err), parse_mode=ParseMode.HTML,
-                        reply_markup=kb([rbtn(_('🔄 Ещё раз'), data)]))
+        _('🚀 Меряю скорость на {name} до {target}… Около 30 секунд.', name=html.escape(title),
+          target=html.escape(t["name"])), parse_mode=ParseMode.HTML)
+    res, err = await asyncio.to_thread(speedtest.run, name, t["url"])
+    await msg.edit_text(speedtest.result_text(title, res, err, t["name"]), parse_mode=ParseMode.HTML,
+                        reply_markup=kb([rbtn(_('🔄 Ещё раз'), data),
+                                         rbtn(_('🎯 Другая цель'), f"rs:{name}:speed" if name else "speed")]))
 
 
 def rback(name: str) -> Btn:

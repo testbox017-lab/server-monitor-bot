@@ -149,9 +149,11 @@ All of this is toggled in **Settings → 🛡 Security**.
 
 "🌐 Network and disk" or `/net`: receive/send rate per interface, traffic per day and week, top remote IPs by connection count, processes doing the most disk I/O, inode usage (alert above `thresholds.inode`, 90% by default).
 
-"🚀 Speed test" in a server card or `/speed` (`/speed ovh` for another server): ping, download and upload to
-`speed.cloudflare.com` over 4 parallel connections, at most 100 MB down and 40 MB up, each part capped at 10 s.
-The bot measures its own server itself; other servers run it in the agent (`speedtest`, agent v10).
+"🚀 Speed test" in a server card or `/speed` (`/speed ovh` for another server) first asks for a target:
+Cloudflare (`speed.cloudflare.com`: ping, download and upload) or a test file (Hetzner FSN/NBG/HEL and OVH by
+default: ping and download only; set your own list in `speed_targets`). Ping is the median TCP connect time.
+4 parallel connections, at most 100 MB down and 40 MB up, each part capped at 10 s. The bot measures its own
+server itself; other servers run it in the agent (`speedtest [URL]`: Cloudflare from agent v10, other targets from v11).
 
 ## IP blocking
 

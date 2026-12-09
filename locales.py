@@ -1627,8 +1627,6 @@ UK = {
         "прогноз диска",
     "Меряю скорость…":
         "Вимірюю швидкість…",
-    "🚀 Меряю скорость на {name}… Это около 30 секунд и до 140 МБ трафика.":
-        "🚀 Вимірюю швидкість на {name}… Це близько 30 секунд і до 140 МБ трафіку.",
     "🚀 Тест скорости":
         "🚀 Тест швидкості",
     "🔄 Ещё раз":
@@ -1651,6 +1649,16 @@ UK = {
         "тест уже йде, зачекайте",
     "{host} не ответил: {err}":
         "{host} не відповів: {err}",
+    "До чего мерить? Cloudflare меряет пинг, загрузку и отдачу, остальные — пинг и загрузку тестового файла. Около 30 секунд и до 140 МБ трафика.\nСвой список — <code>speed_targets</code> в config.yaml.":
+        "До чого міряти? Cloudflare міряє пінг, завантаження і віддачу, решта — пінг і завантаження тестового файлу. Близько 30 секунд і до 140 МБ трафіку.\nСвій список — <code>speed_targets</code> у config.yaml.",
+    "🚀 <b>Тест скорости · {name}</b>":
+        "🚀 <b>Тест швидкості · {name}</b>",
+    "🚀 Меряю скорость на {name} до {target}… Около 30 секунд.":
+        "🚀 Вимірюю швидкість на {name} до {target}… Близько 30 секунд.",
+    "🎯 Другая цель":
+        "🎯 Інша ціль",
+    "⬆️ Отдачу меряет только Cloudflare":
+        "⬆️ Віддачу міряє лише Cloudflare",
 }
 
 EN = {
@@ -3277,8 +3285,6 @@ EN = {
         "disk forecast",
     "Меряю скорость…":
         "Measuring speed…",
-    "🚀 Меряю скорость на {name}… Это около 30 секунд и до 140 МБ трафика.":
-        "🚀 Measuring speed on {name}… This takes about 30 seconds and up to 140 MB of traffic.",
     "🚀 Тест скорости":
         "🚀 Speed test",
     "🔄 Ещё раз":
@@ -3301,4 +3307,14 @@ EN = {
         "a test is already running, please wait",
     "{host} не ответил: {err}":
         "{host} did not respond: {err}",
+    "До чего мерить? Cloudflare меряет пинг, загрузку и отдачу, остальные — пинг и загрузку тестового файла. Около 30 секунд и до 140 МБ трафика.\nСвой список — <code>speed_targets</code> в config.yaml.":
+        "Measure to what? Cloudflare measures ping, download and upload; the others measure ping and the download of a test file. About 30 seconds and up to 140 MB of traffic.\nYour own list: <code>speed_targets</code> in config.yaml.",
+    "🚀 <b>Тест скорости · {name}</b>":
+        "🚀 <b>Speed test · {name}</b>",
+    "🚀 Меряю скорость на {name} до {target}… Около 30 секунд.":
+        "🚀 Measuring speed on {name} to {target}… About 30 seconds.",
+    "🎯 Другая цель":
+        "🎯 Another target",
+    "⬆️ Отдачу меряет только Cloudflare":
+        "⬆️ Only Cloudflare measures upload",
 }

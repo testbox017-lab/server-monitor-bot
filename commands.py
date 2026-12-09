@@ -155,7 +155,7 @@ async def cmd_updates(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_speed(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """/speed [сервер] — тест скорости: пинг, загрузка и отдача до speed.cloudflare.com."""
+    """/speed [сервер] — тест скорости: выбор цели (Cloudflare или тестовый файл), затем пинг и скорость."""
     if not allowed(update):
         return
     name, _rest = split_server(ctx.args)

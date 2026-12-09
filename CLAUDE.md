@@ -95,7 +95,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
 | `smart.py` | Аномалии «необычно для этого часа», прогноз роста RAM и заполнения диска |
 | `network.py` | `/net`: скорость интерфейсов, трафик, соединения, io-top |
-| `speedtest.py` | Тест скорости до speed.cloudflare.com (`measure_speed`, копия в агенте — тест сравнивает исходники), `run`, текст |
+| `speedtest.py` | Тест скорости: цели (`targets`, `speed_targets`), `parse_url` и `measure_speed` (копии в агенте — тест сравнивает исходники), `run`, текст |
 | `i18n.py`, `locales.py` | Язык: `_()`/`N_()`, переводы UK/EN по русскому ключу |
 | `deploy/monitor-bot-action` | **Root-помощник** (stdlib, `python3 -I`): проверяет каждый аргумент; команды перечислены в его docstring |
 | `deploy/monitor-agent` | **Агент второго сервера** (stdlib, root): `status`, действия, `pull-stream` |
@@ -114,7 +114,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 381 тест, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 386 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -291,6 +291,11 @@ python -m unittest discover tests      # сейчас 381 тест, ~2 мин н
   40 МБ вверх, по 10 с на часть; `cf-ray` даёт точку Cloudflare. Свой сервер меряет сам бот (помощник не нужен),
   другой — агент v10 `speedtest` (замок `/run/monitor-agent-speedtest.lock`, «busy»). `measure_speed` в
   `speedtest.py` и в агенте должны совпадать слово в слово. **Агент ставится вручную на OVH и Contabo.**
+  Агент v10 поставлен на OVH и Contabo 2026-12-09 (копии `monitor-agent.bak-speed-20261209-*`).
+- 2026-12-09 — выбор цели теста скорости: кнопка сначала показывает цели (`speed_choice`, `speed:N`, `rs:ИМЯ:speed:N`):
+  0 — Cloudflare, дальше `speed_targets` из config.yaml или `DEFAULT_TARGETS` (файлы Hetzner FSN/NBG/HEL, OVH;
+  только https, `parse_url`). У файла — пинг и загрузка, отдачи нет. Пинг теперь — медиана времени TCP-соединения
+  (раньше HTTP-запрос, завышал). Агент v11: `speedtest URL`. **Агент ставится вручную на OVH и Contabo.**
 
 ## Что осталось
 

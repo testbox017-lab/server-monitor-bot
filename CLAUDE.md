@@ -115,7 +115,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 394 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 396 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):

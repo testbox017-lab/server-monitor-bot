@@ -84,6 +84,10 @@ class StockTest(unittest.TestCase):
         self.assertIn("ovhSubsidiary=CA", ovh_url)
         self.assertIn("planCode=vps-2027-model1", ovh_url)
         self.assertEqual(stock.ovh_endpoint({"stock_ovh_subsidiary": "gb"})[1], "GB")
+        # Британский каталог — с европейского API, даже если ключи канадские
+        self.assertEqual(stock.ovh_endpoint({**CFG, "stock_ovh_subsidiary": "GB"}),
+                         ("https://eu.api.ovh.com/1.0", "GB"))
+        self.assertEqual(stock.ovh_endpoint(CFG), ("https://ca.api.ovh.com/1.0", "CA"))
 
     def test_check_errors_and_missing(self):
         self.http.routes["/server_types"] = billing.ApiError("нет связи")

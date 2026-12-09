@@ -120,7 +120,7 @@ The list is checked every 20 minutes (`stock_interval_min`, at least 10). Silent
 
 - **Hetzner**: Cloud API (`/server_types`, `locations[].available`), the same read-only token as for billing.
 - **OVH**: the public order API (`/vps/order/rule/datacenter`, `linuxStatus`), no keys needed. The catalog country
-  follows `billing.ovh.endpoint` (CA for `ovh-ca`); set another with `stock_ovh_subsidiary: GB`.
+  follows `billing.ovh.endpoint` (CA for `ovh-ca`); pick another with the "🌍 OVH catalog" button when choosing an OVH plan (or `stock_ovh_subsidiary: GB`).
 - **Contabo** has no availability API.
 
 ## Hosting status news

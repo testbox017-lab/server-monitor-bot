@@ -465,7 +465,17 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
                      where=html.escape(stock.loc_name(gone["p"], gone["loc"])))
         await edit(update, stock_view(note=note), stock_kb())
     elif sub == "up":
-        await stock_upgrade(update, parts[2] if len(parts) > 2 else "")
+        await stock_upgrade(update, parts[2:])
+    elif sub == "auo" and len(parts) > 3:  # апгрейд VPS OVH: stk:auo:имя:тариф
+        try:
+            vps = next((x for x in await asyncio.to_thread(STOCK.ovh_vps, CFG) if x["name"] == parts[2]), None)
+        except billing.ApiError as e:
+            await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
+            return
+        if vps is None or not vps.get("dc"):
+            await edit(update, stock_view(note=_('Сервер не найден в аккаунте OVH')), stock_kb())
+            return
+        await stock_add(update, {"p": "ovh", "plan": parts[3], "loc": vps["dc"], "for": vps["display"]}, app)
     else:
         await edit(update, stock_view(), stock_kb())
 
@@ -491,27 +501,78 @@ async def stock_add(update: Update, w: dict, app) -> None:
     await edit(update, stock_view(errors, note), stock_kb())
 
 
-async def stock_upgrade(update: Update, server_id: str) -> None:
-    """Тарифы Hetzner, на которые можно сменить сервер проекта, и есть ли они сейчас в его локации."""
+async def stock_upgrade(update: Update, which: list[str]) -> None:
+    """Апгрейд текущего сервера: выбор сервера (Hetzner и OVH), затем тарифы побольше и их наличие."""
+    which = which or []
+    if which[:1] == ["o"] and len(which) > 1:
+        return await stock_upgrade_ovh(update, ":".join(which[1:]))
+    hid = which[1] if which[:1] == ["h"] and len(which) > 1 else (which[0] if which and which[0] not in "ho" else "")
+    c = billing.configured(CFG)
+    servers, vps, errors = [], [], []
+    if c["hetzner"]:
+        try:
+            servers = await asyncio.to_thread(STOCK.hetzner_servers, CFG)
+        except billing.ApiError as e:
+            errors.append(f"Hetzner: {e}")
+    if c["ovh"] and not hid:
+        try:
+            vps = await asyncio.to_thread(STOCK.ovh_vps, CFG)
+        except billing.ApiError as e:
+            errors.append(f"OVH: {e}")
+    srv = next((x for x in servers if str(x.get("id")) == hid), None)
+    if srv is None and len(servers) + len(vps) == 1:
+        if vps:
+            return await stock_upgrade_ovh(update, vps[0]["name"])
+        srv = servers[0]
+    if srv is None:
+        if not servers and not vps:
+            text = "\n".join([_('⚠️ {e}', e=html.escape(e)) for e in errors]
+                             or [_('Нужны ключи API из «💰 Оплаты»: токен Hetzner или ключи OVH — /billing setup')])
+            await edit(update, text, kb([_back()]))
+            return
+        btns = ([Btn(f"Hetzner · {x.get('name') or x.get('id')}", callback_data=f"stk:up:h:{x.get('id')}") for x in servers]
+                + [Btn(f"OVH · {x['display']}", callback_data=f"stk:up:o:{x['name']}") for x in vps])
+        text = "\n".join([_('⬆️ Апгрейд какого сервера?')] + [_('⚠️ {e}', e=html.escape(e)) for e in errors])
+        await edit(update, text, kb(*rows_of(btns, 1), [_back()]))
+        return
     try:
-        servers = await asyncio.to_thread(STOCK.hetzner_servers, CFG)
         types = await asyncio.to_thread(STOCK.hetzner_types, CFG)
     except billing.ApiError as e:
         await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
         return
-    if not servers:
-        await edit(update, _('В проекте Hetzner нет серверов'), kb([_back()]))
-        return
-    srv = next((x for x in servers if str(x.get("id")) == server_id), None)
-    if srv is None and len(servers) > 1:
-        await edit(update, _('⬆️ Апгрейд какого сервера?'),
-                   kb(*rows_of([Btn(str(x.get("name") or x.get("id")), callback_data=f"stk:up:{x.get('id')}")
-                                for x in servers], 2), [_back()]))
-        return
-    srv = srv or servers[0]
     opts = stock.upgrade_options(srv, types)
     btns = [Btn(f"👁 {o['name'].upper()}", callback_data=f"stk:au:{srv.get('id')}:{o['name']}") for o in opts[:12]]
     await edit(update, stock.upgrade_text(srv, opts), kb(*rows_of(btns, 4), [_back()]))
+
+
+def _ovh_upgrade_data(name: str):
+    vps = next((x for x in STOCK.ovh_vps(CFG) if x["name"] == name), None)
+    if vps is None:
+        return None, [], False
+    from_catalog = vps.get("upgrades") is None
+    plans = stock.ovh_upgrade_plans(vps, STOCK.ovh_plans(CFG) if from_catalog else [])
+    opts = []
+    for plan in plans[:10]:
+        try:
+            dcs = STOCK.ovh_datacenters(CFG, plan)
+            opts.append((plan, dcs.get(vps["dc"]) if vps.get("dc") else None))
+        except billing.ApiError:
+            opts.append((plan, None))
+    return vps, opts, from_catalog
+
+
+async def stock_upgrade_ovh(update: Update, name: str) -> None:
+    try:
+        vps, opts, from_catalog = await asyncio.to_thread(_ovh_upgrade_data, name)
+    except billing.ApiError as e:
+        await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
+        return
+    if vps is None:
+        await edit(update, stock_view(note=_('Сервер не найден в аккаунте OVH')), stock_kb())
+        return
+    btns = [Btn(f"👁 {stock.plan_name('ovh', p).split(' ')[0]}", callback_data=f"stk:auo:{name}:{p}")
+            for p, _ok in opts] if vps.get("dc") else []
+    await edit(update, stock.ovh_upgrade_text(vps, opts, from_catalog), kb(*rows_of(btns, 4), [_back()]))
 
 
 def news_kb() -> InlineKeyboardMarkup:

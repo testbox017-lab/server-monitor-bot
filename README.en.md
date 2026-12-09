@@ -109,10 +109,12 @@ The **📦 Plan availability** button under "💰 Billing" or `/stock`. The list
 - **🆕 New server**: a plan and location where you want to order a new server, e.g. "Hetzner CX33 · FSN1" or
   "OVH VPS-2 · any location", added with buttons: host → plan → location (each location shows ✅ can be ordered /
   ❌ out of stock). The bot sends "🟢 can be ordered" and "🔴 sold out".
-- **⬆️ Upgrade current**: the Hetzner plans the project's server can switch to in its location (same architecture,
-  more cores or memory, disk not smaller), with price and availability. A tapped plan goes on the list and the bot
-  sends "⬆️ server can be switched to CX43" when capacity appears. The bot never changes the plan itself; switching
-  is done in Hetzner Console (Rescale).
+- **⬆️ Upgrade current**: pick a server (Hetzner or OVH), then see bigger plans in its location with availability.
+  Hetzner: same architecture, more cores or memory, disk not smaller, with price. OVH: plans from
+  `/order/upgrade/vps/{name}` if the key has `GET /order/*`, otherwise from the catalog (same generation, higher
+  model); availability in the VPS datacenter. A tapped plan goes on the list and the bot sends "⬆️ server can be
+  switched to …" when capacity appears. The bot never changes the plan; switching is done in Hetzner Console
+  (Rescale) or the OVH panel.
 
 The list is checked every 20 minutes (`stock_interval_min`, at least 10). Silent at night, with `/mute` and in maintenance.
 

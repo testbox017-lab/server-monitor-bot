@@ -150,5 +150,40 @@ class StockTest(unittest.TestCase):
         self.assertIn("Больших тарифов", stock.upgrade_text(server, []))
 
 
+class OvhUpgradeTest(unittest.TestCase):
+    def setUp(self):
+        i18n.set_lang("ru")
+
+    def test_vps_list(self):
+        routes = {"/auth/time": 1_800_000_000, "/vps/vps-x.vps.ovh.net/datacenter": {"name": "uk1", "longName": "London"},
+                  "/vps/vps-x.vps.ovh.net/serviceInfos": {"serviceId": 5},
+                  "/services/5": {"billing": {"plan": {"code": "vps-2025-model1.LZ"}}},
+                  "/order/upgrade/vps/": billing.ApiError("нет прав"),
+                  "/vps/vps-x.vps.ovh.net": {"displayName": "vps-x", "model": {"name": "vps-2025-model1"},
+                                             "zone": "Region OpenStack: os-uk1"},
+                  "/vps": ["vps-x.vps.ovh.net"]}
+        client = billing.Ovh({"endpoint": "ovh-ca", "app_key": "a", "app_secret": "b", "consumer_key": "c"},
+                             FakeHttp(routes))
+        self.assertEqual(stock.ovh_vps_list(client), [{"name": "vps-x.vps.ovh.net", "display": "vps-x",
+                                                       "plan": "vps-2025-model1.LZ", "dc": "UK", "upgrades": None}])
+        routes["/order/upgrade/vps/"] = [{"planCode": "vps-2025-model3"}, {"planCode": "vps-2025-model2"}]
+        self.assertEqual(stock.ovh_vps_list(client)[0]["upgrades"], ["vps-2025-model3", "vps-2025-model2"])
+
+    def test_upgrade_plans_and_text(self):
+        cat = [{"plan": f"vps-2025-model{n}", "name": f"VPS-{n}"} for n in (1, 2, 3)]
+        vps = {"name": "x", "display": "vps-x", "plan": "vps-2025-model1.LZ", "dc": "UK", "upgrades": None}
+        self.assertEqual(stock.ovh_upgrade_plans(vps, cat), ["vps-2025-model2", "vps-2025-model3"])
+        vps["upgrades"] = ["vps-2025-model3.LZ", "vps-2025-model1", "option-x", "vps-2025-model2"]
+        self.assertEqual(stock.ovh_upgrade_plans(vps, []), ["vps-2025-model2", "vps-2025-model3"])
+        self.assertEqual(stock.ovh_upgrade_plans({"plan": "?", "upgrades": None}, cat), [])
+        text = stock.ovh_upgrade_text(vps, [("vps-2025-model2", True), ("vps-2025-model3", None)], False)
+        self.assertIn("Сейчас: VPS-1 (2025), UK (Лондон)", text)
+        self.assertIn("✅ VPS-2 (2025)", text)
+        self.assertIn("⚪ VPS-3 (2025)", text)
+        self.assertNotIn("каталога", text)
+        self.assertEqual(stock.ovh_dc_code("os-waw1"), "WAW")
+        self.assertIsNone(stock.ovh_dc_code(None))
+
+
 if __name__ == "__main__":
     unittest.main()

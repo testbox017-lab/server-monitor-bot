@@ -104,15 +104,17 @@ billing:
 Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes; "🔄 Refresh" asks again. You can connect just one of the providers.
 
 ## Plan availability
-The **📦 Plan availability** button under "💰 Billing" or `/stock`. A watch list of plan + location, e.g.
-"Hetzner CX33 · FSN1" or "OVH VPS-2 · any location", added with buttons: host → plan → location (each location
-shows ✅ can be ordered / ❌ out of stock). Every 20 minutes (`stock_interval_min`, at least 10) the bot checks the
-list and sends "🟢 can be ordered" when a plan appears in a new location and "🔴 sold out" when it is gone from every
-watched location. Silent at night, with `/mute` and in maintenance.
+The **📦 Plan availability** button under "💰 Billing" or `/stock`. The list has two parts:
 
-"⬆️ Upgrade options" lists the Hetzner plans the project's server can switch to in its location (same architecture,
-more cores or memory, disk not smaller), with price and availability; "👁" adds a plan to the list. The bot never
-changes the plan itself.
+- **🆕 New server**: a plan and location where you want to order a new server, e.g. "Hetzner CX33 · FSN1" or
+  "OVH VPS-2 · any location", added with buttons: host → plan → location (each location shows ✅ can be ordered /
+  ❌ out of stock). The bot sends "🟢 can be ordered" and "🔴 sold out".
+- **⬆️ Upgrade current**: the Hetzner plans the project's server can switch to in its location (same architecture,
+  more cores or memory, disk not smaller), with price and availability. A tapped plan goes on the list and the bot
+  sends "⬆️ server can be switched to CX43" when capacity appears. The bot never changes the plan itself; switching
+  is done in Hetzner Console (Rescale).
+
+The list is checked every 20 minutes (`stock_interval_min`, at least 10). Silent at night, with `/mute` and in maintenance.
 
 - **Hetzner**: Cloud API (`/server_types`, `locations[].available`), the same read-only token as for billing.
 - **OVH**: the public order API (`/vps/order/rule/datacenter`, `linuxStatus`), no keys needed. The catalog country

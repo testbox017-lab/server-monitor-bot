@@ -110,6 +110,12 @@ class StockTest(unittest.TestCase):
         # Из двух локаций пропала одна — не шумим; пропал из каталога — отдельный текст
         self.assertEqual(stock.changes(CFG, {"hetzner|cx33|*": ["hel1", "nbg1"]}, {"hetzner|cx33|*": ["hel1"]}), [])
         self.assertIn("пропал из каталога", stock.changes(CFG, {"hetzner|cx33|*": ["hel1"]}, {"hetzner|cx33|*": None})[0])
+        up = {"stock_watch": [{"p": "hetzner", "plan": "cx43", "loc": "fsn1", "for": "srv"}]}
+        self.assertEqual(stock.key(up["stock_watch"][0]), "hetzner|cx43|fsn1|srv")
+        msg = stock.changes(up, {"hetzner|cx43|fsn1|srv": []}, {"hetzner|cx43|fsn1|srv": ["fsn1"]})
+        self.assertEqual(msg, ["⬆️ <b>Hetzner</b>: сервер srv можно перевести на тариф CX43 — ресурсы в FSN1 (Фалькенштайн) появились"])
+        msg = stock.changes(up, {"hetzner|cx43|fsn1|srv": ["fsn1"]}, {"hetzner|cx43|fsn1|srv": []})
+        self.assertIn("перейти на CX43 на сервере srv снова нельзя", msg[0])
 
     def test_view(self):
         state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": None}
@@ -119,7 +125,13 @@ class StockTest(unittest.TestCase):
         self.assertIn("3. ❔ OVH VPS-1 (2027) · WAW (Варшава) — нет в каталоге", text)
         self.assertIn("⚠️ OVH: нет связи", text)
         self.assertIn("раз в 20 мин", text)
-        self.assertIn("Список пуст", stock.view_text({}, {}, [], None))
+        self.assertEqual(stock.view_text({}, {}, [], None).count("пока ничего"), 2)
+        cfg = {"stock_watch": [{"p": "hetzner", "plan": "cx43", "loc": "fsn1", "for": "srv"},
+                               {"p": "hetzner", "plan": "cx33", "loc": "fsn1"}]}
+        text = stock.view_text(cfg, {"hetzner|cx43|fsn1|srv": ["fsn1"]}, [], None)
+        new_part, up_part = text.split("Апгрейд текущего сервера")
+        self.assertIn("2. ⚪ Hetzner CX33", new_part)
+        self.assertIn("1. srv → ✅ Hetzner CX43 · FSN1 (Фалькенштайн) — можно заказать", up_part)
         self.assertIn("не удалось проверить", stock.view_text(CFG, {}, [], None))
         self.assertEqual(stock.interval_min({"stock_interval_min": 1}), 10)
 

@@ -4840,7 +4840,9 @@ class ReportBotTest(unittest.TestCase):
              mock.patch.object(b.STOCK, "ovh_plans", return_value=[{"plan": "vps-2027-model1", "name": "VPS-1"}]), \
              mock.patch("jobs.reschedule") as resch:
             q, upd = press("stk")
-            self.assertIn("Список пуст", q.edit_message_text.await_args.args[0])
+            self.assertIn("пока ничего — кнопка «🆕 Новый сервер»", q.edit_message_text.await_args.args[0])
+            self.assertEqual(self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]),
+                             ["stk:add", "stk:up"])
             q, upd = press("stk:ah")
             cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
             self.assertIn("stk:ah:cx33", cbs)
@@ -4878,10 +4880,19 @@ class ReportBotTest(unittest.TestCase):
         big = {"name": "cx33", "cores": 4, "memory": 8, "disk": 80, "architecture": "x86",
                "prices": [], "locations": [{"name": "fsn1", "available": False}]}
         with mock.patch.object(b.STOCK, "hetzner_servers", return_value=[srv]), \
-             mock.patch.object(b.STOCK, "hetzner_types", return_value=[big]):
+             mock.patch.object(b.STOCK, "hetzner_types", return_value=[big]), \
+             mock.patch.object(b.STOCK, "check", return_value=({}, [])), \
+             mock.patch.object(b.STATE, "save"), mock.patch("jobs.reschedule"):
             q, upd = press("stk:up")
             self.assertIn("❌ CX33", q.edit_message_text.await_args.args[0])
-            self.assertIn("stk:aw:h:cx33:fsn1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            self.assertIn("stk:au:7:cx33", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press("stk:au:7:cx33")
+            text = q.edit_message_text.await_args.args[0]
+            self.assertIn("👁 Слежу за апгрейдом: srv → CX33", text)
+            self.assertIn("1. srv → ", text.split("Апгрейд текущего сервера")[1])
+            self.assertEqual(b.CFG["stock_watch"], [{"p": "hetzner", "plan": "cx33", "loc": "fsn1", "for": "srv"}])
+            q, upd = press("stk:au:99:cx33")
+            self.assertIn("Сервер не найден", q.edit_message_text.await_args.args[0])
         self.assertIn("stk", self.all_callbacks(b.billing_kb()))
         self.assertIn("stock", [c for c, __ in b.COMMANDS])
         b.S.unset("stock_watch")

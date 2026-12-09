@@ -43,6 +43,7 @@ def status_kb() -> InlineKeyboardMarkup:
               [Btn(_('🔝 Процессы'), callback_data="procs:cpu:10"),
                Btn(_('⚙️ Службы и логи'), callback_data="services")],
               [Btn(_('🌐 Сеть и диск'), callback_data="net"), Btn(_('📦 Обновления'), callback_data="pkg:view:new")],
+              [Btn(_('🚀 Тест скорости'), callback_data="speed")],
               [b for b in [act_btn(_('🧰 Действия'), "act:local"),
                            act_btn(_('🚫 Заблокированные IP'), "act:banned")] if b],
               [b for b in [all_servers_btn()] if b])

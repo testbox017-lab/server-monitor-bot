@@ -5,13 +5,15 @@ import asyncio
 import html
 
 from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, InputMediaPhoto, Update)
+from telegram.constants import ParseMode
 
 import history
 import pkgupdates
 import remote
 import security
+import speedtest
 from i18n import _
-from tgcore import ACT, CFG, STATE, edit, kb, local_dt, rows_of, send
+from tgcore import ACT, CFG, STATE, edit, host, kb, local_dt, rows_of, send
 from views import act_btn, actions_on, all_servers_btn, confirm_kb, make_chart, rbtn, rchart_kb
 
 def rcard_kb(name: str) -> InlineKeyboardMarkup:
@@ -20,9 +22,22 @@ def rcard_kb(name: str) -> InlineKeyboardMarkup:
               [Btn(_('🔝 Процессы'), callback_data=f"{p}:procs:cpu:10"),
                Btn(_('⚙️ Службы и логи'), callback_data=f"{p}:svcs")],
               [Btn(_('🌐 Сеть и диск'), callback_data=f"{p}:net"), Btn(_('📦 Обновления'), callback_data=f"{p}:upd")],
+              [Btn(_('🚀 Тест скорости'), callback_data=f"{p}:speed")],
               [b for b in [act_btn(_('🧰 Действия'), f"{p}:menu"), act_btn(_('🚫 Заблокированные IP'), f"{p}:banned")]
                if b],
               [b for b in [all_servers_btn()] if b])
+
+async def send_speed(update: Update, name: str = "") -> None:
+    """Тест скорости на своём ("") или другом сервере: сообщение «⏳ меряю», через ~30 с — результат в нём же."""
+    title = name or host()
+    data = f"rs:{name}:speed" if name else "speed"
+    msg = await update.effective_message.reply_text(
+        _('🚀 Меряю скорость на {name}… Это около 30 секунд и до 140 МБ трафика.', name=html.escape(title)),
+        parse_mode=ParseMode.HTML)
+    res, err = await asyncio.to_thread(speedtest.run, name)
+    await msg.edit_text(speedtest.result_text(title, res, err), parse_mode=ParseMode.HTML,
+                        reply_markup=kb([rbtn(_('🔄 Ещё раз'), data)]))
+
 
 def rback(name: str) -> Btn:
     return Btn(_('⬅️ Назад'), callback_data=f"rs:{name}:card")

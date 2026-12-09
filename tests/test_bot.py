@@ -3381,6 +3381,14 @@ class RemoteTest(unittest.TestCase):
         self.assertIsNone(r["ovh|down"])
         self.assertIsNone(r["ovh|disk:/"])
 
+    def test_remote_unhealthy_reason(self):
+        """Агент v9 присылает вывод healthcheck — он попадает в алерт (alerts_bot пишет, что сломалось)."""
+        data = json.loads(json.dumps(AGENT_DATA))
+        data["containers"]["app"] = {"state": "running", "health": "unhealthy",
+                                     "reason": "график не грузится: Чернігівобленерго"}
+        r = remote.evaluate(self.cfg, self.st, T0, None, self.fetcher(data))
+        self.assertTrue(r["ovh|ctr:app"].endswith("(healthcheck): график не грузится: Чернігівобленерго"))
+
     def test_down_after_two_failures_keeps_old_problems(self):
         data = json.loads(json.dumps(AGENT_DATA))
         data["services"]["ssh"] = "failed"
@@ -4058,6 +4066,10 @@ class RemoteContainersTest(unittest.TestCase):
         a = load_agent()
         self.assertEqual(a.parse_inspect("/web\t2\t2026-11-23T10:00:00Z\nbad\n"),
                          {"web": {"restarts": 2, "started": "2026-11-23T10:00:00Z"}})
+        log = json.dumps([{"ExitCode": 0, "Output": "ok\n"}, {"ExitCode": 1, "Output": "завис цикл:\n alerts\n"}])
+        self.assertEqual(a.parse_inspect(f"/bot\t0\t2026-12-04T10:00:00Z\t{log}\n/web\t0\tx\t\n/odd\t0\tx\tnot-json\n"),
+                         {"bot": {"restarts": 0, "started": "2026-12-04T10:00:00Z", "reason": "завис цикл: alerts"},
+                          "web": {"restarts": 0, "started": "x"}, "odd": {"restarts": 0, "started": "x"}})
         self.assertEqual(a.log_hits("INFO a\nERROR b\nok\nTraceback x\n"), ["ERROR b", "Traceback x"])
         for bad in ("backups", "backup-get 0", "pull-stream"):  # забор копий — только ключом ПК (аргументом)
             self.assertIsNone(a.parse_action(bad), bad)

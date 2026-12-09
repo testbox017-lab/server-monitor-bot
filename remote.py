@@ -308,7 +308,9 @@ def results_from(srv: dict, cfg: dict, data: dict) -> dict[str, str | None]:
             if st != "running":
                 res[f"{name}{SEP}ctr:{c}"] = pfx + _('❌ Контейнер {c} не работает ({st})', c=c, st=st)
             elif info.get("health") == "unhealthy":
-                res[f"{name}{SEP}ctr:{c}"] = pfx + _('❌ Контейнер {c} работает, но завис или не в порядке (healthcheck)', c=c)
+                why = info.get("reason")   # агент v9: что вывела проверка (у alerts_bot — какая проблема)
+                res[f"{name}{SEP}ctr:{c}"] = (pfx + _('❌ Контейнер {c} работает, но завис или не в порядке (healthcheck)', c=c)
+                                              + (f": {why}" if why else ""))
             else:
                 res[f"{name}{SEP}ctr:{c}"] = None
     res[f"{name}{SEP}reboot_required"] = (pfx + _('♻️ Серверу нужна перезагрузка после обновлений')

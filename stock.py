@@ -129,6 +129,18 @@ class Stock:
         d = self._get(f"{base}/vps/order/rule/datacenter?{q}", {}, force=force) or {}
         return ovh_status(d)
 
+    def ovh_vps(self, cfg: dict) -> list[dict]:
+        """VPS аккаунта OVH для апгрейда; нужны ключи billing.ovh (права GET)."""
+        conf = billing.configured(cfg)["ovh"]
+        if not conf:
+            raise ApiError(_('нужны ключи OVH (billing.ovh в config.yaml, права GET)'))
+        hit = self.cache.get("ovh-vps")
+        if hit and time.time() - hit[0] < CACHE_SEC:
+            return hit[1]
+        data = ovh_vps_list(billing.Ovh(conf, self.http))
+        self.cache["ovh-vps"] = (time.time(), data)
+        return data
+
     # ---------- Вместе ----------
 
     def locations(self, cfg: dict, provider: str, plan: str, force: bool = False) -> dict[str, bool] | None:
@@ -316,4 +328,91 @@ def upgrade_text(server: dict, opts: list[dict], currency: str = "EUR") -> str:
     lines += ["", _('✅ — можно перейти сейчас, ❌ — в этой локации нет ресурсов. Нажмите тариф, чтобы следить: '
                     'бот напишет, когда на него можно будет перейти. Сам тариф бот не меняет — переход делается в '
                     'Hetzner Console (Rescale).')]
+    return "\n".join(lines)
+
+
+# ---------- Апгрейд VPS OVH ----------
+
+def ovh_plan_code(code) -> tuple[int, int] | None:
+    """«vps-2025-model2» (и с суффиксами вроде «.LZ») → (2025, 2)."""
+    m = re.search(r"vps-(\d{4})-model(\d+)", str(code or ""))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def ovh_dc_code(raw) -> str | None:
+    """Датацентр VPS в код из правил заказа: «uk1», «os-waw1», «Region OpenStack: os-gra2» → UK, WAW, GRA."""
+    m = re.search(r"(?:os-)?([a-z]+(?:-[a-z]+)*?)-?\d*$", str(raw or "").strip().lower())
+    return m.group(1).upper() if m and m.group(1) else None
+
+
+def ovh_vps_list(client, get_upgrades=True) -> list[dict]:
+    """VPS аккаунта: [{"name", "display", "plan", "dc", "upgrades": [planCode…] | None}].
+    upgrades — из /order/upgrade/vps/{имя} (нужно право GET /order/*); None — права нет, берём каталог."""
+    out = []
+    for name in client.get("/vps") or []:
+        q = urllib.parse.quote(str(name), safe="")
+        vps = client.get(f"/vps/{q}") or {}
+        dc = None
+        try:
+            d = client.get(f"/vps/{q}/datacenter") or {}
+            dc = ovh_dc_code(d.get("name") or d.get("longName"))
+        except ApiError:
+            pass
+        dc = dc or ovh_dc_code(vps.get("zone"))
+        plan = (vps.get("model") or {}).get("name") or ""
+        try:
+            info = client.get(f"/vps/{q}/serviceInfos") or {}
+            if info.get("serviceId"):
+                svc = client.get(f"/services/{int(info['serviceId'])}") or {}
+                plan = ((svc.get("billing") or {}).get("plan") or {}).get("code") or plan
+        except ApiError:
+            pass
+        ups = None
+        if get_upgrades:
+            try:
+                r = client.get(f"/order/upgrade/vps/{q}") or []
+                ups = [str(x.get("planCode") if isinstance(x, dict) else x) for x in r]
+            except ApiError:
+                ups = None
+        out.append({"name": str(name), "display": str(vps.get("displayName") or name), "plan": plan, "dc": dc,
+                    "upgrades": ups})
+    return out
+
+
+def ovh_upgrade_plans(vps: dict, catalog_plans: list[dict]) -> list[str]:
+    """Тарифы VPS побольше: из ответа OVH об апгрейдах, иначе из каталога — то же поколение, модель старше."""
+    cur = ovh_plan_code(vps.get("plan"))
+    if vps.get("upgrades") is not None:
+        codes = {}
+        for c in vps["upgrades"]:
+            p = ovh_plan_code(c)
+            if p and (not cur or p != cur):
+                codes[f"vps-{p[0]}-model{p[1]}"] = p
+        return [c for c, _p in sorted(codes.items(), key=lambda kv: kv[1])]
+    if not cur:
+        return []
+    out = []
+    for x in catalog_plans:
+        p = ovh_plan_code(x["plan"])
+        if p and p[0] == cur[0] and p[1] > cur[1]:
+            out.append(x["plan"])
+    return out
+
+
+def ovh_upgrade_text(vps: dict, opts: list[tuple[str, bool | None]], from_catalog: bool) -> str:
+    cur = ovh_plan_code(vps.get("plan"))
+    lines = [_('⬆️ <b>Апгрейд текущего сервера · {name}</b>', name=html.escape(vps["display"])),
+             _('Сейчас: {t}, {loc}', t=html.escape(plan_name("ovh", f"vps-{cur[0]}-model{cur[1]}") if cur
+                                                   else (vps.get("plan") or "?")),
+               loc=html.escape(loc_name("ovh", vps["dc"]) if vps.get("dc") else "?")), ""]
+    if not opts:
+        lines.append(_('Больших тарифов в этой локации нет.'))
+    for plan, ok in opts:
+        mark = "✅" if ok else ("❌" if ok is False else "⚪")
+        lines.append(f"{mark} {html.escape(plan_name('ovh', plan))}")
+    lines += ["", _('✅ — тариф сейчас есть в датацентре сервера, ❌ — нет в наличии. Нажмите тариф, чтобы следить. '
+                    'Сам тариф бот не меняет — апгрейд делается в панели OVH.')]
+    if from_catalog:
+        lines.append(_('Список тарифов взят из каталога OVH (у ключа нет права GET /order/*): какие из них OVH '
+                       'действительно предложит для апгрейда, видно в панели.'))
     return "\n".join(lines)

@@ -4872,18 +4872,45 @@ class ReportBotTest(unittest.TestCase):
             self.assertIn("🗑 Убрано", q.edit_message_text.await_args.args[0])
             self.assertEqual(b.CFG["stock_watch"], [])
             self.assertEqual(b.STATE.stock, {})
-        with mock.patch.object(b.STOCK, "hetzner_servers", side_effect=b.report_menu.billing.ApiError("нужен токен")):
+        q, upd = press("stk:up")  # ключей нет
+        self.assertIn("/billing setup", q.edit_message_text.await_args.args[0])
+        both = {"hetzner": "t", "ovh": {"endpoint": "ovh-ca"}, "manual": []}
+        conf = mock.patch.object(b.report_menu.billing, "configured", return_value=both)
+        conf.start()
+        self.addCleanup(conf.stop)
+        with mock.patch.object(b.STOCK, "hetzner_servers", side_effect=b.report_menu.billing.ApiError("нужен токен")), \
+             mock.patch.object(b.STOCK, "ovh_vps", return_value=[]):
             q, upd = press("stk:up")
             self.assertIn("нужен токен", q.edit_message_text.await_args.args[0])
         srv = {"id": 7, "name": "srv", "location": {"name": "fsn1"},
                "server_type": {"name": "cx23", "cores": 2, "memory": 4, "disk": 40, "architecture": "x86"}}
         big = {"name": "cx33", "cores": 4, "memory": 8, "disk": 80, "architecture": "x86",
                "prices": [], "locations": [{"name": "fsn1", "available": False}]}
+        vps = {"name": "vps-x.vps.ovh.net", "display": "vps-x", "plan": "vps-2027-model1", "dc": "UK", "upgrades": None}
         with mock.patch.object(b.STOCK, "hetzner_servers", return_value=[srv]), \
+             mock.patch.object(b.STOCK, "ovh_vps", return_value=[vps]), \
+             mock.patch.object(b.STOCK, "ovh_plans", return_value=[{"plan": "vps-2027-model1", "name": "VPS-1"},
+                                                                 {"plan": "vps-2027-model2", "name": "VPS-2"}]), \
+             mock.patch.object(b.STOCK, "ovh_datacenters", return_value={"UK": False, "WAW": True}), \
              mock.patch.object(b.STOCK, "hetzner_types", return_value=[big]), \
              mock.patch.object(b.STOCK, "check", return_value=({}, [])), \
              mock.patch.object(b.STATE, "save"), mock.patch("jobs.reschedule"):
-            q, upd = press("stk:up")
+            q, upd = press("stk:up")  # два сервера — сначала выбор
+            self.assertEqual(self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]),
+                             ["stk:up:h:7", "stk:up:o:vps-x.vps.ovh.net", "stk"])
+            q, upd = press("stk:up:o:vps-x.vps.ovh.net")
+            text = q.edit_message_text.await_args.args[0]
+            self.assertIn("Сейчас: VPS-1 (2027), UK (Лондон)", text)
+            self.assertIn("❌ VPS-2 (2027)", text)
+            self.assertIn("из каталога OVH", text)
+            self.assertIn("stk:auo:vps-x.vps.ovh.net:vps-2027-model2",
+                          self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press("stk:auo:vps-x.vps.ovh.net:vps-2027-model2")
+            self.assertIn("👁 Слежу за апгрейдом: vps-x → VPS-2 (2027)", q.edit_message_text.await_args.args[0])
+            self.assertEqual(b.CFG["stock_watch"][-1],
+                             {"p": "ovh", "plan": "vps-2027-model2", "loc": "UK", "for": "vps-x"})
+            b.S.unset("stock_watch")
+            q, upd = press("stk:up:h:7")
             self.assertIn("❌ CX33", q.edit_message_text.await_args.args[0])
             self.assertIn("stk:au:7:cx33", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
             q, upd = press("stk:au:7:cx33")

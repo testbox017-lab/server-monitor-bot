@@ -1665,8 +1665,6 @@ UK = {
         'Тариф {plan} не знайдено',
     '✅ — можно заказать сейчас, ❌ — нет в наличии.':
         '✅ — можна замовити зараз, ❌ — немає в наявності.',
-    'В проекте Hetzner нет серверов':
-        'У проєкті Hetzner немає серверів',
     '🗑 Убрать':
         '🗑 Прибрати',
     '🔄 Проверить сейчас':
@@ -1789,6 +1787,18 @@ UK = {
         "⬆️ <b>{p}</b>: сервер {srv} можна перевести на тариф {plan} — ресурси в {locs} з'явилися",
     '🔴 <b>{p}</b>: перейти на {plan} на сервере {srv} снова нельзя — ресурсы в {where} закончились':
         '🔴 <b>{p}</b>: перейти на {plan} на сервері {srv} знову не можна — ресурси в {where} закінчилися',
+    'Нужны ключи API из «💰 Оплаты»: токен Hetzner или ключи OVH — /billing setup':
+        'Потрібні ключі API з «💰 Оплати»: токен Hetzner або ключі OVH — /billing setup',
+    'Сервер не найден в аккаунте OVH':
+        'Сервер не знайдено в акаунті OVH',
+    'Сейчас: {t}, {loc}':
+        'Зараз: {t}, {loc}',
+    '✅ — тариф сейчас есть в датацентре сервера, ❌ — нет в наличии. Нажмите тариф, чтобы следить. Сам тариф бот не меняет — апгрейд делается в панели OVH.':
+        '✅ — тариф зараз є в датацентрі сервера, ❌ — немає в наявності. Натисніть тариф, щоб стежити. Сам тариф бот не змінює — апгрейд робиться в панелі OVH.',
+    'Список тарифов взят из каталога OVH (у ключа нет права GET /order/*): какие из них OVH действительно предложит для апгрейда, видно в панели.':
+        'Список тарифів узято з каталогу OVH (у ключа немає права GET /order/*): які з них OVH справді запропонує для апгрейду, видно в панелі.',
+    'нужны ключи OVH (billing.ovh в config.yaml, права GET)':
+        'потрібні ключі OVH (billing.ovh у config.yaml, права GET)',
 }
 
 EN = {
@@ -3453,8 +3463,6 @@ EN = {
         'Plan {plan} not found',
     '✅ — можно заказать сейчас, ❌ — нет в наличии.':
         '✅ — can be ordered now, ❌ — out of stock.',
-    'В проекте Hetzner нет серверов':
-        'The Hetzner project has no servers',
     '🗑 Убрать':
         '🗑 Remove',
     '🔄 Проверить сейчас':
@@ -3577,4 +3585,16 @@ EN = {
         '⬆️ <b>{p}</b>: server {srv} can be switched to plan {plan} — capacity in {locs} is back',
     '🔴 <b>{p}</b>: перейти на {plan} на сервере {srv} снова нельзя — ресурсы в {where} закончились':
         '🔴 <b>{p}</b>: server {srv} can no longer switch to {plan} — capacity in {where} ran out',
+    'Нужны ключи API из «💰 Оплаты»: токен Hetzner или ключи OVH — /billing setup':
+        'API keys from «💰 Billing» are needed: a Hetzner token or OVH keys — /billing setup',
+    'Сервер не найден в аккаунте OVH':
+        'Server not found in the OVH account',
+    'Сейчас: {t}, {loc}':
+        'Now: {t}, {loc}',
+    '✅ — тариф сейчас есть в датацентре сервера, ❌ — нет в наличии. Нажмите тариф, чтобы следить. Сам тариф бот не меняет — апгрейд делается в панели OVH.':
+        "✅ — the plan is in stock in the server's datacenter, ❌ — out of stock. Tap a plan to watch it. The bot never changes the plan itself — the upgrade is done in the OVH panel.",
+    'Список тарифов взят из каталога OVH (у ключа нет права GET /order/*): какие из них OVH действительно предложит для апгрейда, видно в панели.':
+        'The plan list comes from the OVH catalog (the key has no GET /order/* right): which of them OVH actually offers as an upgrade is shown in the panel.',
+    'нужны ключи OVH (billing.ovh в config.yaml, права GET)':
+        'OVH keys are needed (billing.ovh in config.yaml, GET rights)',
 }

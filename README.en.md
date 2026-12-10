@@ -8,7 +8,7 @@ Python 3, python-telegram-bot 22, psutil, SQLite, matplotlib. Interface in Russi
 
 ## Controls
 
-A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **📣 Hosting**, **Report**, **Billing**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts, traffic in/out for the day and the month) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
+A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **📣 Hosting**, **Report**, **Billing**, **📦 Plans**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts, traffic in/out for the day and the month) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
 
 The **Settings** menu (saved to `settings.json`, previous version in `settings.json.bak`):
 - CPU / RAM / disk thresholds (±5%) and how long a breach must last (1 / 5 / 15 min);
@@ -104,7 +104,7 @@ billing:
 Restart the bot after editing `config.yaml`. API answers are kept for 30 minutes; "🔄 Refresh" asks again. You can connect just one of the providers.
 
 ## Plan availability
-The **📦 Plan availability** button under "💰 Billing" or `/stock`. The list has two parts:
+The **📦 Plans** button at the bottom of the chat or `/stock`. The list has two parts:
 
 - **🆕 New server**: a plan and location where you want to order a new server, e.g. "Hetzner CX33 · FSN1" or
   "OVH VPS-2 · any location", added with buttons: host → plan → location (each location shows ✅ can be ordered /

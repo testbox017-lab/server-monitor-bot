@@ -31,7 +31,7 @@ from tgcore import (  # noqa: F401
     ACT, BILL, CFG, CONFIG_PATH, HIST, INC, REP, S, STATE, STOCK, allowed, back, broadcast, edit, host, kb, local_dt,
     log, onoff, rows_of, send, short_id)
 from views import (  # noqa: F401
-    B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, act_btn,
+    B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, B_STOCK, act_btn,
     action_services, actions_entry, actions_log_text, actions_menu, actions_on, active_key, alert_kb, alerts_kb,
     alerts_text, all_servers_btn, banned_ips, chart_kb, confirm_kb, group_kb, group_text, is_service_log,
     last_row, log_names, logs_btn, logs_kb, main_kb, make_chart, procs_kb, rbtn, rchart_kb, send_chart,

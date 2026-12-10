@@ -4767,7 +4767,8 @@ class ReportBotTest(unittest.TestCase):
         b = self.bot
         b.S.reset()
         self.assertEqual([[x.text for x in r] for r in b.main_kb().keyboard],
-                         [["🖥 Серверы", "🚨 Алерты", "📣 Хостинги"], ["📋 Отчёт", "💰 Оплата", "🛠 Настройки"]])
+                         [["🖥 Серверы", "🚨 Алерты", "📣 Хостинги"], ["📋 Отчёт", "💰 Оплата", "📦 Тарифы"],
+                          ["🛠 Настройки"]])
         # новая кнопка на любом языке и кнопки старой клавиатуры, которая ещё осталась у пользователя
         for text, key in (("🖥 Servers", b.B_SERVERS), ("📊 Статус", b.B_STATUS), ("🔝 Процессы", b.B_PROCS),
                           ("⚙️ Службы", b.B_SERVICES)):
@@ -5075,7 +5076,11 @@ class ReportBotTest(unittest.TestCase):
             self.assertEqual(b.CFG["stock_watch"], [{"p": "hetzner", "plan": "cx33", "loc": "fsn1", "for": "srv"}])
             q, upd = press("stk:au:99:cx33")
             self.assertIn("Сервер не найден", q.edit_message_text.await_args.args[0])
-        self.assertIn("stk", self.all_callbacks(b.billing_kb()))
+        self.assertNotIn("stk", self.all_callbacks(b.billing_kb()))  # теперь своя кнопка внизу чата
+        upd = mock.MagicMock()
+        upd.effective_message.text = "📦 Plans"
+        self.assertIs(next(f for k, f in b.buttons.TEXT_BUTTONS.items() if upd.effective_message.text in b.buttons.i18n.variants(k)),
+                      b.report_menu.cmd_stock)
         self.assertIn("stock", [c for c, __ in b.COMMANDS])
         b.S.unset("stock_watch")
 

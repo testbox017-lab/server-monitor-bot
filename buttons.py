@@ -25,7 +25,7 @@ import i18n
 from i18n import N_, _
 from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, allowed, edit, host, kb, local_dt, log, send
 from views import (
-    B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, act_btn,
+    B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, B_STOCK, act_btn,
     action_services, actions_entry, actions_log_text, actions_menu, actions_on, active_key, alert_kb, alerts_kb,
     alerts_text, chart_kb, confirm_kb, is_service_log, logs_kb, make_chart, procs_kb, send_chart, servers_view,
     services_kb, settings_text, split_server, status_kb)
@@ -35,7 +35,7 @@ from settings_menu import (
     set_language, settings_kb, smart_view, summary_view, thresholds_view, update_view, watch_view)
 from remote_menu import handle_remote, rask, rback, send_speed
 from report_menu import (
-    WAIT_TIME, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
+    WAIT_TIME, cmd_billing, cmd_news, cmd_stock, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
     take_time_input)
 from commands import (
     cmd_alerts, cmd_procs, cmd_servers, cmd_services, cmd_status, inc_kb, set_maint, set_mute, status_text)
@@ -43,7 +43,7 @@ from jobs import reschedule, run_verify, send_weekly
 
 TEXT_BUTTONS = {B_STATUS: cmd_status, B_PROCS: cmd_procs, B_SERVICES: cmd_services,
                 B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings, B_REPORT: cmd_report, B_BILLING: cmd_billing,
-                B_SERVERS: cmd_servers, B_NEWS: cmd_news}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
+                B_SERVERS: cmd_servers, B_NEWS: cmd_news, B_STOCK: cmd_stock}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

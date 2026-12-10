@@ -123,6 +123,16 @@ The list is checked every 20 minutes (`stock_interval_min`, at least 10). Silent
   follows `billing.ovh.endpoint` (CA for `ovh-ca`); pick another with the "🌍 OVH catalog" button when choosing an OVH plan (or `stock_ovh_subsidiary: GB`).
 - **Contabo** has no availability API.
 
+
+## Hetzner Cloud alerts
+With the same read-only token as Billing (`billing.hetzner_token`), every 5 minutes (`hetzner_alerts_interval_min`) the bot
+asks the Hetzner Cloud API about the project's servers and reports:
+- **🔴 server is down** — status is not `running` for two polls in a row (a short reboot stays quiet), and **✅ running again**.
+  The bot cannot see its own server switched off (it runs there) — use `heartbeat_url` for that;
+- **📶 plan traffic** — outgoing traffic this month passed 80% and 100% of the included amount (`hetzner_traffic_pct`, `[]` = off).
+
+Servers switched off on purpose go to `hetzner_alerts_ignore: [name]`. Turn it all off with `hetzner_alerts: false`.
+
 ## Hosting status news
 The bot reads status page feeds (RSS/Atom) and sends new entries about outages and planned maintenance, and the latest update when an entry changes. Every 15 minutes (`status_feed_interval_min`); silent during quiet hours, `/mute` and maintenance. Old entries are not sent on the first poll.
 The **📣 Hosting** button (or `/hosting`) shows the last 3 entries of each feed, filtered, with date and link.

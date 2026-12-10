@@ -16,6 +16,7 @@ import backups
 import billing
 import checks
 import history
+import hzwatch
 import images
 import incidents
 import report
@@ -284,6 +285,31 @@ async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                         kb(*links, [Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]), silent=silent)
 
 
+async def hetzner_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Hetzner Cloud API: сервер проекта не running, израсходован трафик тарифа (пороги hetzner_traffic_pct)."""
+    token = billing.configured(CFG)["hetzner"]
+    if not token:
+        return
+    try:
+        servers = await asyncio.to_thread(hzwatch.fetch, token)
+    except billing.ApiError as e:  # API не ответил — не авария, спросим в следующий раз
+        log.warning("Hetzner API: %s", e)
+        return
+    except Exception:
+        log.exception("Не удалось опросить Hetzner API")
+        return
+    STATE.hetzner_watch, msgs = hzwatch.step(CFG, STATE.hetzner_watch, servers)
+    await asyncio.to_thread(STATE.save)
+    now = time.time()
+    for key, text, critical in msgs:
+        try:
+            await asyncio.to_thread(INC.event, key, text, now)
+        except Exception:
+            log.exception("Журнал инцидентов: Hetzner")
+        quiet = STATE.muted(now) or STATE.in_maintenance(now) or (not critical and checks.in_quiet_hours(CFG, now))
+        await broadcast(ctx.bot, html.escape(text), silent=quiet)
+
+
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
     await broadcast(ctx.bot, text, status_kb())
@@ -292,7 +318,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 def reschedule(app: Application) -> None:
     jq = app.job_queue
     for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds",
-                 "images", "stock"):
+                 "images", "stock", "hetzner"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -306,6 +332,8 @@ def reschedule(app: Application) -> None:
     if statusfeed.feeds(CFG):  # новости со страниц статуса хостингов
         every = max(5, int(CFG.get("status_feed_interval_min", 15))) * 60
         jq.run_repeating(status_feed_job, interval=every, first=60, name="status_feeds")
+    if hzwatch.enabled(CFG):  # сервер Hetzner выключен, трафик тарифа на исходе
+        jq.run_repeating(hetzner_job, interval=hzwatch.interval_min(CFG) * 60, first=120, name="hetzner")
     if stock.watch_list(CFG):  # наличие тарифов у хостингов
         jq.run_repeating(stock_job, interval=stock.interval_min(CFG) * 60, first=90, name="stock")
     if CFG.get("daily_summary"):

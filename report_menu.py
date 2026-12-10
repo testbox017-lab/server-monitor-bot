@@ -410,13 +410,43 @@ async def stock_add_locations(update: Update, prov: str, plan: str, show_all: bo
                            'различает). Сайт OVH такие локации тоже не показывает.', n=len(hidden)))
         elif show_all or any(st == "none" for _l, st in shown):
             lines.append(_('❌ у OVH — нет ничего: тариф распродан или здесь не продаётся (API это не различает).'))
-    rows = [*rows_of(btns, 3), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*")]]
+    rows = [*rows_of(btns, 3), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*"),
+                                 Btn(_('☑️ Несколько локаций'), callback_data=f"stk:am:{p}:{plan}")]]
     if any(st == "ok" for _l, st in shown):  # есть где заказать — сразу на страницу заказа (сам бот не заказывает)
         rows.append([Btn(_('🛒 Заказать {plan}', plan=stock.plan_name(prov, plan)),
                          url=stock.order_url(CFG, {"p": prov, "plan": plan}))])
     if hidden:
         rows.append([Btn(_('👁 Показать все локации ({n})', n=len(states)), callback_data=f"stk:ao:{plan}:all")])
     await edit(update, "\n".join(lines), kb(*rows, [_back()]))
+
+
+STOCK_SEL: dict[tuple[str, str], set[str]] = {}  # выбор нескольких локаций: (хостинг, тариф) → локации
+
+
+async def stock_multi(update: Update, prov: str, plan: str) -> None:
+    """Несколько локаций одной записью: галочки, затем «Следить». 🟢 придёт, когда тариф появится хоть в одной."""
+    p = "h" if prov == "hetzner" else "o"
+    try:
+        if prov == "ovh":
+            states = await asyncio.to_thread(STOCK.ovh_states, CFG, plan)
+        else:
+            locs = await asyncio.to_thread(STOCK.locations, CFG, prov, plan)
+            states = {k: "ok" if v else "none" for k, v in (locs or {}).items()}
+    except billing.ApiError as e:
+        await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
+        return
+    sel = STOCK_SEL.setdefault((prov, plan), set()) & set(states)
+    STOCK_SEL[(prov, plan)] = sel
+    btns = [Btn(("☑️ " if loc in sel else "⬜ ") + MARK[st].strip() + " " + loc.upper(),
+                callback_data=f"stk:at:{p}:{plan}:{loc}") for loc, st in sorted(states.items())]
+    text = "\n".join([_('☑️ <b>{p} {plan}</b>: отметьте локации, бот напишет, когда тариф появится хоть в одной '
+                        'из них.', p=stock.PROVIDERS[prov], plan=html.escape(stock.plan_name(prov, plan))), "",
+                      _('Выбрано: {locs}', locs=html.escape(", ".join(x.upper() for x in sorted(sel)) or "—"))])
+    rows = [*rows_of(btns, 2)]
+    if sel:
+        rows.append([Btn(_('👁 Следить за выбранными ({n})', n=len(sel)), callback_data=f"stk:aw:{p}:{plan}:+")])
+    back = f"stk:ah:{plan}" if prov == "hetzner" else f"stk:ao:{plan}"
+    await edit(update, text, kb(*rows, [Btn(_('⬅️ Назад'), callback_data=back)]))
 
 
 async def handle_stock(update: Update, parts: list[str], app=None) -> None:
@@ -468,9 +498,23 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         await edit(update, _('🌍 Каталог какой страны OVH смотреть? Сейчас: {c}. «Авто» — по региону аккаунта.', c=cur),
                    kb(*rows_of(btns, 3), [Btn(_('Авто'), callback_data="stk:sub:auto")],
                       [Btn(_('⬅️ Назад'), callback_data="stk:ao")]))
+    elif sub == "am" and len(parts) > 3:
+        await stock_multi(update, "hetzner" if parts[2] == "h" else "ovh", parts[3])
+    elif sub == "at" and len(parts) > 4:
+        prov = "hetzner" if parts[2] == "h" else "ovh"
+        sel = STOCK_SEL.setdefault((prov, parts[3]), set())
+        sel.symmetric_difference_update({":".join(parts[4:])})
+        await stock_multi(update, prov, parts[3])
     elif sub == "aw" and len(parts) > 4:
         prov = "hetzner" if parts[2] == "h" else "ovh"
-        await stock_add(update, {"p": prov, "plan": parts[3], "loc": ":".join(parts[4:])}, app)
+        loc = ":".join(parts[4:])
+        if loc == "+":  # выбранные галочками
+            sel = sorted(STOCK_SEL.pop((prov, parts[3]), set()))
+            if not sel:
+                await stock_multi(update, prov, parts[3])
+                return
+            loc = ",".join(sel)
+        await stock_add(update, {"p": prov, "plan": parts[3], "loc": loc}, app)
     elif sub == "au" and len(parts) > 3:  # апгрейд: stk:au:ID сервера:тариф
         try:
             servers = await asyncio.to_thread(STOCK.hetzner_servers, CFG)

@@ -35,10 +35,17 @@ OVH_CITY = {"GRA": N_('Гравлин'), "SBG": N_('Страсбург'), "RBX":
             "US-WEST-OR": N_('Орегон')}
 
 
+def loc_list(loc: str) -> list[str]:
+    """Локации записи: «fsn1,nbg1» — несколько (следим, появится ли хоть в одной), «*» — любая."""
+    return [x for x in str(loc).split(",") if x]
+
+
 def loc_name(provider: str, loc: str) -> str:
-    """«FSN1 (Фалькенштайн)»; «*» — «любая локация»."""
+    """«FSN1 (Фалькенштайн)»; «*» — «любая локация»; несколько — через запятую."""
     if loc == "*":
         return _('любая локация')
+    if "," in loc:
+        return ", ".join(loc_name(provider, x) for x in loc_list(loc))
     if provider == "hetzner":
         city = HETZNER_CITY.get(loc.lower())
         return f"{loc.upper()} ({_(city)})" if city else loc.upper()
@@ -236,7 +243,8 @@ def ovh_plan_list(catalog: dict) -> list[dict]:
 def available_in(locs: dict[str, bool], want: str) -> list[str]:
     if want == "*":
         return sorted(k for k, v in locs.items() if v)
-    return [k for k, v in locs.items() if v and k.lower() == want.lower()]
+    wanted = {x.lower() for x in loc_list(want)}
+    return sorted(k for k, v in locs.items() if v and k.lower() in wanted)
 
 
 def changes(cfg: dict, old: dict, new: dict) -> list[str]:
@@ -329,7 +337,7 @@ def status_line(w: dict, locs) -> str:
     if locs == "?":
         return _('⚪ {p} {plan} · {where} — не удалось проверить', p=prov, plan=name, where=where)
     if locs:
-        if w["loc"] == "*":
+        if w["loc"] == "*" or "," in w["loc"]:
             return _('✅ {p} {plan} · есть: {locs}', p=prov, plan=name,
                      locs=html.escape(", ".join(x.upper() for x in locs)))
         return _('✅ {p} {plan} · {where} — можно заказать', p=prov, plan=name, where=where)

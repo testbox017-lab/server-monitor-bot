@@ -136,6 +136,19 @@ class StockTest(unittest.TestCase):
         msg = stock.changes(up, {"hetzner|cx43|fsn1|srv": ["fsn1"]}, {"hetzner|cx43|fsn1|srv": []})
         self.assertIn("перейти на CX43 на сервере srv снова нельзя", msg[0])
 
+    def test_several_locations(self):
+        self.assertEqual(stock.available_in({"fsn1": False, "nbg1": True, "hel1": True, "ash": True}, "fsn1,nbg1,hel1"),
+                         ["hel1", "nbg1"])
+        self.assertEqual(stock.available_in({"fsn1": False, "ash": True}, "fsn1,hel1"), [])
+        self.assertEqual(stock.loc_name("hetzner", "fsn1,hel1"), "FSN1 (Фалькенштайн), HEL1 (Хельсинки)")
+        w = {"p": "hetzner", "plan": "cx33", "loc": "fsn1,nbg1,hel1"}
+        self.assertEqual(stock.status_line(w, ["nbg1"]), "✅ Hetzner CX33 · есть: NBG1")
+        self.assertIn("❌ Hetzner CX33 · FSN1 (Фалькенштайн), NBG1", stock.status_line(w, []))
+        cfg = {"stock_watch": [w]}
+        msg = stock.changes(cfg, {stock.key(w): []}, {stock.key(w): ["hel1"]})
+        self.assertEqual(msg, ["🟢 <b>Hetzner</b>: тариф CX33 можно заказать — HEL1 (Хельсинки)"])
+        self.assertIn("закончился", stock.changes(cfg, {stock.key(w): ["hel1"]}, {stock.key(w): []})[0])
+
     def test_order_links(self):
         old = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1"], "ovh|vps-2027-model1|WAW": []}
         new = {"hetzner|cx33|fsn1": ["fsn1"], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": ["WAW"]}

@@ -334,7 +334,8 @@ STOCK_MAX = 20  # записей в списке наблюдения
 
 def stock_kb() -> InlineKeyboardMarkup:
     has = bool(stock.watch_list(CFG))
-    return kb([Btn(_('🆕 Новый сервер'), callback_data="stk:add"),
+    links = [[Btn(t, url=u)] for t, u in stock.available_links(CFG, STATE.stock)[:5]]
+    return kb(*links, [Btn(_('🆕 Новый сервер'), callback_data="stk:add"),
                Btn(_('⬆️ Апгрейд текущего'), callback_data="stk:up")],
               [Btn(_('🔄 Проверить сейчас'), callback_data="stk:r") if has else None,
                Btn(_('🗑 Убрать'), callback_data="stk:del") if has else None])
@@ -410,6 +411,9 @@ async def stock_add_locations(update: Update, prov: str, plan: str, show_all: bo
         elif show_all or any(st == "none" for _l, st in shown):
             lines.append(_('❌ у OVH — нет ничего: тариф распродан или здесь не продаётся (API это не различает).'))
     rows = [*rows_of(btns, 3), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*")]]
+    if any(st == "ok" for _l, st in shown):  # есть где заказать — сразу на страницу заказа (сам бот не заказывает)
+        rows.append([Btn(_('🛒 Заказать {plan}', plan=stock.plan_name(prov, plan)),
+                         url=stock.order_url(CFG, {"p": prov, "plan": plan}))])
     if hidden:
         rows.append([Btn(_('👁 Показать все локации ({n})', n=len(states)), callback_data=f"stk:ao:{plan}:all")])
     await edit(update, "\n".join(lines), kb(*rows, [_back()]))

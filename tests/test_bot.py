@@ -4869,6 +4869,10 @@ class ReportBotTest(unittest.TestCase):
                 self.assertNotIn("stk:aw:o:vps-2027-model2:UK", cbs)
                 self.assertIn("stk:aw:o:vps-2027-model2:GRA", cbs)
                 self.assertIn("stk:ao:vps-2027-model2:all", cbs)
+                order = [x for row in q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+                         for x in row if x.url]
+                self.assertEqual([x.text for x in order], ["🛒 Заказать VPS-2 (2027)"])
+                self.assertTrue(order[0].url.endswith("/vps/configurator/?planCode=vps-2027-model2"))
                 q, upd = press("stk:ao:vps-2027-model2:all")
                 text = q.edit_message_text.await_args.args[0]
                 cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
@@ -4879,8 +4883,12 @@ class ReportBotTest(unittest.TestCase):
             cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
             self.assertIn("stk:aw:h:cx33:fsn1", cbs)
             self.assertIn("stk:aw:h:cx33:*", cbs)
+            self.assertIn("https://console.hetzner.com/projects",
+                          [x.url for row in q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+                           for x in row])  # NBG1 ✅ — есть кнопка заказа
             for d in cbs:
-                self.assertLessEqual(len(d.encode()), 64, d)
+                if d is not None:  # у кнопки-ссылки callback_data нет
+                    self.assertLessEqual(len(d.encode()), 64, d)
             q, upd = press("stk:aw:h:cx33:fsn1")
             text = q.edit_message_text.await_args.args[0]
             self.assertIn("👁 Добавлено: Hetzner CX33 · FSN1", text)
@@ -4890,6 +4898,11 @@ class ReportBotTest(unittest.TestCase):
             resch.assert_called()
             q, upd = press("stk:aw:h:cx33:fsn1")
             self.assertIn("уже в списке", q.edit_message_text.await_args.args[0])
+            b.STATE.stock = {"hetzner|cx33|fsn1": ["fsn1"]}  # можно заказать — на экране списка кнопка заказа
+            rows = b.report_menu.stock_kb().inline_keyboard
+            self.assertEqual((rows[0][0].text, rows[0][0].url), ("🛒 Hetzner CX33", "https://console.hetzner.com/projects"))
+            b.STATE.stock = {"hetzner|cx33|fsn1": []}
+            self.assertIsNone(b.report_menu.stock_kb().inline_keyboard[0][0].url)
             q, upd = press("stk:r")
             self.assertTrue(b.STOCK.check.call_args.args[1])  # «Проверить сейчас» — мимо кэша
             q, upd = press("stk:del")

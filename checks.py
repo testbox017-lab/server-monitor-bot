@@ -72,8 +72,22 @@ def valid_server_name(name: str, max_len: int = 64) -> bool:
     return 0 < len(name) <= max_len and all(c.isalnum() or c in " ._-()" for c in name)
 
 
-def collect(cfg: dict) -> dict:
-    """Снимок текущего состояния сервера."""
+_cpu_lock = threading.Lock()
+_cpu_mark = [0.0]  # monotonic последнего замера CPU (psutil считает от прошлого вызова)
+
+
+def cpu_percent(fast: bool = False) -> float:
+    """Загрузка CPU. fast: без ожидания — среднее с прошлого замера (минутная проверка делает его каждую минуту);
+    если прошлый замер был меньше секунды назад, ждём секунду, иначе цифра будет случайной."""
+    with _cpu_lock:
+        quick = fast and time.monotonic() - _cpu_mark[0] >= 1
+        val = psutil.cpu_percent(interval=None if quick else 1)
+        _cpu_mark[0] = time.monotonic()
+    return val
+
+
+def collect(cfg: dict, fast: bool = False) -> dict:
+    """Снимок текущего состояния сервера. fast — для карточки: CPU без секундного ожидания."""
     vm = psutil.virtual_memory()
     sw = psutil.swap_memory()
     disks = {}
@@ -99,7 +113,7 @@ def collect(cfg: dict) -> dict:
     return {
         "host": host_name(cfg),
         "os": f"{platform.system()} {platform.release()}",
-        "cpu": psutil.cpu_percent(interval=1),
+        "cpu": cpu_percent(fast),
         "cpu_count": psutil.cpu_count(),
         "load": load,
         "ram": vm,
@@ -115,7 +129,7 @@ def status_text(cfg: dict, state: "AlertState | None" = None, banned_fn=None, po
                 now: float | None = None) -> str:
     """Карточка своего сервера. С state показывает то же, что карточка другого сервера (remote.server_text):
     службы, неудачные входы по SSH за час, блокировки бота и открытые наружу порты."""
-    s = collect(cfg)
+    s = collect(cfg, fast=True)
     lines = [
         f"🖥 <b>{s['host']}</b> ({s['os']})",
         _('⏱ Аптайм: {fmt_duration}', fmt_duration=fmt_duration(s['uptime'])),
@@ -394,8 +408,13 @@ def parse_inspect(text: str) -> dict[str, dict]:
     return out
 
 
-def container_stats() -> list[tuple[str, str, str]]:
-    """[(имя, CPU%, память)] для работающих контейнеров."""
+STATS_MAX_AGE = 180  # с: карточка берёт готовый docker stats из минутной проверки, если он не старше этого
+_stats_cache: dict = {"ts": 0.0, "rows": []}
+_stats_lock = threading.Lock()
+
+
+def fetch_container_stats() -> list[tuple[str, str, str]]:
+    """[(имя, CPU%, память)] для работающих контейнеров — сам docker stats (около 2 с: Docker делает два замера)."""
     r = docker("stats", "--no-stream", "--format", STATS_FMT, timeout=20)
     if r is None or r.returncode != 0:
         return []
@@ -405,6 +424,23 @@ def container_stats() -> list[tuple[str, str, str]]:
         if len(parts) == 3:
             rows.append((parts[0], parts[1], parts[2].split(" / ")[0]))
     return sorted(rows)
+
+
+def refresh_container_stats(now: float | None = None) -> list[tuple[str, str, str]]:
+    """Обновить кэш docker stats (вызывается из минутной проверки, в фоне)."""
+    rows = fetch_container_stats()
+    with _stats_lock:
+        _stats_cache["ts"], _stats_cache["rows"] = now or time.time(), rows
+    return rows
+
+
+def container_stats(now: float | None = None) -> list[tuple[str, str, str]]:
+    """Для карточки: свежий кэш из минутной проверки, а если его нет — замер на месте."""
+    now = now or time.time()
+    with _stats_lock:
+        if now - _stats_cache["ts"] <= STATS_MAX_AGE:
+            return list(_stats_cache["rows"])
+    return refresh_container_stats(now)
 
 
 CONTAINER_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")

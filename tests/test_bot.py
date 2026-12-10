@@ -4152,6 +4152,39 @@ class RemoteContainersTest(unittest.TestCase):
                                                              offsite_fn=lambda: None))
 
 
+class FastLocalCardTest(unittest.TestCase):
+    """Карточка своего сервера не ждёт docker stats и секундный замер CPU."""
+
+    def setUp(self):
+        checks._stats_cache.update(ts=0.0, rows=[])
+        self.addCleanup(checks._stats_cache.update, ts=0.0, rows=[])
+
+    def test_stats_from_cache(self):
+        rows = [("bot", "1.0%", "10MiB")]
+        with mock.patch.object(checks, "fetch_container_stats", return_value=rows) as f:
+            self.assertEqual(checks.refresh_container_stats(T0), rows)
+            self.assertEqual(checks.container_stats(T0 + 60), rows)
+            self.assertEqual(f.call_count, 1)
+
+    def test_stale_cache_fetches(self):
+        with mock.patch.object(checks, "fetch_container_stats", return_value=[("a", "1%", "1MiB")]) as f:
+            checks.refresh_container_stats(T0)
+            checks.container_stats(T0 + checks.STATS_MAX_AGE + 1)
+            checks.container_stats()  # без кэша (ts=0) — тоже замер на месте
+            self.assertEqual(f.call_count, 2)
+
+    def test_cpu_fast_no_wait(self):
+        with mock.patch.object(checks.psutil, "cpu_percent", return_value=7.0) as cp:
+            checks._cpu_mark[0] = 0.0
+            self.assertEqual(checks.cpu_percent(fast=True), 7.0)
+            cp.assert_called_with(interval=None)
+            checks.cpu_percent(fast=True)  # второй раз сразу: интервал слишком мал, ждём секунду
+            cp.assert_called_with(interval=1)
+            checks._cpu_mark[0] = 0.0
+            checks.cpu_percent()  # минутная проверка — как раньше, за секунду
+            cp.assert_called_with(interval=1)
+
+
 class LocalCardTest(unittest.TestCase):
     """Карточка своего сервера показывает те же строки, что карточка другого сервера."""
 

@@ -41,6 +41,10 @@ async def monitor_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await asyncio.to_thread(HIST.record, checks.LAST_SAMPLE)
     except Exception:
         log.exception("Не удалось записать историю")
+    try:  # заранее, чтобы карточка своего сервера открывалась сразу, а не ждала docker stats ~2 с
+        await asyncio.to_thread(checks.refresh_container_stats)
+    except Exception:
+        log.exception("Не удалось обновить docker stats")
     if CFG.get("heartbeat_url"):
         ok = await asyncio.to_thread(security.heartbeat, CFG["heartbeat_url"])
         if ok != STATE.heartbeat_ok:

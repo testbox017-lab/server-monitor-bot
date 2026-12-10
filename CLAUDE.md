@@ -97,6 +97,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `incidents.py` | Журнал инцидентов (180 дней) и недельный отчёт |
 | `report.py` | Отчёт о состоянии серверов (сутки/неделя/месяц/дата): снимки состояния раз в час (`snap`), дневные итоги метрик (`daily`), текст по серверам, календарь |
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
+| `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%; задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
 | `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30 |

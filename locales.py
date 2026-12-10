@@ -1837,6 +1837,14 @@ UK = {
         '🌍 Каталог якої країни OVH дивитися? Зараз: {c}. «Авто» — за регіоном акаунта.',
     'Авто':
         'Авто',
+    '🔴 Hetzner: сервер {name} не работает, статус {status}':
+        '🔴 Hetzner: сервер {name} не працює, статус {status}',
+    '📶 Hetzner: сервер {name} израсходовал {pct}% трафика тарифа за месяц ({used} из {incl})':
+        '📶 Hetzner: сервер {name} витратив {pct}% трафіку тарифу за місяць ({used} з {incl})',
+    '. Дальше исходящий трафик платный':
+        '. Далі вихідний трафік платний',
+    '✅ Hetzner: сервер {name} снова работает':
+        '✅ Hetzner: сервер {name} знову працює',
 }
 
 EN = {
@@ -3673,4 +3681,12 @@ EN = {
         '🌍 Which country\'s OVH catalog to use? Now: {c}. "Auto" follows the account region.',
     'Авто':
         'Auto',
+    '🔴 Hetzner: сервер {name} не работает, статус {status}':
+        '🔴 Hetzner: server {name} is down, status {status}',
+    '📶 Hetzner: сервер {name} израсходовал {pct}% трафика тарифа за месяц ({used} из {incl})':
+        "📶 Hetzner: server {name} has used {pct}% of the plan's monthly traffic ({used} of {incl})",
+    '. Дальше исходящий трафик платный':
+        '. Further outgoing traffic is billed',
+    '✅ Hetzner: сервер {name} снова работает':
+        '✅ Hetzner: server {name} is running again',
 }

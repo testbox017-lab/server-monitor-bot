@@ -782,6 +782,7 @@ class AlertState:
     status_feeds: dict[str, dict] = field(default_factory=dict)  # лента статуса хостинга → {id записи: время обновления}
     stock: dict[str, list | None] = field(default_factory=dict)  # «хостинг|тариф|локация» → где сейчас можно заказать
     stock_at: float = 0.0                                      # когда последний раз проверяли наличие тарифов
+    hetzner_watch: dict = field(default_factory=dict)          # тревоги Hetzner API: {"active": …, "pending": …}
 
     path: Path | None = field(default=None, repr=False, compare=False)
     load_error: str = field(default="", repr=False, compare=False)  # state.json был повреждён (текст для бота)

@@ -441,7 +441,7 @@ async def stock_multi(update: Update, prov: str, plan: str) -> None:
                 callback_data=f"stk:at:{p}:{plan}:{loc}") for loc, st in sorted(states.items())]
     text = "\n".join([_('☑️ <b>{p} {plan}</b>: отметьте локации, бот напишет, когда тариф появится хоть в одной '
                         'из них.', p=stock.PROVIDERS[prov], plan=html.escape(stock.plan_name(prov, plan))), "",
-                      _('Выбрано: {locs}', locs=html.escape(", ".join(x.upper() for x in sorted(sel)) or "—"))])
+                      _('Выбрано: {locs}', locs=html.escape(", ".join(stock.loc_name(prov, x) for x in sorted(sel)) or "—"))])
     rows = [*rows_of(btns, 2)]
     if sel:
         rows.append([Btn(_('👁 Следить за выбранными ({n})', n=len(sel)), callback_data=f"stk:aw:{p}:{plan}:+")])

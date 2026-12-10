@@ -70,6 +70,7 @@ class StockTest(unittest.TestCase):
         self.assertEqual(stock.plan_name("ovh", "vps-2027-model2"), "VPS-2 (2027)")
         self.assertEqual(stock.loc_name("hetzner", "fsn1"), "FSN1 (Фалькенштайн)")
         self.assertEqual(stock.loc_name("ovh", "XYZ"), "XYZ")
+        self.assertEqual(stock.loc_name("ovh", "EU-SOUTH-MIL"), "EU-SOUTH-MIL (Милан)")
         self.assertEqual(len(stock.watch_list(CFG)), 3)
 
     def test_ovh_state(self):
@@ -142,7 +143,7 @@ class StockTest(unittest.TestCase):
         self.assertEqual(stock.available_in({"fsn1": False, "ash": True}, "fsn1,hel1"), [])
         self.assertEqual(stock.loc_name("hetzner", "fsn1,hel1"), "FSN1 (Фалькенштайн), HEL1 (Хельсинки)")
         w = {"p": "hetzner", "plan": "cx33", "loc": "fsn1,nbg1,hel1"}
-        self.assertEqual(stock.status_line(w, ["nbg1"]), "✅ Hetzner CX33 · есть: NBG1")
+        self.assertEqual(stock.status_line(w, ["nbg1"]), "✅ Hetzner CX33 · есть: NBG1 (Нюрнберг)")
         self.assertIn("❌ Hetzner CX33 · FSN1 (Фалькенштайн), NBG1", stock.status_line(w, []))
         cfg = {"stock_watch": [w]}
         msg = stock.changes(cfg, {stock.key(w): []}, {stock.key(w): ["hel1"]})
@@ -188,7 +189,7 @@ class StockTest(unittest.TestCase):
         state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": None}
         text = stock.view_text(CFG, state, ["OVH: нет связи"], "09.12 20:00")
         self.assertIn("1. ❌ Hetzner CX33 · FSN1 (Фалькенштайн) — нет в наличии", text)
-        self.assertIn("2. ✅ Hetzner CX33 · есть: HEL1, NBG1", text)
+        self.assertIn("2. ✅ Hetzner CX33 · есть: HEL1 (Хельсинки), NBG1 (Нюрнберг)", text)
         self.assertIn("3. ❔ OVH VPS-1 (2027) · WAW (Варшава) — нет в каталоге", text)
         self.assertIn("⚠️ OVH: нет связи", text)
         self.assertIn("раз в 20 мин", text)

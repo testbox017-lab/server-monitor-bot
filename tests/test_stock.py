@@ -1,6 +1,7 @@
 """Наличие тарифов (stock.py): разбор ответов Hetzner Cloud API и OVH, уведомления, смена тарифа. В сеть не ходим."""
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -184,6 +185,24 @@ class StockTest(unittest.TestCase):
         state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["nbg1"], "ovh|vps-2027-model1|WAW": ["WAW"]}
         self.assertEqual([t for t, _u in stock.available_links(CFG, state)], ["🛒 Hetzner CX33", "🛒 OVH VPS-1 (2027)"])
         self.assertEqual(stock.available_links(CFG, {}), [])
+
+    def test_order_link_account_country(self):
+        """Ссылка на заказ — на сайт страны аккаунта (GET /me), как в панели: аккаунт WE на ca.api — /en/, не /en-ca/."""
+        keys = {**CFG, "billing": {"ovh": {"endpoint": "ovh-ca", "app_key": "a", "app_secret": "b", "consumer_key": "c"}},
+                "stock_watch": [{"p": "ovh", "plan": "vps-2027-model3", "loc": "UK"}]}
+        st = stock.Stock(http=lambda *a: {})
+        self.addCleanup(stock.ACCOUNT.clear)
+        with mock.patch.object(stock.billing.Ovh, "get", return_value={"ovhSubsidiary": "WE"}) as get, \
+             mock.patch.object(st, "locations", return_value={"UK": False}):
+            st.check(keys)
+            st.check(keys)
+        get.assert_called_once_with("/me")  # кэш на 6 ч
+        self.assertEqual(stock.order_url(keys, {"p": "ovh", "plan": "vps-2027-model3"}),
+                         "https://www.ovhcloud.com/en/vps/configurator/?planCode=vps-2027-model3")
+        self.assertIsNone(stock.Stock(http=lambda *a: {}).ovh_account_subsidiary(CFG))  # без ключей — не спрашиваем
+        st2 = stock.Stock(http=lambda *a: {})
+        with mock.patch.object(stock.billing.Ovh, "get", side_effect=stock.ApiError("403")):
+            self.assertIsNone(st2.ovh_account_subsidiary(keys))
 
     def test_view(self):
         state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": None}

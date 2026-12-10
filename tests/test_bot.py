@@ -4963,10 +4963,17 @@ class ReportBotTest(unittest.TestCase):
                 self.assertNotIn("stk:aw:o:vps-2027-model2:UK", cbs)
                 self.assertIn("stk:aw:o:vps-2027-model2:GRA", cbs)
                 self.assertIn("stk:ao:vps-2027-model2:all", cbs)
+                labels = [x.text for row in q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+                          for x in row]
+                self.assertIn("✅ BHS (Монреаль)", labels)  # и на кнопках с городом
                 order = [x for row in q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
                          for x in row if x.url]
                 self.assertEqual([x.text for x in order], ["🛒 Заказать VPS-2 (2027)"])
                 self.assertTrue(order[0].url.endswith("/vps/configurator/?planCode=vps-2027-model2"))
+                q, upd = press("stk:am:o:vps-2027-model2")
+                labels = [x.text for row in q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+                          for x in row]
+                self.assertIn("⬜ ⏳ GRA (Гравлин)", labels)
                 q, upd = press("stk:ao:vps-2027-model2:all")
                 text = q.edit_message_text.await_args.args[0]
                 cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])

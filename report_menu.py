@@ -397,7 +397,7 @@ async def stock_add_locations(update: Update, prov: str, plan: str, show_all: bo
     if len(hidden) == len(states):  # нигде ничего — прятать нечего
         hidden = []
     shown = sorted((k, v) for k, v in states.items() if k not in hidden)
-    btns = [Btn(MARK[st] + loc.upper(), callback_data=f"stk:aw:{p}:{plan}:{loc}") for loc, st in shown]
+    btns = [Btn(MARK[st] + stock.loc_name(prov, loc), callback_data=f"stk:aw:{p}:{plan}:{loc}") for loc, st in shown]
     lines = [_('🆕 <b>{p} {plan}</b> для нового сервера: в какой локации ждать?', p=stock.PROVIDERS[prov],
                plan=html.escape(stock.plan_name(prov, plan))), ""]
     lines += [MARK[st] + html.escape(stock.loc_name(prov, loc)) for loc, st in shown]
@@ -410,7 +410,7 @@ async def stock_add_locations(update: Update, prov: str, plan: str, show_all: bo
                            'различает). Сайт OVH такие локации тоже не показывает.', n=len(hidden)))
         elif show_all or any(st == "none" for _l, st in shown):
             lines.append(_('❌ у OVH — нет ничего: тариф распродан или здесь не продаётся (API это не различает).'))
-    rows = [*rows_of(btns, 3), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*"),
+    rows = [*rows_of(btns, 2), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*"),
                                  Btn(_('☑️ Несколько локаций'), callback_data=f"stk:am:{p}:{plan}")]]
     if any(st == "ok" for _l, st in shown):  # есть где заказать — сразу на страницу заказа (сам бот не заказывает)
         rows.append([Btn(_('🛒 Заказать {plan}', plan=stock.plan_name(prov, plan)),
@@ -437,7 +437,7 @@ async def stock_multi(update: Update, prov: str, plan: str) -> None:
         return
     sel = STOCK_SEL.setdefault((prov, plan), set()) & set(states)
     STOCK_SEL[(prov, plan)] = sel
-    btns = [Btn(("☑️ " if loc in sel else "⬜ ") + MARK[st].strip() + " " + loc.upper(),
+    btns = [Btn(("☑️ " if loc in sel else "⬜ ") + MARK[st].strip() + " " + stock.loc_name(prov, loc),
                 callback_data=f"stk:at:{p}:{plan}:{loc}") for loc, st in sorted(states.items())]
     text = "\n".join([_('☑️ <b>{p} {plan}</b>: отметьте локации, бот напишет, когда тариф появится хоть в одной '
                         'из них.', p=stock.PROVIDERS[prov], plan=html.escape(stock.plan_name(prov, plan))), "",

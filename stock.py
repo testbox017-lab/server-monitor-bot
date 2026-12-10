@@ -53,8 +53,15 @@ def loc_name(provider: str, loc: str) -> str:
     return f"{loc.upper()} ({_(city)})" if city else loc.upper()
 
 
+def plan_list(plan: str) -> list[str]:
+    """Тарифы записи: «cx33,cx43» — несколько (апгрейд: следим, станет ли доступен хоть один)."""
+    return [x for x in str(plan).split(",") if x]
+
+
 def plan_name(provider: str, plan: str) -> str:
-    """cx33 → CX33, vps-2027-model2 → VPS-2 (2027)."""
+    """cx33 → CX33, vps-2027-model2 → VPS-2 (2027); несколько — через « / »."""
+    if "," in plan:
+        return " / ".join(plan_name(provider, x) for x in plan_list(plan))
     if provider == "ovh":
         m = re.fullmatch(r"vps-(\d{4})-model(\d+)", plan)
         return f"VPS-{m.group(2)} ({m.group(1)})" if m else plan
@@ -181,6 +188,16 @@ class Stock:
             if w["p"] in failed:
                 continue
             try:
+                if "," in w["plan"]:  # несколько тарифов: в списке — тарифы, доступные в локации записи
+                    got, found = [], False
+                    for plan in plan_list(w["plan"]):
+                        locs = self.locations(cfg, w["p"], plan, force)
+                        if locs is not None:
+                            found = True
+                            if available_in(locs, w["loc"]):
+                                got.append(plan)
+                    res[key(w)] = got if found else None
+                    continue
                 locs = self.locations(cfg, w["p"], w["plan"], force)
             except ApiError as e:
                 errors.append(f"{PROVIDERS[w['p']]}: {e}")
@@ -258,7 +275,15 @@ def changes(cfg: dict, old: dict, new: dict) -> list[str]:
         was, now = set(old[k] or []), set(new[k] or [])
         name, prov = html.escape(plan_name(w["p"], w["plan"])), PROVIDERS[w["p"]]
         gained = sorted(now - was)
-        if gained and w.get("for"):
+        if gained and "," in w["plan"]:  # несколько тарифов: в списке тарифы, а не локации
+            plans = html.escape(", ".join(plan_name(w["p"], x) for x in gained))
+            where = html.escape(loc_name(w["p"], w["loc"]))
+            if w.get("for"):
+                out.append(_('⬆️ <b>{p}</b>: сервер {srv} можно перевести на {plans} — ресурсы в {where} появились',
+                             p=prov, srv=html.escape(w["for"]), plans=plans, where=where))
+            else:
+                out.append(_('🟢 <b>{p}</b>: можно заказать {plans} — {where}', p=prov, plans=plans, where=where))
+        elif gained and w.get("for"):
             out.append(_('⬆️ <b>{p}</b>: сервер {srv} можно перевести на тариф {plan} — ресурсы в {locs} появились',
                          p=prov, srv=html.escape(w["for"]), plan=name,
                          locs=html.escape(", ".join(loc_name(w["p"], x) for x in gained))))
@@ -337,6 +362,9 @@ def status_line(w: dict, locs) -> str:
     if locs == "?":
         return _('⚪ {p} {plan} · {where} — не удалось проверить', p=prov, plan=name, where=where)
     if locs:
+        if "," in w["plan"]:
+            return _('✅ {p} {plan} · {where} — есть: {plans}', p=prov, plan=name, where=where,
+                     plans=html.escape(", ".join(plan_name(w["p"], x) for x in locs)))
         if w["loc"] == "*" or "," in w["loc"]:
             return _('✅ {p} {plan} · есть: {locs}', p=prov, plan=name,
                      locs=html.escape(", ".join(x.upper() for x in locs)))

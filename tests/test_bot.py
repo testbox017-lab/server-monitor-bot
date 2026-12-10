@@ -4916,8 +4916,81 @@ class ReportBotTest(unittest.TestCase):
                 q, upd = press("stk:auo:vps-x.vps.ovh.net:+")
                 self.assertEqual(b.CFG["stock_watch"][-1], {"p": "ovh", "plan": "vps-2027-model3,vps-2027-model4",
                                                              "loc": "UK", "for": "vps-x"})
+                # правка: тарифы записи апгрейда — экран апгрейда с галочками нынешних тарифов, «💾 Сохранить»
+                q, upd = press("stk:ep:1")
+                text = q.edit_message_text.await_args.args[0]
+                self.assertIn("Выбрано: CX33, CX43", text)
+                rows = q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+                self.assertIn("💾 Сохранить (2)", [x.text for r in rows for x in r])
+                self.assertEqual(rows[-1][0].callback_data, "stk:ed")
+                press("stk:aut:h:7:cx43")
+                q, upd = press("stk:au:7:+")
+                self.assertIn("✏️ Запись 1 изменена", q.edit_message_text.await_args.args[0])
+                self.assertEqual(b.CFG["stock_watch"][0], {"p": "hetzner", "plan": "cx33", "loc": "fsn1", "for": "srv"})
+                self.assertEqual(len(b.CFG["stock_watch"]), 2)
+                q, upd = press("stk:ep:2")
+                self.assertIn("💾 Сохранить (2)", [x.text for r in q.edit_message_text.await_args.kwargs[
+                    "reply_markup"].inline_keyboard for x in r])
+                press("stk:aut:o:vps-x.vps.ovh.net:vps-2027-model4")
+                press("stk:auo:vps-x.vps.ovh.net:+")
+                self.assertEqual(b.CFG["stock_watch"][1], {"p": "ovh", "plan": "vps-2027-model3", "loc": "UK",
+                                                           "for": "vps-x"})
+                self.assertEqual(b.report_menu.STOCK_EDIT, {})
         finally:
             b.S.unset("stock_watch")
+
+    def test_stock_edit_records(self):
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        self.all_callbacks = BotButtonsTest.all_callbacks.__get__(self)
+        b.S.set("stock_watch", [{"p": "hetzner", "plan": "cx33", "loc": "fsn1"},
+                                {"p": "hetzner", "plan": "cx43", "loc": "*", "for": "srv"},
+                                {"p": "ovh", "plan": "vps-2027-model1", "loc": "BHS,GRA"}])
+        b.STATE.stock = {"hetzner|cx33|fsn1": ["fsn1"]}
+        states = {"BHS": "ok", "GRA": "win", "UK": "none"}
+        try:
+            with mock.patch.object(b.STATE, "save"), mock.patch("jobs.reschedule"), \
+                 mock.patch.object(b.STOCK, "check", return_value=({}, [])), \
+                 mock.patch.object(b.STOCK, "ovh_states", return_value=states):
+                q, upd = press("stk")
+                self.assertIn("stk:ed", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                q, upd = press("stk:ed")
+                self.assertEqual(self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]),
+                                 ["stk:e:1", "stk:e:2", "stk:e:3", "stk"])
+                q, upd = press("stk:e:1")
+                cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+                self.assertIn("✅ Hetzner CX33", q.edit_message_text.await_args.args[0])
+                # двигаем только внутри раздела: запись 2 — апгрейд, соседи 1 и 3 — новый сервер
+                self.assertEqual(cbs, ["stk:el:1", "stk:mv:1:d", "stk:d:1", "stk:ed"])
+                q, upd = press("stk:e:2")
+                self.assertEqual(self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]),
+                                 ["stk:ep:2", "stk:d:2", "stk:ed"])
+                q, upd = press("stk:mv:1:d")
+                self.assertEqual([w["plan"] for w in b.CFG["stock_watch"]], ["vps-2027-model1", "cx43", "cx33"])
+                self.assertIn("stk:mv:3:u", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                # локации записи OVH: галочки нынешних, сохранение заменяет запись на месте
+                q, upd = press("stk:el:1")
+                self.assertIn("Выбрано: BHS (Монреаль), GRA (Гравлин)", q.edit_message_text.await_args.args[0])
+                rows = q.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+                self.assertIn("💾 Сохранить (2)", [x.text for r in rows for x in r])
+                self.assertEqual(rows[-1][0].callback_data, "stk:ed")
+                press("stk:at:o:vps-2027-model1:GRA")
+                q, upd = press("stk:aw:o:vps-2027-model1:+")
+                self.assertIn("✏️ Запись 1 изменена", q.edit_message_text.await_args.args[0])
+                self.assertEqual(b.CFG["stock_watch"][0], {"p": "ovh", "plan": "vps-2027-model1", "loc": "BHS"})
+                self.assertEqual(len(b.CFG["stock_watch"]), 3)
+                # правка начата и брошена — обычное добавление потом не заменяет запись
+                press("stk:el:1")
+                press("stk:add")
+                q, upd = press("stk:aw:o:vps-2027-model1:UK")
+                self.assertEqual(len(b.CFG["stock_watch"]), 4)
+                q, upd = press("stk:d:4")
+                self.assertIn("🗑 Убрано", q.edit_message_text.await_args.args[0])
+                self.assertEqual(len(b.CFG["stock_watch"]), 3)
+        finally:
+            b.S.unset("stock_watch")
+            b.report_menu.STOCK_EDIT.clear()
+            b.report_menu.STOCK_SEL.clear()
 
     def test_stock_buttons(self):
         b = self.bot
@@ -5022,7 +5095,9 @@ class ReportBotTest(unittest.TestCase):
             self.assertIsNone(b.report_menu.stock_kb().inline_keyboard[0][0].url)
             q, upd = press("stk:r")
             self.assertTrue(b.STOCK.check.call_args.args[1])  # «Проверить сейчас» — мимо кэша
-            q, upd = press("stk:del")
+            q, upd = press("stk:del")  # кнопка старых сообщений ведёт к правке
+            self.assertIn("stk:e:1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press("stk:e:1")
             self.assertIn("stk:d:1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
             q, upd = press("stk:d:1")
             self.assertIn("🗑 Убрано", q.edit_message_text.await_args.args[0])

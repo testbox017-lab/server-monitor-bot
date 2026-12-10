@@ -136,6 +136,21 @@ class StockTest(unittest.TestCase):
         msg = stock.changes(up, {"hetzner|cx43|fsn1|srv": ["fsn1"]}, {"hetzner|cx43|fsn1|srv": []})
         self.assertIn("перейти на CX43 на сервере srv снова нельзя", msg[0])
 
+    def test_order_links(self):
+        old = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1"], "ovh|vps-2027-model1|WAW": []}
+        new = {"hetzner|cx33|fsn1": ["fsn1"], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": ["WAW"]}
+        self.assertEqual(stock.order_links(CFG, old, new), [
+            ("🛒 Hetzner CX33", "https://console.hetzner.com/projects"),  # две записи CX33 — одна кнопка
+            ("🛒 OVH VPS-1 (2027)", "https://www.ovhcloud.com/en-ca/vps/configurator/?planCode=vps-2027-model1")])
+        self.assertEqual(stock.order_links(CFG, new, new), [])  # ничего не появилось
+        self.assertEqual(stock.order_links(CFG, {}, new), [])  # первая проверка
+        gb = {**CFG, "stock_ovh_subsidiary": "GB"}
+        self.assertIn("www.ovhcloud.com/en-gb/vps/configurator/", stock.order_url(gb, {"p": "ovh", "plan": "x"}))
+        self.assertIn("en-ie", stock.order_url({**CFG, "stock_ovh_subsidiary": "ZZ"}, {"p": "ovh", "plan": "x"}))
+        up = {"stock_watch": [{"p": "ovh", "plan": "vps-2027-model2", "loc": "UK", "for": "vps-x"}]}
+        self.assertEqual(stock.order_links(up, {"ovh|vps-2027-model2|UK|vps-x": []},
+                                           {"ovh|vps-2027-model2|UK|vps-x": ["UK"]}), [])  # апгрейд — в панели
+
     def test_view(self):
         state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": None}
         text = stock.view_text(CFG, state, ["OVH: нет связи"], "09.12 20:00")

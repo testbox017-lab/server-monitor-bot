@@ -270,7 +270,8 @@ async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     for e in errors:  # API хостинга не ответил — не авария, проверим в следующий раз
         log.warning("Наличие тарифов: %s", e)
-    msgs = stock.changes(CFG, STATE.stock, res)
+    old_state = STATE.stock
+    msgs = stock.changes(CFG, old_state, res)
     keep = {stock.key(w) for w in stock.watch_list(CFG)}
     STATE.stock = {k: v for k, v in {**STATE.stock, **res}.items() if k in keep}
     STATE.stock_at = time.time()
@@ -278,8 +279,9 @@ async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if msgs:
         now = time.time()
         silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
-        await broadcast(ctx.bot, "\n".join(msgs), kb([Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]),
-                        silent=silent)
+        links = [[Btn(text, url=url)] for text, url in stock.order_links(CFG, old_state, res)[:5]]
+        await broadcast(ctx.bot, "\n".join(msgs),
+                        kb(*links, [Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]), silent=silent)
 
 
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:

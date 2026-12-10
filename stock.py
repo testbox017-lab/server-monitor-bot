@@ -270,6 +270,44 @@ def changes(cfg: dict, old: dict, new: dict) -> list[str]:
     return out
 
 
+# Страница заказа: сайт OVH по стране каталога, конфигуратор сразу с нужным тарифом. Заказ — только там, бот не заказывает.
+OVH_SITE = {"CA": "https://www.ovhcloud.com/en-ca", "GB": "https://www.ovhcloud.com/en-gb",
+            "IE": "https://www.ovhcloud.com/en-ie", "FR": "https://www.ovhcloud.com/fr",
+            "DE": "https://www.ovhcloud.com/de", "PL": "https://www.ovhcloud.com/pl",
+            "ES": "https://www.ovhcloud.com/es-es", "IT": "https://www.ovhcloud.com/it",
+            "NL": "https://www.ovhcloud.com/nl", "QC": "https://www.ovhcloud.com/fr-ca",
+            "WE": "https://www.ovhcloud.com/en", "ASIA": "https://www.ovhcloud.com/asia",
+            "AU": "https://www.ovhcloud.com/en-au", "SG": "https://www.ovhcloud.com/en-sg",
+            "IN": "https://www.ovhcloud.com/en-in", "US": "https://us.ovhcloud.com"}
+HETZNER_CONSOLE = "https://console.hetzner.com/projects"
+
+
+def order_url(cfg: dict, w: dict) -> str:
+    """Куда идти заказывать: OVH — конфигуратор VPS с тарифом, Hetzner — проекты в Console
+    (там «Add server» или смена тарифа сервера; id проекта API не отдаёт)."""
+    if w["p"] == "ovh":
+        site = OVH_SITE.get(ovh_endpoint(cfg)[1], OVH_SITE["IE"])
+        return f"{site}/vps/configurator/?{urllib.parse.urlencode({'planCode': w['plan']})}"
+    return HETZNER_CONSOLE
+
+
+def order_links(cfg: dict, old: dict, new: dict) -> list[tuple[str, str]]:
+    """Кнопки к уведомлению «можно заказать»: (текст, ссылка) по записям, где появились новые локации.
+    Апгрейд VPS OVH делается в панели, а не в конфигураторе, — для него кнопки нет."""
+    out = []
+    for w in watch_list(cfg):
+        k = key(w)
+        if k not in new or k not in old or not set(new[k] or []) - set(old[k] or []):
+            continue
+        if w["p"] == "ovh" and w.get("for"):
+            continue
+        label = _('🛒 {p} {plan}', p=PROVIDERS[w["p"]], plan=plan_name(w["p"], w["plan"]))
+        link = (label, order_url(cfg, w))
+        if link not in out:
+            out.append(link)
+    return out
+
+
 def status_line(w: dict, locs) -> str:
     name = html.escape(plan_name(w["p"], w["plan"]))
     where = html.escape(loc_name(w["p"], w["loc"]))

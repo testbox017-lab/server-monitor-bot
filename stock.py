@@ -123,19 +123,25 @@ class Stock:
 
     # ---------- OVH ----------
 
+    def ovh_catalog(self, cfg: dict, force: bool = False) -> dict:
+        base, sub = ovh_endpoint(cfg)
+        return self._get(f"{base}/order/catalog/public/vps?ovhSubsidiary={urllib.parse.quote(sub)}", {},
+                         ttl=CATALOG_SEC, force=force) or {}
+
     def ovh_plans(self, cfg: dict, force: bool = False) -> list[dict]:
         """[{"plan": "vps-2027-model1", "name": "VPS-1"}] — тарифы VPS последнего поколения из каталога."""
-        base, sub = ovh_endpoint(cfg)
-        d = self._get(f"{base}/order/catalog/public/vps?ovhSubsidiary={urllib.parse.quote(sub)}", {},
-                      ttl=CATALOG_SEC, force=force) or {}
-        return ovh_plan_list(d)
+        return ovh_plan_list(self.ovh_catalog(cfg, force))
 
     def ovh_datacenters(self, cfg: dict, plan: str, force: bool = False) -> dict[str, bool]:
-        """{"WAW": True, "UK": False, …} для тарифа."""
+        """{"WAW": True, "UK": False, …} для тарифа — только датацентры, где тариф продаётся (по каталогу)."""
         base, sub = ovh_endpoint(cfg)
         q = urllib.parse.urlencode({"ovhSubsidiary": sub, "planCode": plan})
         d = self._get(f"{base}/vps/order/rule/datacenter?{q}", {}, force=force) or {}
-        return ovh_status(d)
+        try:
+            sold = ovh_plan_datacenters(self.ovh_catalog(cfg), plan)
+        except ApiError:  # каталог не ответил — показываем всё, что дало правило заказа
+            sold = None
+        return ovh_status(d, sold)
 
     def ovh_vps(self, cfg: dict) -> list[dict]:
         """VPS аккаунта OVH для апгрейда; нужны ключи billing.ovh (права GET)."""
@@ -180,22 +186,43 @@ class Stock:
 
 
 def hetzner_status(t: dict) -> dict[str, bool]:
-    """{локация: можно заказать}; локации, где тариф снят с продажи (deprecation), — False."""
+    """{локация: можно заказать}. Локаций, где тариф не продаётся, в ответе нет; где снят с продажи
+    (deprecation), — тоже не показываем: там его уже не закажешь, ждать нечего."""
     out = {}
     for loc in t.get("locations") or []:
         name = loc.get("name") or (loc.get("location") or {}).get("name")
-        if name:
-            out[name] = bool(loc.get("available")) and not loc.get("deprecation")
+        if name and not loc.get("deprecation"):
+            out[name] = bool(loc.get("available"))
     return out
 
 
-def ovh_status(d) -> dict[str, bool]:
-    out = {}
+def ovh_plan_datacenters(catalog, plan: str) -> set[str] | None:
+    """Датацентры, где тариф вообще продаётся: значения настройки vps_datacenter тарифа в каталоге.
+    None — каталог этого не сказал (тогда не фильтруем)."""
+    for p in (catalog.get("plans") if isinstance(catalog, dict) else None) or []:
+        if p.get("planCode") != plan:
+            continue
+        for c in p.get("configurations") or []:
+            if c.get("name") == "vps_datacenter" and c.get("values"):
+                return {str(v).upper() for v in c["values"]}
+        return None
+    return None
+
+
+def ovh_status(d, sold: set[str] | None = None) -> dict[str, bool]:
+    """{датацентр: можно заказать}. Правило заказа перечисляет все датацентры OVH, в том числе те, где тарифа
+    нет вовсе, — их убираем по списку из каталога (sold). Если по списку не осталось ничего, не фильтруем."""
+    out, codes = {}, {}
     for dc in (d.get("datacenters") if isinstance(d, dict) else None) or []:
-        code = dc.get("datacenter")
-        if code:
+        name = dc.get("datacenter")
+        if name:
             st = dc.get("linuxStatus") or dc.get("status")
-            out[str(code)] = st == "available"
+            out[str(name)] = st == "available"
+            codes[str(name)] = {str(name).upper(), str(dc.get("code") or "").upper()}
+    if sold:
+        kept = {k: v for k, v in out.items() if codes[k] & sold}
+        if kept:
+            return kept
     return out
 
 
@@ -310,10 +337,7 @@ def upgrade_options(server: dict, types: list[dict]) -> list[dict]:
         if num(t.get("cores")) <= num(cur.get("cores")) and num(t.get("memory")) <= num(cur.get("memory")):
             continue
         st = hetzner_status(t)
-        if loc not in st:
-            continue
-        here = next((x for x in t.get("locations") or [] if x.get("name") == loc), {})
-        if here.get("deprecation"):
+        if loc not in st:  # нет в этой локации или снят с продажи
             continue
         out.append({"name": t["name"], "cores": t.get("cores"), "memory": t.get("memory"), "disk": t.get("disk"),
                     "available": st[loc], "price": billing._price(t.get("prices"), loc, "price_monthly")})

@@ -227,8 +227,9 @@ def cleanup() -> None:
 
 # ---------- бэкапы ----------
 
-def watch_dirs() -> list[tuple[str, float]]:
-    """[(папка, максимальный возраст в часах)] из WATCH_FILE: «/var/backups/x 26»."""
+def watch_entries() -> list[tuple[str, float, bool]]:
+    """[(папка, максимальный возраст в часах, забирать ли на ПК)] из WATCH_FILE: «/var/backups/x 26»,
+    «/root/copies 26 nopull» — только следить за свежестью: эту папку не отдаёт pull-stream."""
     out = []
     try:
         with open(WATCH_FILE, encoding="utf-8") as f:
@@ -240,10 +241,15 @@ def watch_dirs() -> list[tuple[str, float]]:
                 path = parts[0]
                 hours = float(parts[1]) if len(parts) > 1 else 26.0
                 if os.path.isabs(path):
-                    out.append((os.path.normpath(path), hours))
+                    out.append((os.path.normpath(path), hours, "nopull" not in parts[2:]))
     except (OSError, ValueError):
         pass
     return out
+
+
+def watch_dirs() -> list[tuple[str, float]]:
+    """[(папка, максимальный возраст в часах)] из WATCH_FILE: «/var/backups/x 26»."""
+    return [(path, hours) for path, hours, _ in watch_entries()]
 
 
 def backup_files(path: str) -> list[tuple[str, int, float]]:
@@ -321,7 +327,9 @@ def newest_copies() -> list[tuple[str, str, str, int]]:
     if own:
         out.append(("monitor-bot", OWN_BACKUPS, own[0][0], own[0][1]))
     used = {"monitor-bot"}
-    for path, _ in watch_dirs():
+    for path, _, pull in watch_entries():
+        if not pull:  # «nopull»: копия и так есть на ПК другим путём, здесь только следим за свежестью
+            continue
         files = [f for f in backup_files(path) if not f[0].startswith("latest")] or backup_files(path)
         if not files:
             continue

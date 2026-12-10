@@ -1,0 +1,27 @@
+#!/bin/bash
+# /usr/local/bin/hetzner-bot-backup  (root:root, 755) — ставится на сервер, где работает hetzner-bot (OVH).
+# Ежедневная копия данных hetzner-bot (data/: state.json, checks.json) — без .env с токенами.
+# Папку /var/backups/hetzner-bot видит агент (backup-watch): монитор следит за свежестью, ПК забирает копию.
+set -euo pipefail
+umask 077
+
+SRC="${SRC:-/opt/hetzner-bot/data}"
+DIR="${BACKUP_DIR:-/var/backups/hetzner-bot}"
+KEEP=14
+
+install -d -m 700 "$DIR"
+# Недописанная копия лежит в подпапке: агент и выгрузка на ПК видят только готовые файлы.
+tmp="$(mktemp -d "$DIR/.tmp.XXXXXX")"
+trap 'rm -rf -- "$tmp"' EXIT
+
+name="hetzner-bot-$(date -u +%Y-%m-%d_%H%M).tar.gz"
+tar -czf "$tmp/$name" -C "$SRC" .
+tar -tzf "$tmp/$name" > /dev/null
+mv -- "$tmp/$name" "$DIR/$name"
+
+# Имена содержат дату, поэтому сортировка по имени — это сортировка по времени.
+mapfile -t files < <(find "$DIR" -maxdepth 1 -type f -name 'hetzner-bot-*.tar.gz' | sort -r)
+for old in "${files[@]:KEEP}"; do
+    rm -f -- "$old"
+done
+echo "$(date -u +%FT%TZ) готово: $DIR/$name ($(du -h "$DIR/$name" | cut -f1))"

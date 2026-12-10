@@ -4889,6 +4889,21 @@ class ReportBotTest(unittest.TestCase):
             for d in cbs:
                 if d is not None:  # у кнопки-ссылки callback_data нет
                     self.assertLessEqual(len(d.encode()), 64, d)
+            self.assertIn("stk:am:h:cx33", cbs)
+            q, upd = press("stk:am:h:cx33")  # несколько локаций галочками
+            cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+            self.assertIn("stk:at:h:cx33:nbg1", cbs)
+            self.assertNotIn("stk:aw:h:cx33:+", cbs)  # пока ничего не выбрано
+            press("stk:at:h:cx33:fsn1")
+            press("stk:at:h:cx33:hel1")
+            q, upd = press("stk:at:h:cx33:hel1")  # повторное нажатие снимает галочку (hel1 у тарифа и нет)
+            q, upd = press("stk:at:h:cx33:nbg1")
+            self.assertIn("Выбрано: FSN1, NBG1", q.edit_message_text.await_args.args[0])
+            q, upd = press("stk:aw:h:cx33:+")
+            self.assertIn("👁 Добавлено: Hetzner CX33 · FSN1 (Фалькенштайн), NBG1", q.edit_message_text.await_args.args[0])
+            self.assertEqual(b.CFG["stock_watch"], [{"p": "hetzner", "plan": "cx33", "loc": "fsn1,nbg1"}])
+            b.S.set("stock_watch", [])
+            b.STATE.stock = {}
             q, upd = press("stk:aw:h:cx33:fsn1")
             text = q.edit_message_text.await_args.args[0]
             self.assertIn("👁 Добавлено: Hetzner CX33 · FSN1", text)

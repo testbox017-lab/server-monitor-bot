@@ -31,7 +31,8 @@ HETZNER_CITY = {"fsn1": N_('Фалькенштайн'), "nbg1": N_('Нюрнбе
                 "hil": N_('Хиллсборо'), "sin": N_('Сингапур')}
 OVH_CITY = {"GRA": N_('Гравлин'), "SBG": N_('Страсбург'), "RBX": N_('Рубе'), "BHS": N_('Монреаль'),
             "WAW": N_('Варшава'), "UK": N_('Лондон'), "DE": N_('Франкфурт'), "SGP": N_('Сингапур'),
-            "SYD": N_('Сидней'), "YNM": N_('Мумбаи'), "YYZ": N_('Торонто'), "US-EAST-VA": N_('Вирджиния'),
+            "SYD": N_('Сидней'), "YNM": N_('Мумбаи'),
+            "EU-SOUTH-MIL": N_('Милан'), "EU-WEST-RBX": N_('Рубе'), "YYZ": N_('Торонто'), "US-EAST-VA": N_('Вирджиния'),
             "US-WEST-OR": N_('Орегон')}
 
 
@@ -367,7 +368,7 @@ def status_line(w: dict, locs) -> str:
                      plans=html.escape(", ".join(plan_name(w["p"], x) for x in locs)))
         if w["loc"] == "*" or "," in w["loc"]:
             return _('✅ {p} {plan} · есть: {locs}', p=prov, plan=name,
-                     locs=html.escape(", ".join(x.upper() for x in locs)))
+                     locs=html.escape(", ".join(loc_name(w["p"], x) for x in locs)))
         return _('✅ {p} {plan} · {where} — можно заказать', p=prov, plan=name, where=where)
     return _('❌ {p} {plan} · {where} — нет в наличии', p=prov, plan=name, where=where)
 

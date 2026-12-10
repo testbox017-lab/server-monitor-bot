@@ -4992,7 +4992,7 @@ class ReportBotTest(unittest.TestCase):
             press("stk:at:h:cx33:hel1")
             q, upd = press("stk:at:h:cx33:hel1")  # повторное нажатие снимает галочку (hel1 у тарифа и нет)
             q, upd = press("stk:at:h:cx33:nbg1")
-            self.assertIn("Выбрано: FSN1, NBG1", q.edit_message_text.await_args.args[0])
+            self.assertIn("Выбрано: FSN1 (Фалькенштайн), NBG1 (Нюрнберг)", q.edit_message_text.await_args.args[0])
             q, upd = press("stk:aw:h:cx33:+")
             self.assertIn("👁 Добавлено: Hetzner CX33 · FSN1 (Фалькенштайн), NBG1", q.edit_message_text.await_args.args[0])
             self.assertEqual(b.CFG["stock_watch"], [{"p": "hetzner", "plan": "cx33", "loc": "fsn1,nbg1"}])

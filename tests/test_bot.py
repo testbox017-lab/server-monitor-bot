@@ -1960,6 +1960,17 @@ class HelperOffsiteTest(unittest.TestCase):
                          [("monitor-bot", "monitor-bot-2026-11-15_034500.tar.gz"),
                           ("weather-bot", "weather-2026-11-15.tar.gz")])
 
+    def test_newest_copies_nopull(self):
+        other = Path(self.h.WATCH_FILE).parent / "copies"
+        other.mkdir()
+        (other / "bot-2026-11-15.db").write_bytes(b"x")
+        with open(self.h.WATCH_FILE, "a", encoding="utf-8") as f:
+            f.write(f"{other} 30 nopull\n")
+        self.assertEqual([(i[0], i[2]) for i in self.h.newest_copies()],
+                         [("monitor-bot", "monitor-bot-2026-11-15_034500.tar.gz"),
+                          ("weather-bot", "weather-2026-11-15.tar.gz")])
+        self.assertEqual(self.h.watch_dirs()[-1], (str(other), 30.0))   # за свежестью бот следит
+
     def test_pull_stream(self):
         import hashlib
         import io

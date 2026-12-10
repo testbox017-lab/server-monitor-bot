@@ -44,7 +44,10 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
   База в томе `bankinfo_bot_db-data`, порт 5432 на хост не опубликован, секреты в `.env` рядом с compose-файлом.
   Монитор видит оба контейнера через `containers_auto`, в `config.yaml` ничего добавлять не пришлось.
   Копия базы — каждый день в 03:40 UTC (`/usr/local/bin/bankinfo-bot-backup`, `/etc/cron.d/bankinfo-bot-backup`),
-  хранятся 14 в `/var/backups/bankinfo_bot`, папка есть в `backup-watch`.
+  хранятся 14 в `/var/backups/bankinfo_bot`, папка есть в `backup-watch`. Скрипт же пишет строку «Бэкап:» для
+  /status BankInfo (`/root/BankInfo_bot/run/backup-status`). Свой `scripts/backup.sh` BankInfo (cron
+  `/etc/cron.d/bankinfo-backup`) выключен 2026-12-10 как дубль: файл cron в `/root/bankinfo-backup.cron.disabled-20261210`,
+  старые копии в `/root/backups/bankinfo`. Его ставит `scripts/server-setup.sh` BankInfo — при повторном запуске убрать снова.
 - **Docker на Hetzner — из репозитория Docker** (`docker-ce`, `containerd.io`), с 2026-12-01 вместо пакетов Ubuntu
   (`docker.io`, `containerd`, `runc`). Службы по-прежнему `docker` и `containerd`, поэтому `services` и
   `allowed-services` не менялись, `docker-poll` помощника работает. `docker compose` — прежний
@@ -55,7 +58,11 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
   `/etc/monitor-bot/update-repo`; результаты `/run/monitor-bot-update.json`, `/run/monitor-bot-apt.json`;
   отметки выгрузки на ПК `/var/lib/monitor-bot-offsite/status.json`.
 - **Второй сервер — OVH** (имя в боте `ovh`, Ubuntu 26.04). На нём `weather-bot` (git-клон, бэкап 03:30 UTC,
-  свой сторож в cron) и `alerts_bot` (контейнер `alerts_bot-bot-1`, бэкап `bot.db` 03:35 UTC). Там: вход только
+  свой сторож в cron), `alerts_bot` (контейнер `alerts_bot-bot-1`) и `hetzner-bot` (контейнер). Копии на OVH:
+  weather-bot — cron 03:30 UTC; alerts_bot — сам бот в 02:00 UTC в `/root/alerts_bot/data/backups`
+  (`/var/backups/alerts_bot` — ссылка туда; cron-копия 03:35 и отправка в Telegram выключены 2026-12-10 как дубли);
+  hetzner-bot — `deploy/hetzner-bot-backup`, cron 03:45 UTC, `data/` без `.env`. Копии alerts_bot забирает и Hetzner
+  (`/root/alerts_backup`, root-crontab 03:30 UTC, ключ на OVH `rrsync -ro`), в `backup-watch` Hetzner — с `nopull`. Там: вход только
   по ключу, ufw (только SSH), fail2ban (главный сервер в `ignoreip`), Docker. Бот заходит туда ключом, который
   в `authorized_keys` ограничен `command="/usr/local/sbin/monitor-agent",restrict`. Агенту разрешено
   перезапускать только службы из `/etc/monitor-agent/allowed-services` (cron, docker, containerd).

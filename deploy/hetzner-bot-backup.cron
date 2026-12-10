@@ -1,0 +1,3 @@
+# /etc/cron.d/hetzner-bot-backup  (root:root, 644) — на сервере с hetzner-bot (OVH)
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+45 3 * * * root /usr/local/bin/hetzner-bot-backup >> /var/log/hetzner-bot-backup.log 2>&1

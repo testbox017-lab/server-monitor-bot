@@ -7,11 +7,19 @@ umask 077
 DIR="${BACKUP_DIR:-/var/backups/bankinfo_bot}"
 CONTAINER="${DB_CONTAINER:-bankinfo_bot-db-1}"
 KEEP=14
+# Строка «Бэкап:» в /status и /ping BankInfo_bot берётся из этого файла (папка run/ смонтирована в контейнер).
+STATUS="${STATUS_FILE:-/root/BankInfo_bot/run/backup-status}"
+
+status() {
+    [ -d "$(dirname -- "$STATUS")" ] || return 0
+    printf '%s %s\n' "$(TZ=Europe/Kyiv date '+%d.%m.%Y %H:%M')" "$1" > "$STATUS.tmp" && chmod 644 "$STATUS.tmp" && mv -f -- "$STATUS.tmp" "$STATUS" || true
+}
 
 install -d -m 700 "$DIR"
 # Недописанная копия лежит в подпапке: монитор и выгрузка на ПК видят только готовые файлы.
 tmp="$(mktemp -d "$DIR/.tmp.XXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
+trap 'status "НЕ УДАЛСЯ, см. /var/log/bankinfo-bot-backup.log"' ERR
 
 name="bankinfo-$(date -u +%Y-%m-%d_%H%M%S).sql.gz"
 docker exec "$CONTAINER" pg_dump -U bankinfo -d bankinfo | gzip > "$tmp/$name"
@@ -20,6 +28,7 @@ gzip -t "$tmp/$name"
 tail_text="$(gzip -dc "$tmp/$name" | tail -n 10)"
 if [[ "$tail_text" != *"PostgreSQL database dump complete"* ]]; then
     echo "$(date -u +%FT%TZ) ошибка: копия неполная" >&2
+    status "НЕ УДАЛСЯ: копия неполная, см. /var/log/bankinfo-bot-backup.log"
     exit 1
 fi
 mv -- "$tmp/$name" "$DIR/$name"
@@ -29,4 +38,5 @@ mapfile -t files < <(find "$DIR" -maxdepth 1 -type f -name 'bankinfo-*.sql.gz' |
 for old in "${files[@]:KEEP}"; do
     rm -f -- "$old"
 done
+status "OK, $(( $(stat -c %s "$DIR/$name") / 1024 )) КБ"
 echo "$(date -u +%FT%TZ) готово: $DIR/$name"

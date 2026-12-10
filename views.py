@@ -25,12 +25,14 @@ B_REPORT = N_('📋 Отчёт')
 B_BILLING = N_('💰 Оплата')
 B_SERVERS = N_('🖥 Серверы')
 B_NEWS = N_('📣 Хостинги')
+B_STOCK = N_('📦 Тарифы')
 
 def main_kb() -> ReplyKeyboardMarkup:
     """Клавиатура внизу чата на текущем языке. После смены языка её присылают заново."""
     return ReplyKeyboardMarkup(
         [[KeyboardButton(_(B_SERVERS)), KeyboardButton(_(B_ALERTS)), KeyboardButton(_(B_NEWS))],
-         [KeyboardButton(_(B_REPORT)), KeyboardButton(_(B_BILLING)), KeyboardButton(_(B_SETTINGS))]],
+         [KeyboardButton(_(B_REPORT)), KeyboardButton(_(B_BILLING)), KeyboardButton(_(B_STOCK))],
+         [KeyboardButton(_(B_SETTINGS))]],
         resize_keyboard=True, is_persistent=True)
 
 def all_servers_btn() -> Btn | None:

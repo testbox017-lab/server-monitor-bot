@@ -287,8 +287,7 @@ async def cmd_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 # ---------- Оплата серверов ----------
 
 def billing_kb() -> InlineKeyboardMarkup:
-    return kb([Btn(_('🔄 Обновить'), callback_data="bill:r"), Btn(_('🔑 Как подключить'), callback_data="bill:setup")],
-              [Btn(_('📦 Наличие тарифов'), callback_data="stk")])
+    return kb([Btn(_('🔄 Обновить'), callback_data="bill:r"), Btn(_('🔑 Как подключить'), callback_data="bill:setup")])
 
 
 async def billing_text(force: bool = False) -> str:

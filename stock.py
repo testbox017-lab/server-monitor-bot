@@ -15,6 +15,7 @@ linuxStatus available / out-of-stock; ключи не нужны. Тарифы �
 from __future__ import annotations
 
 import html
+import logging
 import re
 import time
 import urllib.parse
@@ -23,8 +24,12 @@ import billing
 from billing import ApiError, http_json, num
 from i18n import N_, _
 
+log = logging.getLogger("monitor_bot")
 PROVIDERS = {"hetzner": "Hetzner", "ovh": "OVH"}
 SUBSIDIARY = {"ovh-eu": "FR", "ovh-ca": "CA", "ovh-us": "US"}
+# ovhSubsidiary самого аккаунта OVH (GET /me): ссылка на заказ ведёт на сайт этой страны — как в панели OVH и с теми же
+# ценами. Регион API ovh-ca обслуживает и CA (канадские доллары), и WE (сайт /en/, доллары США).
+ACCOUNT: dict[str, str] = {}
 CACHE_SEC = 60          # список тарифов Hetzner и ответы OVH на время одной проверки и кнопок
 CATALOG_SEC = 6 * 3600  # каталог тарифов OVH меняется редко
 HETZNER_CITY = {"fsn1": N_('Фалькенштайн'), "nbg1": N_('Нюрнберг'), "hel1": N_('Хельсинки'), "ash": N_('Эшберн'),
@@ -181,10 +186,30 @@ class Stock:
         dcs = self.ovh_datacenters(cfg, plan, force)
         return dcs or None
 
+    def ovh_account_subsidiary(self, cfg: dict) -> str | None:
+        """Страна аккаунта OVH (ovhSubsidiary из GET /me) — нужны ключи billing.ovh; без них или при ошибке None."""
+        conf = billing.configured(cfg)["ovh"]
+        if not conf:
+            return None
+        hit = self.cache.get("ovh-me")
+        if hit and time.time() - hit[0] < CATALOG_SEC:
+            return hit[1]
+        try:
+            sub = str((billing.Ovh(conf, self.http).get("/me") or {}).get("ovhSubsidiary") or "").upper() or None
+        except Exception as e:  # ссылка просто останется по стране каталога
+            log.warning("OVH /me: %s", e)
+            sub = None
+        self.cache["ovh-me"] = (time.time(), sub)
+        if sub:
+            ACCOUNT["sub"] = sub
+        return sub
+
     def check(self, cfg: dict, force: bool = False) -> tuple[dict[str, list | None], list[str]]:
         """По каждой записи списка: локации, где сейчас можно заказать (None — тариф не найден).
         Записи провайдера, который не ответил, пропускаются; ошибки — вторым значением."""
         res, errors, failed = {}, [], set()
+        if any(w["p"] == "ovh" for w in watch_list(cfg)):
+            self.ovh_account_subsidiary(cfg)
         for w in watch_list(cfg):
             if w["p"] in failed:
                 continue
@@ -312,7 +337,8 @@ OVH_SITE = {"CA": "https://www.ovhcloud.com/en-ca", "GB": "https://www.ovhcloud.
             "NL": "https://www.ovhcloud.com/nl", "QC": "https://www.ovhcloud.com/fr-ca",
             "WE": "https://www.ovhcloud.com/en", "ASIA": "https://www.ovhcloud.com/asia",
             "AU": "https://www.ovhcloud.com/en-au", "SG": "https://www.ovhcloud.com/en-sg",
-            "IN": "https://www.ovhcloud.com/en-in", "US": "https://us.ovhcloud.com"}
+            "IN": "https://www.ovhcloud.com/en-in", "US": "https://us.ovhcloud.com",
+            "WS": "https://www.ovhcloud.com/es"}
 HETZNER_CONSOLE = "https://console.hetzner.com/projects"
 
 
@@ -320,7 +346,7 @@ def order_url(cfg: dict, w: dict) -> str:
     """Куда идти заказывать: OVH — конфигуратор VPS с тарифом, Hetzner — проекты в Console
     (там «Add server» или смена тарифа сервера; id проекта API не отдаёт)."""
     if w["p"] == "ovh":
-        site = OVH_SITE.get(ovh_endpoint(cfg)[1], OVH_SITE["IE"])
+        site = OVH_SITE.get(ACCOUNT.get("sub") or ovh_endpoint(cfg)[1], OVH_SITE["IE"])
         return f"{site}/vps/configurator/?{urllib.parse.urlencode({'planCode': w['plan']})}"
     return HETZNER_CONSOLE
 

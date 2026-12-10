@@ -4962,6 +4962,9 @@ class ReportBotTest(unittest.TestCase):
                  mock.patch.object(b.STATE, "save"):
                 asyncio.run(b.jobs.stock_job(ctx))
             self.assertIn("🟢 <b>Hetzner</b>: тариф CX33 можно заказать", ctx.bot.send_message.await_args.args[1])
+            rows = ctx.bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard
+            self.assertEqual((rows[0][0].text, rows[0][0].url), ("🛒 Hetzner CX33", "https://console.hetzner.com/projects"))
+            self.assertEqual(rows[-1][0].callback_data, "stk:new")
             self.assertEqual(b.STATE.stock, {"hetzner|cx33|fsn1": ["fsn1"]})  # убранные из списка забываются
             ctx.bot.send_message.reset_mock()
             with mock.patch.object(b.STOCK, "check", side_effect=RuntimeError("x")):

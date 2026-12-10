@@ -312,6 +312,9 @@ python -m unittest discover tests      # сейчас 396 тестов, ~2 ми�
   (✅), `win` — status/windowsStatus available, Linux нет (⏳, сайт OVH такие страны показывает), `none` — нет ничего (❌).
   `none` спрятаны, кнопка «👁 Показать все локации» (`stk:ao:тариф:all`). Уведомления — только по Linux. Hetzner:
   скрыты локации со снятым с продажи тарифом (`deprecation`). PR #92, #93.
+- 2026-12-10 — в уведомлении «🟢 можно заказать» кнопки «🛒 Хостинг Тариф» со ссылкой на заказ (`stock.order_links`,
+  до 5): OVH — конфигуратор `…/vps/configurator/?planCode=…` на сайте страны каталога (`OVH_SITE`), Hetzner —
+  `console.hetzner.com/projects` (id проекта API не отдаёт). Для апгрейда VPS OVH кнопки нет (он в панели). Заказ из бота не делаем.
 
 ## Что осталось
 

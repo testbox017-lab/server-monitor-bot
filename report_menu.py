@@ -373,25 +373,46 @@ def _back() -> Btn:
     return Btn(_('⬅️ Назад'), callback_data="stk")
 
 
-async def stock_add_locations(update: Update, prov: str, plan: str) -> None:
-    """Локации тарифа с отметкой наличия; кнопка — добавить в список."""
+MARK = {"ok": "✅ ", "win": "⏳ ", "none": "❌ "}
+
+
+async def stock_add_locations(update: Update, prov: str, plan: str, show_all: bool = False) -> None:
+    """Локации тарифа с отметкой наличия; кнопка — добавить в список. У OVH датацентры, где нет ничего (тариф там
+    распродан или не продаётся вовсе — API это не различает), спрятаны под кнопкой, как на сайте OVH."""
     p = "h" if prov == "hetzner" else "o"
     try:
-        locs = await asyncio.to_thread(STOCK.locations, CFG, prov, plan)
+        if prov == "ovh":
+            states = await asyncio.to_thread(STOCK.ovh_states, CFG, plan)
+        else:
+            locs = await asyncio.to_thread(STOCK.locations, CFG, prov, plan)
+            states = {k: "ok" if v else "none" for k, v in (locs or {}).items()}
     except billing.ApiError as e:
         await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
         return
-    if not locs:
+    if not states:
         await edit(update, _('Тариф {plan} не найден', plan=html.escape(stock.plan_name(prov, plan))), kb([_back()]))
         return
-    btns = [Btn(("✅ " if ok else "❌ ") + loc.upper(), callback_data=f"stk:aw:{p}:{plan}:{loc}")
-            for loc, ok in sorted(locs.items())]
-    text = "\n".join([_('🆕 <b>{p} {plan}</b> для нового сервера: в какой локации ждать?', p=stock.PROVIDERS[prov],
-                        plan=html.escape(stock.plan_name(prov, plan))), ""]
-                     + [("✅ " if ok else "❌ ") + html.escape(stock.loc_name(prov, loc)) for loc, ok in sorted(locs.items())]
-                     + ["", _('✅ — можно заказать сейчас, ❌ — нет в наличии.')])
-    await edit(update, text, kb(*rows_of(btns, 3), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*")],
-                                [_back()]))
+    hidden = sorted(k for k, v in states.items() if v == "none") if prov == "ovh" and not show_all else []
+    if len(hidden) == len(states):  # нигде ничего — прятать нечего
+        hidden = []
+    shown = sorted((k, v) for k, v in states.items() if k not in hidden)
+    btns = [Btn(MARK[st] + loc.upper(), callback_data=f"stk:aw:{p}:{plan}:{loc}") for loc, st in shown]
+    lines = [_('🆕 <b>{p} {plan}</b> для нового сервера: в какой локации ждать?', p=stock.PROVIDERS[prov],
+               plan=html.escape(stock.plan_name(prov, plan))), ""]
+    lines += [MARK[st] + html.escape(stock.loc_name(prov, loc)) for loc, st in shown]
+    lines += ["", _('✅ — можно заказать сейчас, ❌ — нет в наличии.')]
+    if prov == "ovh":
+        if any(st == "win" for _l, st in shown):
+            lines.append(_('⏳ — тариф здесь продаётся, но с Linux сейчас закончился (есть только с Windows).'))
+        if hidden:
+            lines.append(_('Скрыто {n}: там нет ничего — тариф распродан или здесь не продаётся (API OVH это не '
+                           'различает). Сайт OVH такие локации тоже не показывает.', n=len(hidden)))
+        elif show_all or any(st == "none" for _l, st in shown):
+            lines.append(_('❌ у OVH — нет ничего: тариф распродан или здесь не продаётся (API это не различает).'))
+    rows = [*rows_of(btns, 3), [Btn(_('🌍 Любая локация'), callback_data=f"stk:aw:{p}:{plan}:*")]]
+    if hidden:
+        rows.append([Btn(_('👁 Показать все локации ({n})', n=len(states)), callback_data=f"stk:ao:{plan}:all")])
+    await edit(update, "\n".join(lines), kb(*rows, [_back()]))
 
 
 async def handle_stock(update: Update, parts: list[str], app=None) -> None:
@@ -417,7 +438,7 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         await edit(update, _('🆕 <b>Hetzner</b>: какой тариф для нового сервера?'),
                    kb(*rows_of([Btn(n.upper(), callback_data=f"stk:ah:{n}") for n in names], 4), [_back()]))
     elif sub == "ao" and len(parts) > 2:
-        await stock_add_locations(update, "ovh", parts[2])
+        await stock_add_locations(update, "ovh", parts[2], show_all=len(parts) > 3 and parts[3] == "all")
     elif sub == "ao":
         try:
             plans = await asyncio.to_thread(STOCK.ovh_plans, CFG)

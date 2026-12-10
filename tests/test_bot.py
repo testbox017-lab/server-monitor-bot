@@ -4857,6 +4857,24 @@ class ReportBotTest(unittest.TestCase):
             self.assertIn("Каталог OVH: GB", q.edit_message_text.await_args.args[0])
             q, upd = press("stk:sub:auto")
             self.assertIsNone(b.CFG.get("stock_ovh_subsidiary"))
+            states = {"BHS": "ok", "GRA": "win", "DE": "win", "UK": "none", "WAW": "none"}
+            with mock.patch.object(b.STOCK, "ovh_states", return_value=states):
+                q, upd = press("stk:ao:vps-2027-model2")  # где нет ничего — спрятано, как на сайте OVH
+                text = q.edit_message_text.await_args.args[0]
+                cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+                self.assertIn("✅ BHS (Монреаль)", text)
+                self.assertIn("⏳ GRA (Гравлин)", text)
+                self.assertNotIn("Лондон", text)
+                self.assertIn("Скрыто 2", text)
+                self.assertNotIn("stk:aw:o:vps-2027-model2:UK", cbs)
+                self.assertIn("stk:aw:o:vps-2027-model2:GRA", cbs)
+                self.assertIn("stk:ao:vps-2027-model2:all", cbs)
+                q, upd = press("stk:ao:vps-2027-model2:all")
+                text = q.edit_message_text.await_args.args[0]
+                cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+                self.assertIn("❌ UK (Лондон)", text)
+                self.assertIn("stk:aw:o:vps-2027-model2:UK", cbs)
+                self.assertNotIn("stk:ao:vps-2027-model2:all", cbs)
             q, upd = press("stk:ah:cx33")
             cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
             self.assertIn("stk:aw:h:cx33:fsn1", cbs)

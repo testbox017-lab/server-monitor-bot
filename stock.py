@@ -132,16 +132,15 @@ class Stock:
         """[{"plan": "vps-2027-model1", "name": "VPS-1"}] — тарифы VPS последнего поколения из каталога."""
         return ovh_plan_list(self.ovh_catalog(cfg, force))
 
-    def ovh_datacenters(self, cfg: dict, plan: str, force: bool = False) -> dict[str, bool]:
-        """{"WAW": True, "UK": False, …} для тарифа — только датацентры, где тариф продаётся (по каталогу)."""
+    def ovh_states(self, cfg: dict, plan: str, force: bool = False) -> dict[str, str]:
+        """{"BHS": "ok", "GRA": "win", "UK": "none", …} — см. ovh_state."""
         base, sub = ovh_endpoint(cfg)
         q = urllib.parse.urlencode({"ovhSubsidiary": sub, "planCode": plan})
-        d = self._get(f"{base}/vps/order/rule/datacenter?{q}", {}, force=force) or {}
-        try:
-            sold = ovh_plan_datacenters(self.ovh_catalog(cfg), plan)
-        except ApiError:  # каталог не ответил — показываем всё, что дало правило заказа
-            sold = None
-        return ovh_status(d, sold)
+        return ovh_state(self._get(f"{base}/vps/order/rule/datacenter?{q}", {}, force=force) or {})
+
+    def ovh_datacenters(self, cfg: dict, plan: str, force: bool = False) -> dict[str, bool]:
+        """{"WAW": True, "UK": False, …} для тарифа: можно ли заказать с Linux."""
+        return {k: v == "ok" for k, v in self.ovh_states(cfg, plan, force).items()}
 
     def ovh_vps(self, cfg: dict) -> list[dict]:
         """VPS аккаунта OVH для апгрейда; нужны ключи billing.ovh (права GET)."""
@@ -196,34 +195,29 @@ def hetzner_status(t: dict) -> dict[str, bool]:
     return out
 
 
-def ovh_plan_datacenters(catalog, plan: str) -> set[str] | None:
-    """Датацентры, где тариф вообще продаётся: значения настройки vps_datacenter тарифа в каталоге.
-    None — каталог этого не сказал (тогда не фильтруем)."""
-    for p in (catalog.get("plans") if isinstance(catalog, dict) else None) or []:
-        if p.get("planCode") != plan:
-            continue
-        for c in p.get("configurations") or []:
-            if c.get("name") == "vps_datacenter" and c.get("values"):
-                return {str(v).upper() for v in c["values"]}
-        return None
-    return None
-
-
-def ovh_status(d, sold: set[str] | None = None) -> dict[str, bool]:
-    """{датацентр: можно заказать}. Правило заказа перечисляет все датацентры OVH, в том числе те, где тарифа
-    нет вовсе, — их убираем по списку из каталога (sold). Если по списку не осталось ничего, не фильтруем."""
-    out, codes = {}, {}
+def ovh_state(d) -> dict[str, str]:
+    """По каждому датацентру из правила заказа OVH: "ok" — можно заказать с Linux (linuxStatus), "win" — тариф
+    здесь продаётся, но сейчас есть только с Windows (status или windowsStatus available), "none" — нет ничего.
+    Правило перечисляет все датацентры OVH, а каталог тоже ставит тарифу все; где тариф не продаётся вовсе,
+    там "none" — так же, как где он полностью распродан, API их не различает. Сайт OVH показывает тарифу
+    только страны, где status available (то есть "ok" и "win")."""
+    out = {}
     for dc in (d.get("datacenters") if isinstance(d, dict) else None) or []:
-        name = dc.get("datacenter")
-        if name:
-            st = dc.get("linuxStatus") or dc.get("status")
-            out[str(name)] = st == "available"
-            codes[str(name)] = {str(name).upper(), str(dc.get("code") or "").upper()}
-    if sold:
-        kept = {k: v for k, v in out.items() if codes[k] & sold}
-        if kept:
-            return kept
+        code = dc.get("datacenter")
+        if not code:
+            continue
+        linux = dc.get("linuxStatus") or dc.get("status")
+        if linux == "available":
+            out[str(code)] = "ok"
+        elif "available" in (dc.get("status"), dc.get("windowsStatus")):
+            out[str(code)] = "win"
+        else:
+            out[str(code)] = "none"
     return out
+
+
+def ovh_status(d) -> dict[str, bool]:
+    return {k: v == "ok" for k, v in ovh_state(d).items()}
 
 
 def ovh_plan_list(catalog: dict) -> list[dict]:

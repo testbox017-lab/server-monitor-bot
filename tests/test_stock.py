@@ -72,35 +72,20 @@ class StockTest(unittest.TestCase):
         self.assertEqual(stock.loc_name("ovh", "XYZ"), "XYZ")
         self.assertEqual(len(stock.watch_list(CFG)), 3)
 
-    def test_ovh_not_sold_hidden(self):
-        """Правило заказа OVH перечисляет все датацентры; где тарифа нет вовсе — скрываем по каталогу."""
-        cat = {"plans": [{"planCode": "vps-2027-model2", "configurations": [
-            {"name": "vps_os", "values": ["Ubuntu 26.04"]},
-            {"name": "vps_datacenter", "values": ["BHS", "DE", "GRA", "SBG", "SGP", "SYD"]}]},
-            {"planCode": "vps-2027-model1"}]}
-        rule = {"datacenters": [{"datacenter": d, "linuxStatus": st} for d, st in
-                                [("BHS", "available"), ("DE", "out-of-stock"), ("GRA", "out-of-stock"),
-                                 ("SBG", "out-of-stock"), ("SGP", "available"), ("SYD", "available"),
-                                 ("UK", "out-of-stock"), ("WAW", "out-of-stock"), ("EU-SOUTH-MIL", "out-of-stock"),
-                                 ("EU-WEST-RBX", "out-of-stock"), ("YNM", "out-of-stock")]]}
-        self.assertEqual(stock.ovh_plan_datacenters(cat, "vps-2027-model2"),
-                         {"BHS", "DE", "GRA", "SBG", "SGP", "SYD"})
-        self.assertIsNone(stock.ovh_plan_datacenters(cat, "vps-2027-model1"))  # каталог не сказал — не фильтруем
-        self.assertIsNone(stock.ovh_plan_datacenters(cat, "vps-2027-model9"))
-        sold = stock.ovh_plan_datacenters(cat, "vps-2027-model2")
-        self.assertEqual(stock.ovh_status(rule, sold), {"BHS": True, "DE": False, "GRA": False, "SBG": False,
-                                                        "SGP": True, "SYD": True})
-        self.assertEqual(len(stock.ovh_status(rule, None)), 11)
-        self.assertEqual(len(stock.ovh_status(rule, {"XYZ"})), 11)  # ничего не совпало — не прячем всё
-        # в каталоге код вида eu-west-gra, в правиле — поле code
-        r2 = {"datacenters": [{"datacenter": "GRA", "code": "eu-west-gra", "linuxStatus": "available"},
-                              {"datacenter": "UK", "code": "eu-west-lon", "linuxStatus": "out-of-stock"}]}
-        self.assertEqual(stock.ovh_status(r2, {"EU-WEST-GRA"}), {"GRA": True})
-        # через Stock: каталог берётся из кэша, недоступный каталог не ломает список
-        s = stock.Stock(FakeHttp({"/vps/order/rule/datacenter": rule, "/order/catalog/public/vps": cat}))
-        self.assertEqual(sorted(s.ovh_datacenters(CFG, "vps-2027-model2")), ["BHS", "DE", "GRA", "SBG", "SGP", "SYD"])
+    def test_ovh_state(self):
+        """Ответ правила заказа OVH для VPS-2 (2027), каталог CA, 2026-12-10 (сокращён)."""
+        rule = {"datacenters": [
+            {"datacenter": "BHS", "status": "available", "linuxStatus": "available", "windowsStatus": "available"},
+            {"datacenter": "SYD", "status": "available", "linuxStatus": "available", "windowsStatus": "out-of-stock"},
+            {"datacenter": "GRA", "status": "available", "linuxStatus": "out-of-stock", "windowsStatus": "available"},
+            {"datacenter": "DE", "status": "available", "linuxStatus": "out-of-stock", "windowsStatus": "available"},
+            {"datacenter": "UK", "status": "out-of-stock", "linuxStatus": "out-of-stock",
+             "windowsStatus": "out-of-stock"}]}
+        self.assertEqual(stock.ovh_state(rule), {"BHS": "ok", "SYD": "ok", "GRA": "win", "DE": "win", "UK": "none"})
+        self.assertEqual(stock.ovh_status(rule), {"BHS": True, "SYD": True, "GRA": False, "DE": False, "UK": False})
         s = stock.Stock(FakeHttp({"/vps/order/rule/datacenter": rule}))
-        self.assertEqual(len(s.ovh_datacenters(CFG, "vps-2027-model2")), 11)
+        self.assertEqual(s.ovh_states(CFG, "vps-2027-model2")["GRA"], "win")
+        self.assertEqual(s.ovh_datacenters(CFG, "vps-2027-model2")["SYD"], True)
 
     def test_check(self):
         res, errors = self.s.check(CFG)

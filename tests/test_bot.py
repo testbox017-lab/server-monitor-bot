@@ -4824,6 +4824,56 @@ class ReportBotTest(unittest.TestCase):
             asyncio.run(b.status_feed_job(ctx))  # ошибка не роняет задачу
         ctx.bot.send_message.assert_not_awaited()
 
+    def test_stock_upgrade_several_plans(self):
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        self.all_callbacks = BotButtonsTest.all_callbacks.__get__(self)
+        b.S.unset("stock_watch")
+        b.STATE.stock = {}
+        both = {"hetzner": "t", "ovh": {"endpoint": "ovh-ca"}, "manual": []}
+        srv = {"id": 7, "name": "srv", "location": {"name": "fsn1"},
+               "server_type": {"name": "cx23", "cores": 2, "memory": 4, "disk": 40, "architecture": "x86"}}
+        types = [{"name": n, "cores": c, "memory": m, "disk": d, "architecture": "x86", "prices": [],
+                  "locations": [{"name": "fsn1", "available": False}]} for n, c, m, d in
+                 [("cx33", 4, 8, 80), ("cx43", 8, 16, 160)]]
+        vps = {"name": "vps-x.vps.ovh.net", "display": "vps-x", "plan": "vps-2027-model1", "dc": "UK",
+               "upgrades": ["vps-2027-model3", "vps-2027-model4"]}
+        try:
+            with mock.patch.object(b.report_menu.billing, "configured", return_value=both), \
+                 mock.patch.object(b.STOCK, "hetzner_servers", return_value=[srv]), \
+                 mock.patch.object(b.STOCK, "hetzner_types", return_value=types), \
+                 mock.patch.object(b.STOCK, "ovh_vps", return_value=[vps]), \
+                 mock.patch.object(b.STOCK, "ovh_datacenters", return_value={"UK": False}), \
+                 mock.patch.object(b.STOCK, "check", return_value=({}, [])), \
+                 mock.patch.object(b.STATE, "save"), mock.patch("jobs.reschedule"):
+                q, upd = press("stk:up:h:7")
+                self.assertIn("stk:aum:h:7", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                q, upd = press("stk:aum:h:7")
+                cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+                self.assertIn("stk:aut:h:7:cx33", cbs)
+                self.assertNotIn("stk:au:7:+", cbs)
+                press("stk:aut:h:7:cx33")
+                q, upd = press("stk:aut:h:7:cx43")
+                self.assertIn("Выбрано: CX33, CX43", q.edit_message_text.await_args.args[0])
+                q, upd = press("stk:au:7:+")
+                self.assertIn("👁 Слежу за апгрейдом: srv → CX33 / CX43", q.edit_message_text.await_args.args[0])
+                self.assertEqual(b.CFG["stock_watch"][-1],
+                                 {"p": "hetzner", "plan": "cx33,cx43", "loc": "fsn1", "for": "srv"})
+                q, upd = press("stk:up:o:vps-x.vps.ovh.net")
+                self.assertIn("stk:aum:o:vps-x.vps.ovh.net",
+                              self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                press("stk:aum:o:vps-x.vps.ovh.net")
+                press("stk:aut:o:vps-x.vps.ovh.net:vps-2027-model3")
+                q, upd = press("stk:aut:o:vps-x.vps.ovh.net:vps-2027-model4")
+                cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+                for d in cbs:
+                    self.assertLessEqual(len(d.encode()), 64, d)
+                q, upd = press("stk:auo:vps-x.vps.ovh.net:+")
+                self.assertEqual(b.CFG["stock_watch"][-1], {"p": "ovh", "plan": "vps-2027-model3,vps-2027-model4",
+                                                             "loc": "UK", "for": "vps-x"})
+        finally:
+            b.S.unset("stock_watch")
+
     def test_stock_buttons(self):
         b = self.bot
         press = BotButtonsTest.press.__get__(self)

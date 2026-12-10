@@ -420,7 +420,7 @@ async def stock_add_locations(update: Update, prov: str, plan: str, show_all: bo
     await edit(update, "\n".join(lines), kb(*rows, [_back()]))
 
 
-STOCK_SEL: dict[tuple[str, str], set[str]] = {}  # выбор нескольких локаций: (хостинг, тариф) → локации
+STOCK_SEL: dict[tuple, set[str]] = {}  # галочки: (хостинг, тариф) → локации; ("up", хостинг, сервер) → тарифы
 
 
 async def stock_multi(update: Update, prov: str, plan: str) -> None:
@@ -515,6 +515,12 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
                 return
             loc = ",".join(sel)
         await stock_add(update, {"p": prov, "plan": parts[3], "loc": loc}, app)
+    elif sub == "aum" and len(parts) > 3:  # апгрейд, несколько тарифов: stk:aum:h|o:сервер
+        await stock_upgrade(update, [parts[2], ":".join(parts[3:])], multi=True)
+    elif sub == "aut" and len(parts) > 4:  # галочка тарифа: stk:aut:h|o:сервер:тариф
+        prov = "hetzner" if parts[2] == "h" else "ovh"
+        STOCK_SEL.setdefault(("up", prov, parts[3]), set()).symmetric_difference_update({parts[4]})
+        await stock_upgrade(update, [parts[2], parts[3]], multi=True)
     elif sub == "au" and len(parts) > 3:  # апгрейд: stk:au:ID сервера:тариф
         try:
             servers = await asyncio.to_thread(STOCK.hetzner_servers, CFG)
@@ -525,7 +531,13 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         if srv is None:
             await edit(update, stock_view(note=_('Сервер не найден в проекте Hetzner')), stock_kb())
             return
-        await stock_add(update, {"p": "hetzner", "plan": parts[3], "loc": billing._location(srv) or "*",
+        plan = parts[3]
+        if plan == "+":  # выбранные галочками
+            plan = ",".join(sorted(STOCK_SEL.pop(("up", "hetzner", parts[2]), set())))
+            if not plan:
+                await stock_upgrade(update, ["h", parts[2]], multi=True)
+                return
+        await stock_add(update, {"p": "hetzner", "plan": plan, "loc": billing._location(srv) or "*",
                                  "for": str(srv.get("name") or srv.get("id"))}, app)
     elif sub == "del":
         items = stock.watch_list(CFG)
@@ -558,7 +570,13 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         if vps is None or not vps.get("dc"):
             await edit(update, stock_view(note=_('Сервер не найден в аккаунте OVH')), stock_kb())
             return
-        await stock_add(update, {"p": "ovh", "plan": parts[3], "loc": vps["dc"], "for": vps["display"]}, app)
+        plan = parts[3]
+        if plan == "+":  # выбранные галочками
+            plan = ",".join(sorted(STOCK_SEL.pop(("up", "ovh", parts[2]), set())))
+            if not plan:
+                await stock_upgrade_ovh(update, parts[2], multi=True)
+                return
+        await stock_add(update, {"p": "ovh", "plan": plan, "loc": vps["dc"], "for": vps["display"]}, app)
     else:
         await edit(update, stock_view(), stock_kb())
 
@@ -584,11 +602,35 @@ async def stock_add(update: Update, w: dict, app) -> None:
     await edit(update, stock_view(errors, note), stock_kb())
 
 
-async def stock_upgrade(update: Update, which: list[str]) -> None:
+def _upgrade_kb(prov: str, server: str, plans: list[str], label, multi: bool, back: str) -> InlineKeyboardMarkup:
+    """Кнопки тарифов апгрейда: обычные — «👁 тариф» (одна запись на тариф), с multi — галочки и
+    «Следить за выбранными» (одна запись на несколько тарифов, 🟢 когда доступен хоть один)."""
+    p = "h" if prov == "hetzner" else "o"
+    add = "au" if prov == "hetzner" else "auo"
+    if not multi:
+        btns = [Btn(f"👁 {label(x)}", callback_data=f"stk:{add}:{server}:{x}") for x in plans]
+        extra = [[Btn(_('☑️ Несколько тарифов'), callback_data=f"stk:aum:{p}:{server}")]] if len(plans) > 1 else []
+        return kb(*rows_of(btns, 4), *extra, [_back()])
+    sel = STOCK_SEL.setdefault(("up", prov, server), set()) & set(plans)
+    STOCK_SEL[("up", prov, server)] = sel
+    btns = [Btn(("☑️ " if x in sel else "⬜ ") + label(x), callback_data=f"stk:aut:{p}:{server}:{x}") for x in plans]
+    rows = [*rows_of(btns, 3)]
+    if sel:
+        rows.append([Btn(_('👁 Следить за выбранными ({n})', n=len(sel)), callback_data=f"stk:{add}:{server}:+")])
+    return kb(*rows, [Btn(_('⬅️ Назад'), callback_data=back)])
+
+
+def _multi_note(prov: str, server: str, plan_label) -> str:
+    sel = sorted(STOCK_SEL.get(("up", prov, server), set()))
+    return "\n\n" + _('☑️ Отметьте тарифы — бот напишет, когда станет доступен хоть один. Выбрано: {plans}',
+                       plans=html.escape(", ".join(plan_label(x) for x in sel) or "—"))
+
+
+async def stock_upgrade(update: Update, which: list[str], multi: bool = False) -> None:
     """Апгрейд текущего сервера: выбор сервера (Hetzner и OVH), затем тарифы побольше и их наличие."""
     which = which or []
     if which[:1] == ["o"] and len(which) > 1:
-        return await stock_upgrade_ovh(update, ":".join(which[1:]))
+        return await stock_upgrade_ovh(update, ":".join(which[1:]), multi)
     hid = which[1] if which[:1] == ["h"] and len(which) > 1 else (which[0] if which and which[0] not in "ho" else "")
     c = billing.configured(CFG)
     servers, vps, errors = [], [], []
@@ -624,8 +666,10 @@ async def stock_upgrade(update: Update, which: list[str]) -> None:
         await edit(update, _('⚠️ {e}', e=html.escape(str(e))), kb([_back()]))
         return
     opts = stock.upgrade_options(srv, types)
-    btns = [Btn(f"👁 {o['name'].upper()}", callback_data=f"stk:au:{srv.get('id')}:{o['name']}") for o in opts[:12]]
-    await edit(update, stock.upgrade_text(srv, opts), kb(*rows_of(btns, 4), [_back()]))
+    sid = str(srv.get("id"))
+    markup = _upgrade_kb("hetzner", sid, [o["name"] for o in opts[:12]], str.upper, multi, f"stk:up:h:{sid}")
+    text = stock.upgrade_text(srv, opts) + (_multi_note("hetzner", sid, str.upper) if multi else "")
+    await edit(update, text, markup)
 
 
 def _ovh_upgrade_data(name: str):
@@ -644,7 +688,7 @@ def _ovh_upgrade_data(name: str):
     return vps, opts, from_catalog
 
 
-async def stock_upgrade_ovh(update: Update, name: str) -> None:
+async def stock_upgrade_ovh(update: Update, name: str, multi: bool = False) -> None:
     try:
         vps, opts, from_catalog = await asyncio.to_thread(_ovh_upgrade_data, name)
     except billing.ApiError as e:
@@ -653,9 +697,14 @@ async def stock_upgrade_ovh(update: Update, name: str) -> None:
     if vps is None:
         await edit(update, stock_view(note=_('Сервер не найден в аккаунте OVH')), stock_kb())
         return
-    btns = [Btn(f"👁 {stock.plan_name('ovh', p).split(' ')[0]}", callback_data=f"stk:auo:{name}:{p}")
-            for p, _ok in opts] if vps.get("dc") else []
-    await edit(update, stock.ovh_upgrade_text(vps, opts, from_catalog), kb(*rows_of(btns, 4), [_back()]))
+    def label(p):
+        return stock.plan_name("ovh", p).split(" ")[0]
+    if not vps.get("dc"):
+        await edit(update, stock.ovh_upgrade_text(vps, opts, from_catalog), kb([_back()]))
+        return
+    markup = _upgrade_kb("ovh", name, [p for p, _ok in opts], label, multi, f"stk:up:o:{name}")
+    text = stock.ovh_upgrade_text(vps, opts, from_catalog) + (_multi_note("ovh", name, label) if multi else "")
+    await edit(update, text, markup)
 
 
 def news_kb() -> InlineKeyboardMarkup:

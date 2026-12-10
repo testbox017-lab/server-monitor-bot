@@ -150,6 +150,9 @@ class StockTest(unittest.TestCase):
         up = {"stock_watch": [{"p": "ovh", "plan": "vps-2027-model2", "loc": "UK", "for": "vps-x"}]}
         self.assertEqual(stock.order_links(up, {"ovh|vps-2027-model2|UK|vps-x": []},
                                            {"ovh|vps-2027-model2|UK|vps-x": ["UK"]}), [])  # апгрейд — в панели
+        state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["nbg1"], "ovh|vps-2027-model1|WAW": ["WAW"]}
+        self.assertEqual([t for t, _u in stock.available_links(CFG, state)], ["🛒 Hetzner CX33", "🛒 OVH VPS-1 (2027)"])
+        self.assertEqual(stock.available_links(CFG, {}), [])
 
     def test_view(self):
         state = {"hetzner|cx33|fsn1": [], "hetzner|cx33|*": ["hel1", "nbg1"], "ovh|vps-2027-model1|WAW": None}

@@ -299,13 +299,25 @@ def order_links(cfg: dict, old: dict, new: dict) -> list[tuple[str, str]]:
         k = key(w)
         if k not in new or k not in old or not set(new[k] or []) - set(old[k] or []):
             continue
-        if w["p"] == "ovh" and w.get("for"):
-            continue
-        label = _('🛒 {p} {plan}', p=PROVIDERS[w["p"]], plan=plan_name(w["p"], w["plan"]))
-        link = (label, order_url(cfg, w))
-        if link not in out:
-            out.append(link)
+        _add_link(cfg, w, out)
     return out
+
+
+def available_links(cfg: dict, state: dict) -> list[tuple[str, str]]:
+    """Кнопки заказа на экран списка: по записям, где тариф сейчас можно заказать."""
+    out = []
+    for w in watch_list(cfg):
+        if state.get(key(w)):
+            _add_link(cfg, w, out)
+    return out
+
+
+def _add_link(cfg: dict, w: dict, out: list) -> None:
+    if w["p"] == "ovh" and w.get("for"):  # апгрейд VPS OVH — в панели, не в конфигураторе
+        return
+    link = (_('🛒 {p} {plan}', p=PROVIDERS[w["p"]], plan=plan_name(w["p"], w["plan"])), order_url(cfg, w))
+    if link not in out:
+        out.append(link)
 
 
 def status_line(w: dict, locs) -> str:

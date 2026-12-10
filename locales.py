@@ -1659,6 +1659,8 @@ UK = {
         "🎯 Інша ціль",
     "⬆️ Отдачу меряет только Cloudflare":
         "⬆️ Віддачу міряє лише Cloudflare",
+    '🛒 Заказать {plan}':
+        '🛒 Замовити {plan}',
     '🛒 {p} {plan}':
         '🛒 {p} {plan}',
     '📦 Наличие тарифов':
@@ -3475,6 +3477,8 @@ EN = {
         "🎯 Another target",
     "⬆️ Отдачу меряет только Cloudflare":
         "⬆️ Only Cloudflare measures upload",
+    '🛒 Заказать {plan}':
+        '🛒 Order {plan}',
     '🛒 {p} {plan}':
         '🛒 {p} {plan}',
     '📦 Наличие тарифов':

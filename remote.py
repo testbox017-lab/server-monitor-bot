@@ -465,18 +465,12 @@ def server_text(srv: dict, cfg: dict, now: float | None = None, state=None) -> s
     for svc, st in (s.get("services") or {}).items():
         lines.append(_('{icon} служба {escape}: {escape2}', icon="✅" if st == "running" else "❌",
                        escape=html.escape(svc), escape2=html.escape(st)))
-    ctrs = s.get("containers")
-    if ctrs:
-        lines.append(_('🐳 Контейнеры:'))
-        for c, i in ctrs.items():
-            ok = i.get("state") == "running" and i.get("health") != "unhealthy"
-            extra = f", {i['health']}" if i.get("health") else ""
-            lines.append(f"  {'✅' if ok else '❌'} {html.escape(c)}: {html.escape(str(i.get('state')))}{html.escape(extra)}")
+    lines += checks.container_lines(s.get("containers"))
     upd = updates_line(name)
     if upd:
         lines.append(upd)
     if s.get("reboot_required"):
-        lines.append(_('♻️ Серверу нужна перезагрузка после обновлений'))
+        lines.append(_('♻️ Серверу нужна перезагрузка'))
     if state is not None:
         fails = sum(x[2] for x in state.remote_ssh_failed.get(name, []) if now - x[0] < 3600)
         lines.append(_('🛡 Неудачных входов по SSH за час: {n}', n=fails))

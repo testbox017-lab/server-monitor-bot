@@ -52,14 +52,26 @@ def fmt_duration(sec: float) -> str:
 def disk_paths(cfg_disks: list[str] | None) -> list[str]:
     if cfg_disks:
         return cfg_disks
-    paths = []
-    for p in psutil.disk_partitions(all=False):
+    return real_disks(psutil.disk_partitions(all=False))
+
+
+def real_disks(parts) -> list[str]:
+    """Точки монтирования настоящих дисков, по одной на устройство. Песочница systemd (ProtectSystem,
+    ReadWritePaths) подключает папки того же диска отдельно (/var, /opt, /etc/ufw…) — это один диск, берём
+    самую короткую точку. /boot/efi не показываем, как и агент другого сервера."""
+    best: dict[str, str] = {}
+    for p in parts:
         if IS_WINDOWS and ("cdrom" in p.opts or not p.fstype):
             continue
         if p.fstype in ("squashfs", "tmpfs", "devtmpfs", "overlay"):
             continue
-        paths.append(p.mountpoint)
-    return sorted(set(paths))
+        if not IS_WINDOWS and p.mountpoint.startswith(("/boot/efi", "/snap/")):
+            continue
+        dev = p.device or p.mountpoint
+        cur = best.get(dev)
+        if cur is None or (len(p.mountpoint), p.mountpoint) < (len(cur), cur):
+            best[dev] = p.mountpoint
+    return sorted(set(best.values()))
 
 
 def host_name(cfg: dict) -> str:
@@ -154,17 +166,45 @@ def status_text(cfg: dict, state: "AlertState | None" = None, banned_fn=None, po
             st = service_state(svc)
             lines.append(_('{icon} служба {escape}: {escape2}', icon="✅" if st == "running" else "❌",
                            escape=html.escape(svc), escape2=html.escape(st)))
-    stats = container_stats()
-    if stats:
-        lines.append(_('🐳 Контейнеры:'))
-        for name, cpu, mem in stats:
-            lines.append(f"  • {html.escape(name)}: CPU {html.escape(cpu)}, RAM {html.escape(mem)}")
+    lines += container_lines(local_containers())
     if cfg.get("update_alerts", True):
         import pkgupdates
         lines += pkgupdates.status_lines()
     if state is not None:
         lines += security_lines(state, banned_fn, ports_fn, now or time.time())
     return "\n".join(lines)
+
+
+def local_containers() -> dict[str, dict]:
+    """{имя: {state, health, cpu, mem}} для карточки своего сервера — в том же виде, что отдаёт агент."""
+    states = container_states()
+    stats = {n: (cpu, mem) for n, cpu, mem in container_stats()}
+    if states is None:  # docker ps не ответил — хотя бы то, что знает docker stats
+        states = {n: "running" for n in stats}
+    info = container_info(list(states))
+    out = {}
+    for n, st in states.items():
+        item = {"state": st, "health": (info.get(n) or {}).get("health") or ""}
+        if n in stats:
+            item["cpu"], item["mem"] = stats[n]
+        out[n] = item
+    return out
+
+
+def container_lines(ctrs: dict | None) -> list[str]:
+    """Строки «🐳 Контейнеры» для карточек всех серверов: состояние, healthcheck и, если известны, CPU и RAM."""
+    if not ctrs:
+        return []
+    lines = [_('🐳 Контейнеры:')]
+    for name in sorted(ctrs):
+        i = ctrs[name] or {}
+        st = str(i.get("state") or "not-found")
+        ok = st == "running" and i.get("health") != "unhealthy"
+        text = st + (f", {i['health']}" if i.get("health") else "")
+        if i.get("cpu") or i.get("mem"):
+            text += f" · CPU {i.get('cpu') or '?'}, RAM {i.get('mem') or '?'}"
+        lines.append(f"  {'✅' if ok else '❌'} {html.escape(name)}: {html.escape(text)}")
+    return lines
 
 
 def security_lines(state: "AlertState", banned_fn=None, ports_fn=None, now: float = 0.0) -> list[str]:

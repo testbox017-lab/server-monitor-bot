@@ -17,7 +17,8 @@
                             (svc_logs); у перечисленных служб — InvocationID и NRestarts (svc_info), чтобы
                             бот отличал падение службы от обновления; всегда —
                             свежесть копий в папках /etc/monitor-agent/backup-watch и когда их забирал ПК;
-                            у контейнеров с healthcheck — вывод последней проверки (reason, v9)
+                            у контейнеров с healthcheck — вывод последней проверки (reason, v9);
+                            у работающих контейнеров — CPU и память из docker stats (cpu, mem, v12)
     images                — образ каждого контейнера (repo:tag, ID, RepoDigests): главный бот сам спрашивает
                             реестр, есть ли новая версия; агент в сеть не ходит
     speedtest [URL]       — тест скорости до speed.cloudflare.com (пинг, загрузка, отдача; до 100 + 40 МБ
@@ -54,6 +55,7 @@ SKIP_FS = {"tmpfs", "devtmpfs", "squashfs", "overlay", "proc", "sysfs", "cgroup"
            "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "nsfs", "ramfs", "rpc_pipefs", "fuse.lxcfs"}
 PS_FMT = "{{.Names}}\t{{.State}}\t{{.Status}}"
 PORTS_FMT = "{{.Names}}\t{{.Ports}}"
+STATS_FMT = "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"
 
 
 def cpu_times(text: str) -> tuple[int, int]:
@@ -90,8 +92,9 @@ def meminfo(text: str) -> dict:
 
 
 def mounts(text: str) -> list[str]:
-    """Точки монтирования настоящих дисков из /proc/mounts."""
-    out = []
+    """Точки монтирования настоящих дисков из /proc/mounts, по одной на устройство: папки того же диска,
+    подключённые отдельно (bind mount), — это один диск, берём самую короткую точку."""
+    best = {}
     for line in text.splitlines():
         p = line.split()
         if len(p) < 3 or p[2] in SKIP_FS or not p[0].startswith("/"):
@@ -99,8 +102,10 @@ def mounts(text: str) -> list[str]:
         path = p[1].replace("\\040", " ")
         if path.startswith(("/snap/", "/boot/efi", "/run/", "/proc", "/sys", "/dev")):
             continue
-        out.append(path)
-    return sorted(set(out))
+        cur = best.get(p[0])
+        if cur is None or (len(path), path) < (len(cur), cur):
+            best[p[0]] = path
+    return sorted(set(best.values()))
 
 
 def disks() -> dict:
@@ -268,6 +273,25 @@ def containers() -> dict | None:
                     res[n]["ports"] = ports[:1000]
         except (OSError, subprocess.TimeoutExpired):
             pass
+        if any(i.get("state") == "running" for i in res.values()):
+            try:
+                rs = subprocess.run(["docker", "stats", "--no-stream", "--format", STATS_FMT], capture_output=True,
+                                    text=True, timeout=20)
+                for n, stats in parse_stats(rs.stdout).items():
+                    if n in res:
+                        res[n].update(stats)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    return res
+
+
+def parse_stats(text: str) -> dict:
+    """{имя: {cpu, mem}} из docker stats --format STATS_FMT (память — только занятая, без лимита)."""
+    res = {}
+    for line in text.splitlines():
+        p = line.split("\t")
+        if len(p) == 3 and p[0]:
+            res[p[0]] = {"cpu": p[1][:16], "mem": p[2].split(" / ")[0][:16]}
     return res
 
 
@@ -593,7 +617,7 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         net = None
     ctrs = containers()
     return {
-        "v": 11,
+        "v": 12,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),

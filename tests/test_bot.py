@@ -1,4 +1,5 @@
 """Проверки логики без Telegram: python -m unittest discover tests"""
+import collections
 import asyncio
 import io
 import json
@@ -3342,6 +3343,13 @@ class AgentTest(unittest.TestCase):
                "/dev/loop0 /snap/core/1 squashfs ro 0 0\noverlay /var/lib/docker/x overlay rw 0 0\n"
                "/dev/sdb1 /mnt/data\\040x ext4 rw 0 0\n")
         self.assertEqual(a.mounts(mnt), ["/", "/mnt/data x"])
+        # bind mount того же диска (песочница systemd) — один диск
+        self.assertEqual(a.mounts("/dev/sda1 /var ext4 rw 0 0\n/dev/sda1 / ext4 rw 0 0\n"
+                                  "/dev/sda1 /opt/monitor_bot ext4 ro 0 0\n"), ["/"])
+
+    def test_parse_stats(self):
+        self.assertEqual(self.a.parse_stats("web\t0.15%\t260MiB / 3.7GiB\nbad\n"),
+                         {"web": {"cpu": "0.15%", "mem": "260MiB"}})
 
     def test_parse_ps(self):
         a = self.a
@@ -4188,11 +4196,32 @@ class FastLocalCardTest(unittest.TestCase):
 class LocalCardTest(unittest.TestCase):
     """Карточка своего сервера показывает те же строки, что карточка другого сервера."""
 
-    def card(self, st, **kw):
+    def card(self, st, states=None, stats=(), info=None, **kw):
         cfg = {"services": ["ssh", "hetzner-bot"], "update_alerts": False}
         with mock.patch.object(checks, "service_state", side_effect=lambda s: "running" if s == "ssh" else "failed"), \
-             mock.patch.object(checks, "container_stats", return_value=[]):
+             mock.patch.object(checks, "container_states", return_value=states), \
+             mock.patch.object(checks, "container_info", return_value=info or {}), \
+             mock.patch.object(checks, "container_stats", return_value=list(stats)):
             return checks.status_text(cfg, st, now=T0, **kw)
+
+    def test_containers_like_remote(self):
+        t = self.card(None, states={"web": "running", "db": "exited"}, stats=[("web", "0.50%", "260MiB")],
+                      info={"web": {"health": "healthy"}})
+        self.assertIn("🐳 Контейнеры:\n  ❌ db: exited\n  ✅ web: running, healthy · CPU 0.50%, RAM 260MiB", t)
+        # та же строка, что у другого сервера (агент v12)
+        self.assertEqual(checks.container_lines({"web": {"state": "running", "health": "healthy", "cpu": "0.50%",
+                                                         "mem": "260MiB"}})[1],
+                         "  ✅ web: running, healthy · CPU 0.50%, RAM 260MiB")
+        self.assertEqual(checks.container_lines({"q": {"state": "running", "health": "unhealthy"}})[1],
+                         "  ❌ q: running, unhealthy")
+
+    def test_disks_one_per_device(self):
+        P = collections.namedtuple("P", "device mountpoint fstype opts")
+        parts = [P("/dev/sda1", "/", "ext4", "rw"), P("/dev/sda1", "/var", "ext4", "rw"),
+                 P("/dev/sda1", "/opt/monitor_bot", "ext4", "ro"), P("/dev/sda15", "/boot/efi", "vfat", "rw"),
+                 P("/dev/sdb1", "/data", "ext4", "rw"), P("tmpfs", "/run", "tmpfs", "rw")]
+        with mock.patch.object(checks, "IS_WINDOWS", False):
+            self.assertEqual(checks.real_disks(parts), ["/", "/data"])
 
     def test_security_lines(self):
         st = checks.AlertState()

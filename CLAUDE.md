@@ -123,7 +123,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 396 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 419 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -344,6 +344,12 @@ python -m unittest discover tests      # сейчас 396 тестов, ~2 ми�
 - 2026-12-10 — ссылка на заказ OVH — на сайт **страны аккаунта** (`ovhSubsidiary` из `GET /me`, ключи `billing.ovh`, кэш 6 ч,
   `stock.ACCOUNT`), как в панели OVH. Аккаунт пользователя на `ovh-ca` — подразделение WE: сайт `/en/` в долларах США,
   а `/en-ca/` (каталог CA) — в канадских, цены другие. Без ключей или при ошибке — по стране каталога, как раньше.
+- 2026-12-11 — карточки серверов одного вида. Диски своего сервера — по одному на устройство (`checks.real_disks`):
+  папки песочницы systemd (`/var`, `/opt`, `/etc/ufw`…) — тот же диск, `/boot/efi` не показывается (как у агента).
+  Контейнеры во всех карточках — одна функция `checks.container_lines`: «✅ имя: running, healthy · CPU …, RAM …»;
+  у своего сервера все контейнеры из `docker ps -a` (`local_containers`), у другого CPU/RAM даёт агент v12 (`docker stats`,
+  поля `cpu`/`mem`), со старым агентом — без них. Агент v12 тоже берёт одну точку на устройство. «♻️ Серверу нужна
+  перезагрузка» — одна строка. **Агент ставится вручную на OVH и Contabo.**
 
 ## Что осталось
 

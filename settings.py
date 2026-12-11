@@ -95,7 +95,7 @@ DEFAULTS = {
     "billing": None,                # ключи API только на чтение для «💰 Оплата» (только config.yaml)
     "billing_remind_days": [7, 1],  # напомнить о списании OVH за столько дней (в 10:00), [] = не напоминать
     "stock_watch": [],              # наличие тарифов: [{"p": "hetzner"|"ovh", "plan": "cx33", "loc": "fsn1"|"*"}]
-    "stock_interval_min": 20,       # как часто проверять наличие (не чаще раза в 10 мин)
+    "stock_interval_min": 5,        # как часто проверять наличие, мин (не чаще раза в 5 мин)
     "stock_ovh_subsidiary": None,   # страна каталога OVH (FR, GB, PL, CA…); по умолчанию по billing.ovh.endpoint
     # Действия из Telegram (только config.yaml, кнопками не меняются)
     "actions_enabled": True,

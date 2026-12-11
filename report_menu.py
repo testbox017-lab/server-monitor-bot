@@ -349,8 +349,10 @@ def stock_view(errors: list[str] | None = None, note: str = "") -> str:
 def stock_check(force: bool = True) -> list[str]:
     """Проверить список сейчас и запомнить результат (без уведомлений: человек и так видит экран)."""
     res, errors = STOCK.check(CFG, force)
+    res, miss = stock.settle(STATE.stock, res, STATE.stock_miss)  # как в задаче: короткий провал не стирает локацию
     keep = {stock.key(w) for w in stock.watch_list(CFG)}
     STATE.stock = {k: v for k, v in {**STATE.stock, **res}.items() if k in keep}
+    STATE.stock_miss = {k: v for k, v in miss.items() if k in keep}
     STATE.stock_at = time.time()
     STATE.save()
     return errors

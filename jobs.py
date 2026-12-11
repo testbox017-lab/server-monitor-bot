@@ -276,9 +276,11 @@ async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     for e in errors:  # API хостинга не ответил — не авария, проверим в следующий раз
         log.warning("Наличие тарифов: %s", e)
     old_state = STATE.stock
+    res, miss = stock.settle(old_state, res, STATE.stock_miss)
     msgs = stock.changes(CFG, old_state, res)
     keep = {stock.key(w) for w in stock.watch_list(CFG)}
     STATE.stock = {k: v for k, v in {**STATE.stock, **res}.items() if k in keep}
+    STATE.stock_miss = {k: v for k, v in miss.items() if k in keep}
     STATE.stock_at = time.time()
     await asyncio.to_thread(STATE.save)
     if msgs:

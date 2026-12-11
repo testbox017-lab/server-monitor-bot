@@ -119,7 +119,7 @@ The **📦 Plans** button at the bottom of the chat or `/stock`. The list has tw
 **✏️ Edit** lets you pick an entry and change its locations (new server) or plans (upgrade), move it up/down
 within its section, or remove it.
 
-The list is checked every 20 minutes (`stock_interval_min`, at least 10). Silent at night, with `/mute` and in maintenance.
+The list is checked every 5 minutes (`stock_interval_min`, at least 5). "Sold out" is sent only after the plan is missing on two checks in a row, so a brief API glitch does not cause 🔴 followed by 🟢 again. Silent at night, with `/mute` and in maintenance.
 
 - **Hetzner**: Cloud API (`/server_types`, `locations[].available`), the same read-only token as for billing.
 - **OVH**: the public order API (`/vps/order/rule/datacenter`, `linuxStatus`), no keys needed. The catalog country

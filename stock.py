@@ -424,7 +424,30 @@ def view_text(cfg: dict, state: dict, errors: list[str], checked_at: str | None)
 
 
 def interval_min(cfg: dict) -> int:
-    return max(10, int(num(cfg.get("stock_interval_min")) or 20))
+    return max(5, int(num(cfg.get("stock_interval_min")) or 5))
+
+
+GONE_CHECKS = 2  # сколько проверок подряд локации (тарифа) нет, чтобы считать, что он закончился
+
+
+def settle(old: dict, new: dict, miss: dict, need: int = GONE_CHECKS) -> tuple[dict, dict]:
+    """Защита от дребезга при частых проверках: то, что было и пропало, держим как есть, пока его нет
+    need проверок подряд, — короткий провал в ответе API не даёт 🔴 и следом снова 🟢. Появление — сразу.
+    old — прошлый STATE.stock, new — ответ check(), miss — {ключ: {локация|тариф: проверок без неё}}.
+    Возвращает (что записать в STATE.stock, новые счётчики; у записей, которые сейчас не проверены, — прежние)."""
+    out, counts = dict(new), {k: v for k, v in miss.items() if k not in new}
+    for k, now in new.items():
+        was = set(old.get(k) or [])
+        have = set(now or [])
+        held = set()
+        for item in was - have:
+            n = (miss.get(k) or {}).get(item, 0) + 1
+            if n < need:
+                held.add(item)
+                counts.setdefault(k, {})[item] = n
+        if held:
+            out[k] = sorted(have | held)
+    return out, counts
 
 
 # ---------- Смена тарифа своего сервера (Hetzner) ----------

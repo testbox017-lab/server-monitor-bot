@@ -123,7 +123,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 419 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 420 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -307,7 +307,7 @@ python -m unittest discover tests      # сейчас 419 тестов, ~2 ми�
   (раньше HTTP-запрос, завышал). Агент v11: `speedtest URL`. **Агент ставится вручную на OVH и Contabo.**
 
 - 2026-12-09 — наличие тарифов (`stock.py`, кнопка «📦 Тарифы» внизу чата (сначала была под «💰 Оплатой»), `/stock`): список
-  `stock_watch` в settings.json (хостинг, тариф, локация или «*»), задача `stock` раз в `stock_interval_min` (20) мин,
+  `stock_watch` в settings.json (хостинг, тариф, локация или «*»), задача `stock` раз в `stock_interval_min` (5, с 2026-12-11; было 20) мин,
   «🟢 можно заказать» при новой локации, «🔴 закончился», когда пропал отовсюду; первая проверка записи — молча
   (`STATE.stock`). Hetzner — токен из `billing`, `/datacenters` не использовать (410 с 01.10.2026). OVH — публичный
   API без ключей, страна каталога по `billing.ovh.endpoint` или `stock_ovh_subsidiary` (кнопка «🌍 Каталог OVH», `stk:sub:XX`; регион API берётся по стране — GB/FR/DE/PL → eu, CA → ca). Меню разделено на «🆕 Новый сервер» и
@@ -350,6 +350,9 @@ python -m unittest discover tests      # сейчас 419 тестов, ~2 ми�
   у своего сервера все контейнеры из `docker ps -a` (`local_containers`), у другого CPU/RAM даёт агент v12 (`docker stats`,
   поля `cpu`/`mem`), со старым агентом — без них. Агент v12 тоже берёт одну точку на устройство. «♻️ Серверу нужна
   перезагрузка» — одна строка. **Агент ставится вручную на OVH и Contabo.**
+- 2026-12-11 — наличие тарифов проверяется раз в 5 мин (`stock_interval_min` по умолчанию 5, минимум 5; было 20/10).
+  Против дребезга `stock.settle`: появление (🟢/⬆️) — сразу, а пропавшая локация (тариф) держится в `STATE.stock`, пока
+  её нет `GONE_CHECKS` (2) проверок подряд (`STATE.stock_miss`), только потом 🔴. «🔄 Проверить сейчас» считает так же.
 
 ## Что осталось
 

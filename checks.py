@@ -857,6 +857,7 @@ class AlertState:
     ssh_fail_total: dict[str, int] = field(default_factory=dict)  # «» (свой) или имя сервера → неудачных входов всего
     status_feeds: dict[str, dict] = field(default_factory=dict)  # лента статуса хостинга → {id записи: время обновления}
     stock: dict[str, list | None] = field(default_factory=dict)  # «хостинг|тариф|локация» → где сейчас можно заказать
+    stock_miss: dict[str, dict] = field(default_factory=dict)  # ключ → {локация|тариф: проверок подряд без неё}
     stock_at: float = 0.0                                      # когда последний раз проверяли наличие тарифов
     hetzner_watch: dict = field(default_factory=dict)          # тревоги Hetzner API: {"active": …, "pending": …}
 

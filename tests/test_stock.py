@@ -211,7 +211,7 @@ class StockTest(unittest.TestCase):
         self.assertIn("2. ✅ Hetzner CX33 · есть: HEL1 (Хельсинки), NBG1 (Нюрнберг)", text)
         self.assertIn("3. ❔ OVH VPS-1 (2027) · WAW (Варшава) — нет в каталоге", text)
         self.assertIn("⚠️ OVH: нет связи", text)
-        self.assertIn("раз в 20 мин", text)
+        self.assertIn("раз в 5 мин", text)
         self.assertEqual(stock.view_text({}, {}, [], None).count("пока ничего"), 2)
         cfg = {"stock_watch": [{"p": "hetzner", "plan": "cx43", "loc": "fsn1", "for": "srv"},
                                {"p": "hetzner", "plan": "cx33", "loc": "fsn1"}]}
@@ -220,7 +220,24 @@ class StockTest(unittest.TestCase):
         self.assertIn("2. ⚪ Hetzner CX33", new_part)
         self.assertIn("1. srv → ✅ Hetzner CX43 · FSN1 (Фалькенштайн) — можно заказать", up_part)
         self.assertIn("не удалось проверить", stock.view_text(CFG, {}, [], None))
-        self.assertEqual(stock.interval_min({"stock_interval_min": 1}), 10)
+        self.assertEqual(stock.interval_min({"stock_interval_min": 1}), 5)
+
+    def test_settle(self):
+        k = "hetzner|cx33|*"
+        old = {k: ["fsn1", "nbg1"]}
+        res, miss = stock.settle(old, {k: ["nbg1"]}, {})  # fsn1 пропала один раз — держим
+        self.assertEqual(res, {k: ["fsn1", "nbg1"]})
+        self.assertEqual(miss, {k: {"fsn1": 1}})
+        self.assertEqual(stock.changes({"stock_watch": [{"p": "hetzner", "plan": "cx33", "loc": "*"}]}, old, res), [])
+        res2, miss2 = stock.settle(res, {k: ["nbg1"]}, miss)  # вторая проверка подряд — закончилась
+        self.assertEqual((res2, miss2), ({k: ["nbg1"]}, {}))
+        res3, miss3 = stock.settle(res, {k: ["fsn1", "nbg1"]}, miss)  # вернулась — счётчик сброшен, без 🟢
+        self.assertEqual((res3, miss3), ({k: ["fsn1", "nbg1"]}, {}))
+        res4, _m = stock.settle({k: ["fsn1"]}, {k: None}, {})  # пропал из каталога — тоже ждём второй проверки
+        self.assertEqual(res4, {k: ["fsn1"]})
+        self.assertEqual(stock.settle({}, {k: ["fsn1"]}, {})[0], {k: ["fsn1"]})  # появление — сразу
+        other = {"ovh|x|*": {"GRA": 1}}  # запись, которую сейчас не проверили (API не ответил), — счётчик прежний
+        self.assertEqual(stock.settle(old, {k: ["nbg1"]}, other)[1], {**other, k: {"fsn1": 1}})
 
     def test_upgrade_options(self):
         server = {"name": "srv", "location": {"name": "fsn1"},

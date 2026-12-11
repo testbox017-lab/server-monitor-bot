@@ -5205,6 +5205,16 @@ class ReportBotTest(unittest.TestCase):
             self.assertEqual(rows[-1][0].callback_data, "stk:new")
             self.assertEqual(b.STATE.stock, {"hetzner|cx33|fsn1": ["fsn1"]})  # убранные из списка забываются
             ctx.bot.send_message.reset_mock()
+            with mock.patch.object(b.STOCK, "check", return_value=({"hetzner|cx33|fsn1": []}, [])), \
+                 mock.patch.object(b.checks, "in_quiet_hours", return_value=False), \
+                 mock.patch.object(b.STATE, "save"):
+                asyncio.run(b.jobs.stock_job(ctx))  # пропал один раз — ещё не «закончился»
+                ctx.bot.send_message.assert_not_awaited()
+                self.assertEqual(b.STATE.stock, {"hetzner|cx33|fsn1": ["fsn1"]})
+                asyncio.run(b.jobs.stock_job(ctx))  # и второй раз подряд — 🔴
+                self.assertIn("🔴", ctx.bot.send_message.await_args.args[1])
+                self.assertEqual((b.STATE.stock, b.STATE.stock_miss), ({"hetzner|cx33|fsn1": []}, {}))
+            ctx.bot.send_message.reset_mock()
             with mock.patch.object(b.STOCK, "check", side_effect=RuntimeError("x")):
                 asyncio.run(b.jobs.stock_job(ctx))  # ошибка не роняет задачу
             ctx.bot.send_message.assert_not_awaited()

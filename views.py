@@ -10,6 +10,7 @@ import time
 from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, KeyboardButton,
                       ReplyKeyboardMarkup, Update)
 
+import actions
 import checks
 import history
 import remote
@@ -291,6 +292,36 @@ def actions_log_text() -> str:
     for r in rows:
         if len(r) >= 4:
             lines.append(f"{'✅' if r[3] == 'ok' else '❌'} {html.escape(r[0][5:16])} {html.escape(r[2])}")
+    return "\n".join(lines)
+
+
+def actions_week_text(now: float | None = None, show: int = 30) -> str:
+    """«📜 Журнал действий за неделю»: что делали кнопками (кто нажал — chat_id не 0) и сколько сделал сам бот
+    (автобан, снятие истёкших банов — chat_id 0)."""
+    now = now or time.time()
+    rows = ACT.since(now - 7 * 86400)
+    lines = [_('📜 <b>Журнал действий за неделю</b>')]
+    if not rows:
+        lines.append(_('За неделю действий не было.'))
+        return "\n".join(lines)
+    auto = [r for r in rows if r[1] == "0"]
+    manual = [r for r in rows if r[1] != "0"]
+    ban = actions.describe(actions.Pending("ban", "")).strip()  # «блокировка IP» на текущем языке
+    bans = sum(1 for r in auto if r[3] == "ok" and r[2].startswith(ban))
+    errors = sum(1 for r in rows if r[3] != "ok")
+    lines.append(_('Всего {n}: из Telegram — {m}, сам бот — {a} (из них блокировок IP — {b}). С ошибкой — {e}.',
+                   n=len(rows), m=len(manual), a=len(auto), b=bans, e=errors))
+    if manual:
+        lines.append("")
+        if len(manual) > show:
+            lines.append(_('Последние {n} из Telegram:', n=show))
+        for r in manual[-show:]:
+            lines.append(f"{'✅' if r[3] == 'ok' else '❌'} {html.escape(r[0][5:16])} {html.escape(r[2])}")
+    errs = [r for r in auto if r[3] != "ok"][-5:]
+    if errs:
+        lines += ["", _('Ошибки автоматических действий:')]
+        for r in errs:
+            lines.append(f"❌ {html.escape(r[0][5:16])} {html.escape(r[2])}: {html.escape((r[4] if len(r) > 4 else '')[:100])}")
     return "\n".join(lines)
 
 

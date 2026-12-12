@@ -1881,6 +1881,40 @@ UK = {
         "сервер Hetzner не працює",
     "трафик тарифа Hetzner":
         "трафік тарифу Hetzner",
+    "💰 Оплата:":
+        "💰 Оплата:",
+    "Ближайшее списание: {p} {name} — {d} (через {n} дн.), ≈ {a}":
+        "Найближче списання: {p} {name} — {d} (через {n} дн.), ≈ {a}",
+    "Hetzner {name}: с начала месяца {so_far} из {monthly}":
+        "Hetzner {name}: з початку місяця {so_far} з {monthly}",
+    "Hetzner: не удалось узнать: {e}":
+        "Hetzner: не вдалося дізнатися: {e}",
+    "OVH: не удалось узнать: {e}":
+        "OVH: не вдалося дізнатися: {e}",
+    "📜 Журнал действий за неделю":
+        "📜 Журнал дій за тиждень",
+    "⬅️ Отчёт":
+        "⬅️ Звіт",
+    "📦 Тарифы:":
+        "📦 Тарифи:",
+    "✅ можно заказать: {items}":
+        "✅ можна замовити: {items}",
+    "⏳ ждём: {items}":
+        "⏳ чекаємо: {items}",
+    "💶 {t}: {price} в месяц ({sign}{diff} к нынешнему {cur})":
+        "💶 {t}: {price} на місяць ({sign}{diff} до нинішнього {cur})",
+    "💶 {t}: {price} в месяц":
+        "💶 {t}: {price} на місяць",
+    "📜 <b>Журнал действий за неделю</b>":
+        "📜 <b>Журнал дій за тиждень</b>",
+    "Всего {n}: из Telegram — {m}, сам бот — {a} (из них блокировок IP — {b}). С ошибкой — {e}.":
+        "Усього {n}: з Telegram — {m}, сам бот — {a} (з них блокувань IP — {b}). З помилкою — {e}.",
+    "За неделю действий не было.":
+        "За тиждень дій не було.",
+    "Ошибки автоматических действий:":
+        "Помилки автоматичних дій:",
+    "Последние {n} из Telegram:":
+        "Останні {n} з Telegram:",
 }
 
 EN = {
@@ -3761,4 +3795,38 @@ EN = {
         "Hetzner server down",
     "трафик тарифа Hetzner":
         "Hetzner plan traffic",
+    "💰 Оплата:":
+        "💰 Billing:",
+    "Ближайшее списание: {p} {name} — {d} (через {n} дн.), ≈ {a}":
+        "Next charge: {p} {name} — {d} (in {n} days), ≈ {a}",
+    "Hetzner {name}: с начала месяца {so_far} из {monthly}":
+        "Hetzner {name}: {so_far} of {monthly} this month",
+    "Hetzner: не удалось узнать: {e}":
+        "Hetzner: could not fetch: {e}",
+    "OVH: не удалось узнать: {e}":
+        "OVH: could not fetch: {e}",
+    "📜 Журнал действий за неделю":
+        "📜 Action log for the week",
+    "⬅️ Отчёт":
+        "⬅️ Report",
+    "📦 Тарифы:":
+        "📦 Plans:",
+    "✅ можно заказать: {items}":
+        "✅ can be ordered: {items}",
+    "⏳ ждём: {items}":
+        "⏳ waiting: {items}",
+    "💶 {t}: {price} в месяц ({sign}{diff} к нынешнему {cur})":
+        "💶 {t}: {price} per month ({sign}{diff} vs current {cur})",
+    "💶 {t}: {price} в месяц":
+        "💶 {t}: {price} per month",
+    "📜 <b>Журнал действий за неделю</b>":
+        "📜 <b>Action log for the week</b>",
+    "Всего {n}: из Telegram — {m}, сам бот — {a} (из них блокировок IP — {b}). С ошибкой — {e}.":
+        "Total {n}: from Telegram — {m}, by the bot itself — {a} (IP bans among them — {b}). Failed — {e}.",
+    "За неделю действий не было.":
+        "No actions this week.",
+    "Ошибки автоматических действий:":
+        "Automatic action errors:",
+    "Последние {n} из Telegram:":
+        "Last {n} from Telegram:",
 }

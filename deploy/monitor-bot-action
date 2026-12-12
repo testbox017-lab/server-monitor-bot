@@ -36,7 +36,8 @@
     pull-stream            — для ПК: tar с последними копиями (бот + папки backup-watch) в stdout.
                              Вызывается через command= в /root/.ssh/authorized_keys, отмечает время в
                              /var/lib/monitor-bot-offsite/status.json
-    backup-verify          — прочитать последние копии целиком и проверить, что архивы не повреждены (JSON)
+    backup-verify          — прочитать последние копии целиком и проверить, что архивы не повреждены, а дампы
+                             pg_dump (.sql, .sql.gz) дописаны до конца и содержат таблицы (JSON)
     docker ARGS...         — только чтение и перезапуск контейнеров, ровно в этих видах:
                                docker ps -a --format <PS_FMT>
                                docker inspect --format <INSPECT_FMT> NAME...
@@ -419,12 +420,54 @@ def pull_stream() -> None:
     write_status({"ts": time.time(), "files": sent, "bytes": sum(x["size"] for x in sent), "client": client})
 
 
+PG_HEAD = b"-- PostgreSQL database dump"
+PG_DONE = b"-- PostgreSQL database dump complete"
+
+
+def sql_dump_check(stream) -> dict:
+    """Текстовый дамп pg_dump (.sql / .sql.gz): прочитать целиком, проверить, что он дописан до конца (строка
+    «dump complete» — её pg_dump пишет только в полной копии), и посчитать таблицы и блоки данных (COPY).
+    Не дамп PostgreSQL — None в "pg"."""
+    head, tail, carry = b"", b"", b""
+    tables = copies = 0
+    while True:
+        b = stream.read(1 << 20)
+        if not b:
+            break
+        if len(head) < 4096:
+            head += b[:4096 - len(head)]
+        data = carry + b
+        lines = data.split(b"\n")
+        carry = lines.pop()  # недочитанная строка — к следующему куску
+        for ln in lines:
+            if ln.startswith(b"CREATE TABLE "):
+                tables += 1
+            elif ln.startswith(b"COPY "):
+                copies += 1
+        tail = (tail + b)[-8192:]
+    if PG_HEAD not in head:
+        return {"pg": None}
+    return {"pg": True, "complete": PG_DONE in tail, "tables": tables, "copies": copies}
+
+
 def verify_file(path: str, name: str) -> dict:
-    """Прочитать копию целиком: у tar — каждый файл внутри, у gzip — контрольную сумму."""
+    """Прочитать копию целиком: у tar — каждый файл внутри, у gzip — контрольную сумму. Дамп pg_dump
+    (.sql, .sql.gz) ещё и проверяется на полноту: строка конца дампа, число таблиц."""
     full = os.path.join(path, name)
     try:
         with open_regular(full) as f:
             low = name.lower()
+            if low.endswith((".sql.gz", ".sql")):
+                src = gzip.GzipFile(fileobj=f) if low.endswith(".gz") else f
+                pg = sql_dump_check(src)
+                if pg["pg"] is None:
+                    return {"ok": True, "members": 1, "error": None, "note": "не дамп PostgreSQL, проверено только чтение"}
+                if not pg["complete"]:
+                    return {"ok": False, "members": 1, "error": "дамп PostgreSQL неполный: нет строки конца дампа"}
+                if not pg["tables"]:
+                    return {"ok": False, "members": 1, "error": "в дампе PostgreSQL нет ни одной таблицы"}
+                return {"ok": True, "members": 1, "error": None,
+                        "note": f"дамп PostgreSQL полный: таблиц {pg['tables']}, блоков данных {pg['copies']}"}
             if ".tar" in low or low.endswith(".tgz"):
                 n = 0
                 with tarfile.open(fileobj=f, mode="r:*") as t:

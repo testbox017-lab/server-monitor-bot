@@ -186,6 +186,26 @@ class Stock:
         dcs = self.ovh_datacenters(cfg, plan, force)
         return dcs or None
 
+    def upgrade_notes(self, cfg: dict, got: dict[str, list[str]]) -> dict[str, str]:
+        """Цена к уведомлению «⬆️ можно перевести» для записей апгрейда Hetzner, где что-то появилось.
+        Ошибка API — просто без цены."""
+        out = {}
+        for w in watch_list(cfg):
+            k = key(w)
+            if w["p"] != "hetzner" or not w.get("for") or k not in got:
+                continue
+            plans = got[k] if "," in w["plan"] else [w["plan"]]
+            try:
+                srv = next((s for s in self.hetzner_servers(cfg) if w["for"] in (str(s.get("name")), str(s.get("id")))),
+                           None)
+                if srv:
+                    note = upgrade_price_note(srv, self.hetzner_types(cfg), plans)
+                    if note:
+                        out[k] = note
+            except ApiError as e:
+                log.warning("Цена апгрейда: %s", e)
+        return out
+
     def ovh_account_subsidiary(self, cfg: dict) -> str | None:
         """Страна аккаунта OVH (ovhSubsidiary из GET /me) — нужны ключи billing.ovh; без них или при ошибке None."""
         conf = billing.configured(cfg)["ovh"]
@@ -290,11 +310,24 @@ def available_in(locs: dict[str, bool], want: str) -> list[str]:
     return sorted(k for k, v in locs.items() if v and k.lower() in wanted)
 
 
-def changes(cfg: dict, old: dict, new: dict) -> list[str]:
+def gained(cfg: dict, old: dict, new: dict) -> dict[str, list[str]]:
+    """{ключ записи: что появилось (локации, у записи с несколькими тарифами — тарифы)}; первая проверка не в счёт."""
+    out = {}
+    for w in watch_list(cfg):
+        k = key(w)
+        if k in new and k in old:
+            got = sorted(set(new[k] or []) - set(old[k] or []))
+            if got:
+                out[k] = got
+    return out
+
+
+def changes(cfg: dict, old: dict, new: dict, notes: dict[str, str] | None = None) -> list[str]:
     """Тексты уведомлений: тариф появился в новых локациях или пропал отовсюду, где за ним следят.
-    Первая проверка записи (её нет в old) — без уведомления."""
+    Первая проверка записи (её нет в old) — без уведомления. notes — строка к уведомлению записи (цена апгрейда)."""
     out = []
     for w in watch_list(cfg):
+        n_before = len(out)
         k = key(w)
         if k not in new or k not in old:
             continue
@@ -326,6 +359,8 @@ def changes(cfg: dict, old: dict, new: dict) -> list[str]:
             else:
                 out.append(_('🔴 <b>{p}</b>: тариф {plan} закончился ({where})', p=prov, plan=name,
                              where=html.escape(where)))
+        if notes and notes.get(k) and gained and len(out) > n_before:
+            out[-1] += "\n" + notes[k]
     return out
 
 
@@ -397,6 +432,33 @@ def status_line(w: dict, locs) -> str:
                      locs=html.escape(", ".join(loc_name(w["p"], x) for x in locs)))
         return _('✅ {p} {plan} · {where} — можно заказать', p=prov, plan=name, where=where)
     return _('❌ {p} {plan} · {where} — нет в наличии', p=prov, plan=name, where=where)
+
+
+def week_lines(cfg: dict, state: dict) -> list[str]:
+    """Для недельного отчёта: что из списка «📦 Тарифов» сейчас можно заказать и чего ещё ждём."""
+    items = watch_list(cfg)
+    if not items:
+        return []
+
+    def label(w: dict) -> str:
+        return (f"{w['for']} → " if w.get("for") else "") + f"{PROVIDERS[w['p']]} {plan_name(w['p'], w['plan'])}"
+    ready, wait = [], []
+    for w in items:
+        got = state.get(key(w))
+        if got:
+            if "," in w["plan"]:  # у записи с несколькими тарифами в состоянии — тарифы
+                what = [plan_name(w["p"], x) for x in got]
+            else:
+                what = [loc_name(w["p"], x) for x in got]
+            ready.append(f"{label(w)} ({', '.join(what)})")
+        else:
+            wait.append(f"{label(w)} · {loc_name(w['p'], w['loc'])}")
+    lines = [_('📦 Тарифы:')]
+    if ready:
+        lines.append("  " + _('✅ можно заказать: {items}', items=html.escape("; ".join(ready))))
+    if wait:
+        lines.append("  " + _('⏳ ждём: {items}', items=html.escape("; ".join(wait))))
+    return lines
 
 
 def view_text(cfg: dict, state: dict, errors: list[str], checked_at: str | None) -> str:
@@ -472,6 +534,29 @@ def upgrade_options(server: dict, types: list[dict]) -> list[dict]:
         out.append({"name": t["name"], "cores": t.get("cores"), "memory": t.get("memory"), "disk": t.get("disk"),
                     "available": st[loc], "price": billing._price(t.get("prices"), loc, "price_monthly")})
     return sorted(out, key=lambda x: (x["price"], x["name"]))
+
+
+def upgrade_price_note(server: dict, types: list[dict], plans: list[str], currency: str = "EUR") -> str:
+    """«💶 CX33: 12.49 € в месяц (+5.00 € к нынешнему CX23)» по каждому тарифу — к уведомлению об апгрейде."""
+    cur = server.get("server_type") or {}
+    loc = billing._location(server)
+    by_name = {t.get("name"): t for t in types}
+    now = billing._price((by_name.get(cur.get("name")) or cur).get("prices"), loc, "price_monthly")
+    lines = []
+    for plan in plans:
+        t = by_name.get(plan)
+        if not t:
+            continue
+        price = billing._price(t.get("prices"), loc, "price_monthly")
+        if not price:
+            continue
+        diff = price - now
+        lines.append(_('💶 {t}: {price} в месяц ({sign}{diff} к нынешнему {cur})', t=html.escape(plan.upper()),
+                       price=billing.money(price, currency), sign="+" if diff >= 0 else "−",
+                       diff=billing.money(abs(diff), currency), cur=html.escape(str(cur.get("name") or "?").upper()))
+                     if now else _('💶 {t}: {price} в месяц', t=html.escape(plan.upper()),
+                                   price=billing.money(price, currency)))
+    return "\n".join(lines)
 
 
 def upgrade_text(server: dict, opts: list[dict], currency: str = "EUR") -> str:

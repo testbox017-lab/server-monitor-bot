@@ -15,6 +15,11 @@ WorkingDirectory=/opt/monitor_bot
 ExecStart=/opt/monitor_bot/venv/bin/python /opt/monitor_bot/bot.py /opt/monitor_bot/config.yaml
 Restart=always
 RestartSec=10
+# Сторож: бот каждые 30 с шлёт WATCHDOG=1 (watchdog.py), пока минутная проверка заканчивается вовремя.
+# Нет сигнала 5 минут (завис цикл событий или проверка) — systemd перезапускает бот (Restart=always).
+# Ставить только после выкладки кода с watchdog.py: старый код сигнала не шлёт и перезапускался бы каждые 5 мин.
+WatchdogSec=300
+NotifyAccess=main
 # /var/lib/monitor_bot для settings.json и state.json, доступна на запись пользователю службы
 StateDirectory=monitor_bot
 # кэш matplotlib (у пользователя monitor нет домашней папки)

@@ -23,8 +23,9 @@ import report
 import security
 import statusfeed
 import stock
+import watchdog
 from i18n import _
-from tgcore import (ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, flush_outbox, host, kb,
+from tgcore import (ACT, BILL, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, flush_outbox, host, kb,
                     local_dt, log)
 from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
 from settings_menu import report_apt, report_update, send_backups, verify_line
@@ -33,6 +34,18 @@ from commands import maint_end_text
 
 
 async def monitor_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        await _monitor(ctx)
+    finally:
+        watchdog.check_done()  # для сторожа systemd: проверка не зависла
+
+
+async def watchdog_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в 30 с — «жив» для systemd (WatchdogSec в юните), пока минутная проверка заканчивается вовремя."""
+    watchdog.ping(CFG)
+
+
+async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     try:  # сначала то, что не ушло при прошлом сбое связи с Telegram
         await flush_outbox(ctx.bot)
     except Exception:
@@ -213,6 +226,11 @@ def weekly_extra() -> list[str]:
     if ips is not None:
         lines.append(_('🚫 Заблокировано IP ботом: {n}', n=len(ips)))
     lines += security.ssh_week_lines(STATE, time.time())
+    try:  # оплата и тарифы — в отчёте коротко; API не ответил — строка об этом, отчёт уходит
+        lines += BILL.week_lines(CFG, dt.datetime.now(checks.tz(CFG)).date())
+    except Exception:
+        log.exception("Недельный отчёт: оплата")
+    lines += stock.week_lines(CFG, STATE.stock)
     return lines
 
 
@@ -318,12 +336,13 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds",
+    for name in ("monitor", "watchdog", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds",
                  "images", "stock", "hetzner"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
     jq.run_repeating(monitor_job, interval=interval, first=10, name="monitor")
+    jq.run_repeating(watchdog_job, interval=30, first=5, name="watchdog")  # сторож systemd
     jq.run_repeating(report_job, interval=report.SNAP_EVERY, first=300, name="report")  # снимки для отчёта
     bc = billing.configured(CFG)
     if (bc["ovh"] or bc["manual"]) and CFG.get("billing_remind_days"):  # напоминание о списании OVH и ручных записей

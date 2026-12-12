@@ -22,7 +22,7 @@ import i18n
 from i18n import N_, _
 from tgcore import (BILL, CFG, STOCK, HIST, INC, REP, S, STATE, allowed, broadcast, edit, host, kb, local_dt, log, onoff,
                     rows_of, send, short_id)
-from views import banned_ips, settings_text
+from views import actions_week_text, banned_ips, settings_text
 from settings_menu import backup_view, report_sched_btn, settings_kb
 
 # ---------- Отчёт о состоянии серверов ----------
@@ -35,7 +35,8 @@ def report_kb() -> InlineKeyboardMarkup:
               [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday")],
               [Btn(report_sched_btn(), callback_data="rep:sched")],
               [Btn(_('{onoff} Графики в отчёте', onoff=onoff(CFG.get("report_charts", True))),
-                   callback_data="rep:charts")])
+                   callback_data="rep:charts")],
+              [Btn(_('📜 Журнал действий за неделю'), callback_data="rep:acts")])
 
 
 # Расписание: отчёт за сутки каждый день в daily_report. Время выбирают кнопкой или присылают сообщением.
@@ -236,6 +237,10 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
     if sub == "sched":
         await edit(update, *report_sched_view())
         return ""
+    if sub == "acts":  # журнал действий за неделю — новым сообщением, меню отчёта остаётся
+        await send(update, await asyncio.to_thread(actions_week_text),
+                   kb([Btn(_('⬅️ Отчёт'), callback_data="rep:menu")]))
+        return ""
     if sub == "charts":
         S.set("report_charts", not CFG.get("report_charts", True))
         await edit(update, report.menu_text(), report_kb())
@@ -355,7 +360,9 @@ def stock_apply(res: dict, count_miss: bool = True) -> tuple[list[str], list[tup
     «Проверить сейчас» подряд снимали бы защиту от дребезга)."""
     old = STATE.stock
     res, miss = stock.settle(old, res, STATE.stock_miss)  # короткий провал в ответе API не стирает локацию
-    msgs = stock.changes(CFG, old, res)
+    got = stock.gained(CFG, old, res)
+    notes = STOCK.upgrade_notes(CFG, got) if got else {}
+    msgs = stock.changes(CFG, old, res, notes)
     links = stock.order_links(CFG, old, res)[:5] if msgs else []
     keep = {stock.key(w) for w in stock.watch_list(CFG)}
     STATE.stock = {k: v for k, v in {**old, **res}.items() if k in keep}

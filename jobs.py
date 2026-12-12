@@ -24,14 +24,19 @@ import security
 import statusfeed
 import stock
 from i18n import _
-from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, host, kb, local_dt, log
+from tgcore import (ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, flush_outbox, host, kb,
+                    local_dt, log)
 from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
 from settings_menu import report_apt, report_update, send_backups, verify_line
-from report_menu import billing_remind_job, report_daily_job, report_job
+from report_menu import billing_remind_job, report_daily_job, report_job, stock_apply, stock_notify
 from commands import maint_end_text
 
 
 async def monitor_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    try:  # сначала то, что не ушло при прошлом сбое связи с Telegram
+        await flush_outbox(ctx.bot)
+    except Exception:
+        log.exception("Не удалось дослать отложенные сообщения")
     try:
         alerts = await asyncio.to_thread(checks.step, CFG, STATE, None, None, HIST, INC)
     except Exception:
@@ -275,20 +280,8 @@ async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     for e in errors:  # API хостинга не ответил — не авария, проверим в следующий раз
         log.warning("Наличие тарифов: %s", e)
-    old_state = STATE.stock
-    res, miss = stock.settle(old_state, res, STATE.stock_miss)
-    msgs = stock.changes(CFG, old_state, res)
-    keep = {stock.key(w) for w in stock.watch_list(CFG)}
-    STATE.stock = {k: v for k, v in {**STATE.stock, **res}.items() if k in keep}
-    STATE.stock_miss = {k: v for k, v in miss.items() if k in keep}
-    STATE.stock_at = time.time()
-    await asyncio.to_thread(STATE.save)
-    if msgs:
-        now = time.time()
-        silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
-        links = [[Btn(text, url=url)] for text, url in stock.order_links(CFG, old_state, res)[:5]]
-        await broadcast(ctx.bot, "\n".join(msgs),
-                        kb(*links, [Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]), silent=silent)
+    msgs, links = await asyncio.to_thread(stock_apply, res)
+    await stock_notify(ctx.bot, msgs, links)
 
 
 async def hetzner_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -308,8 +301,10 @@ async def hetzner_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await asyncio.to_thread(STATE.save)
     now = time.time()
     for key, text, critical in msgs:
+        recovered = key.startswith("status:") and not critical  # «✅ снова работает» — не новый инцидент
         try:
-            await asyncio.to_thread(INC.event, key, text, now)
+            if not recovered:
+                await asyncio.to_thread(INC.event, key, text, now)
         except Exception:
             log.exception("Журнал инцидентов: Hetzner")
         quiet = STATE.muted(now) or STATE.in_maintenance(now) or (not critical and checks.in_quiet_hours(CFG, now))

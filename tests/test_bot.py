@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -4983,20 +4984,30 @@ class ReportBotTest(unittest.TestCase):
                  mock.patch.object(b.STOCK, "ovh_states", return_value=states):
                 q, upd = press("stk")
                 self.assertIn("stk:ed", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                def bare(markup):  # без короткой метки записи в конце
+                    return [re.sub(r":[0-9a-f]{6}$", "", c) for c in self.all_callbacks(markup)]
                 q, upd = press("stk:ed")
-                self.assertEqual(self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]),
+                self.assertEqual(bare(q.edit_message_text.await_args.kwargs["reply_markup"]),
                                  ["stk:e:1", "stk:e:2", "stk:e:3", "stk"])
                 q, upd = press("stk:e:1")
-                cbs = self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"])
+                cbs = bare(q.edit_message_text.await_args.kwargs["reply_markup"])
                 self.assertIn("✅ Hetzner CX33", q.edit_message_text.await_args.args[0])
                 # двигаем только внутри раздела: запись 2 — апгрейд, соседи 1 и 3 — новый сервер
                 self.assertEqual(cbs, ["stk:el:1", "stk:mv:1:d", "stk:d:1", "stk:ed"])
                 q, upd = press("stk:e:2")
-                self.assertEqual(self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]),
+                self.assertEqual(bare(q.edit_message_text.await_args.kwargs["reply_markup"]),
                                  ["stk:ep:2", "stk:d:2", "stk:ed"])
+                rid1 = b.report_menu._rid(b.CFG["stock_watch"][0])  # метка CX33, пока она первая
                 q, upd = press("stk:mv:1:d")
                 self.assertEqual([w["plan"] for w in b.CFG["stock_watch"]], ["vps-2027-model1", "cx43", "cx33"])
-                self.assertIn("stk:mv:3:u", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                self.assertIn("stk:mv:3:u", bare(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                # кнопка из старого сообщения: номер 1, но запись с этой меткой теперь третья
+                q, upd = press(f"stk:e:1:{rid1}")
+                self.assertIn("CX33", q.edit_message_text.await_args.args[0])
+                self.assertIn(f"stk:d:3:{rid1}", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+                q, upd = press("stk:d:1:abcdef")  # такой записи уже нет — ничего не убираем
+                self.assertIn("Список изменился", q.edit_message_text.await_args.args[0])
+                self.assertEqual(len(b.CFG["stock_watch"]), 3)
                 # локации записи OVH: галочки нынешних, сохранение заменяет запись на месте
                 q, upd = press("stk:el:1")
                 self.assertIn("Выбрано: BHS (Монреаль), GRA (Гравлин)", q.edit_message_text.await_args.args[0])
@@ -5125,10 +5136,11 @@ class ReportBotTest(unittest.TestCase):
             q, upd = press("stk:r")
             self.assertTrue(b.STOCK.check.call_args.args[1])  # «Проверить сейчас» — мимо кэша
             q, upd = press("stk:del")  # кнопка старых сообщений ведёт к правке
-            self.assertIn("stk:e:1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
-            q, upd = press("stk:e:1")
-            self.assertIn("stk:d:1", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
-            q, upd = press("stk:d:1")
+            rid = b.report_menu._rid(b.CFG["stock_watch"][0])
+            self.assertIn(f"stk:e:1:{rid}", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press(f"stk:e:1:{rid}")
+            self.assertIn(f"stk:d:1:{rid}", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+            q, upd = press(f"stk:d:1:{rid}")
             self.assertIn("🗑 Убрано", q.edit_message_text.await_args.args[0])
             self.assertEqual(b.CFG["stock_watch"], [])
             self.assertEqual(b.STATE.stock, {})
@@ -5225,6 +5237,88 @@ class ReportBotTest(unittest.TestCase):
         finally:
             b.S.unset("stock_watch")
             b.STATE.stock = {}
+
+    def test_stock_manual_check_notifies(self):
+        """«🔄 Проверить сейчас» заметил 🟢 — уведомление уходит сразу, а не теряется; счётчики пропаж не двигает."""
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        b.S.set("stock_watch", [{"p": "hetzner", "plan": "cx33", "loc": "fsn1"},
+                                {"p": "hetzner", "plan": "cx43", "loc": "fsn1"}])
+        b.STATE.stock = {"hetzner|cx33|fsn1": [], "hetzner|cx43|fsn1": ["fsn1"]}
+        b.STATE.stock_miss = {}
+        try:
+            with mock.patch.object(b.STOCK, "check", return_value=({"hetzner|cx33|fsn1": ["fsn1"],
+                                                                   "hetzner|cx43|fsn1": []}, [])), \
+                 mock.patch.object(b.STATE, "save"), \
+                 mock.patch.object(b.checks, "in_quiet_hours", return_value=False), \
+                 mock.patch.object(b.report_menu, "broadcast", new=mock.AsyncMock()) as bc:
+                press("stk:r")
+                bc.assert_awaited_once()
+                self.assertIn("🟢 <b>Hetzner</b>: тариф CX33 можно заказать", bc.await_args.args[1])
+                self.assertFalse(bc.await_args.kwargs["silent"])
+                # CX43 пропал один раз: держится, а ручная проверка счётчик не трогает
+                self.assertEqual(b.STATE.stock["hetzner|cx43|fsn1"], ["fsn1"])
+                self.assertEqual(b.STATE.stock_miss, {})
+                bc.reset_mock()
+                press("stk:r")
+                bc.assert_not_awaited()  # то же самое — писать не о чем
+        finally:
+            b.S.unset("stock_watch")
+            b.STATE.stock = {}
+
+    def test_stock_loud_night(self):
+        b = self.bot
+        press = BotButtonsTest.press.__get__(self)
+        b.S.set("stock_watch", [{"p": "hetzner", "plan": "cx33", "loc": "fsn1"}])
+        b.STATE.mute_until = b.STATE.maint_until = 0.0
+        try:
+            with mock.patch.object(b.checks, "in_quiet_hours", return_value=True):
+                self.assertTrue(b.report_menu.stock_silent())
+                with mock.patch.object(b.STATE, "save"), mock.patch.object(b.STOCK, "check", return_value=({}, [])):
+                    q, upd = press("stk:loud")
+                self.assertTrue(b.CFG["stock_loud_night"])
+                self.assertIn("со звуком", q.edit_message_text.await_args.args[0])
+                self.assertFalse(b.report_menu.stock_silent())
+                b.STATE.mute_until = time.time() + 60  # /mute — всё равно тихо
+                self.assertTrue(b.report_menu.stock_silent())
+        finally:
+            b.STATE.mute_until = 0.0
+            b.S.unset("stock_watch")
+            b.S.unset("stock_loud_night")
+
+    def test_outbox(self):
+        """Сбой связи с Telegram: сообщение не теряется, а досылается с пометкой о задержке."""
+        b = self.bot
+        import tgcore
+        from telegram import InlineKeyboardButton
+        from telegram.error import BadRequest, NetworkError
+        bot = mock.MagicMock()
+        bot.send_message = mock.AsyncMock(side_effect=NetworkError("Bad Gateway"))
+        b.STATE.outbox = []
+        markup = b.kb([InlineKeyboardButton("✅", callback_data="ack:x")])
+        with mock.patch.object(b.STATE, "save"):
+            asyncio.run(tgcore.broadcast(bot, "<b>алерт</b>", markup))
+            self.assertEqual(len(b.STATE.outbox), len(b.CFG["allowed_chats"]))
+            asyncio.run(tgcore.flush_outbox(bot))  # связи всё ещё нет — очередь цела
+            self.assertEqual(len(b.STATE.outbox), len(b.CFG["allowed_chats"]))
+            bot.send_message = mock.AsyncMock()
+            sent = asyncio.run(tgcore.flush_outbox(bot, time.time() + 600))
+            self.assertEqual(sent, len(b.CFG["allowed_chats"]))
+            self.assertEqual(b.STATE.outbox, [])
+            text = bot.send_message.await_args.args[1]
+            self.assertTrue(text.startswith("⏳ Задержано на 10 мин"), text)
+            self.assertIn("<b>алерт</b>", text)
+            self.assertEqual(bot.send_message.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data,
+                             "ack:x")
+            # BadRequest — не сбой связи: не копим
+            bot.send_message = mock.AsyncMock(side_effect=BadRequest("Can't parse entities"))
+            asyncio.run(tgcore.broadcast(bot, "x"))
+            self.assertEqual(b.STATE.outbox, [])
+            # старше суток — не досылаем
+            b.STATE.outbox = [{"chat": 1, "text": "old", "ts": time.time() - 2 * 86400}]
+            bot.send_message = mock.AsyncMock()
+            self.assertEqual(asyncio.run(tgcore.flush_outbox(bot)), 0)
+            self.assertEqual(b.STATE.outbox, [])
 
     def test_report_job_and_text_button(self):
         b = self.bot
@@ -5459,3 +5553,64 @@ class Review1202Test(unittest.TestCase):
         ctx.args = ["bad name;"]
         asyncio.run(b.cmd_logs(upd, ctx))
         self.assertIn("Неверное имя", upd.effective_message.reply_text.await_args.args[0])
+
+
+class Review1212Test(unittest.TestCase):
+    """Исправления ревью 12.12.2026."""
+
+    def test_http_json_incomplete_read(self):
+        import http.client
+        import billing
+        with mock.patch.object(billing.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"x", 10)):
+            with self.assertRaises(billing.ApiError):
+                billing.http_json("GET", "https://api.example/x", {})
+
+    def test_data_dir_colon(self):
+        import settings
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("STATE_DIRECTORY", None)
+            odd = Path(d) / "a:b"  # на Windows так выглядит «C:\…»: путь к config.yaml не режем по «:»
+            self.assertEqual(settings.data_dir({}, odd / "config.yaml"), odd)
+            os.environ["STATE_DIRECTORY"] = f"{d}/one:{d}/two"  # systemd: несколько папок через «:»
+            self.assertEqual(settings.data_dir({}, odd / "config.yaml"), Path(d) / "one")
+
+    def test_actions_log_trim(self):
+        import actions
+        with tempfile.TemporaryDirectory() as d:
+            a = actions.Actions(Path(d) / "actions.log")
+            with mock.patch.object(actions, "LOG_MAX_BYTES", 2000), mock.patch.object(actions, "LOG_KEEP_LINES", 5):
+                for i in range(50):
+                    a.log(actions.Pending("ban", f"10.0.0.{i}"), True, "banned")
+            lines = (Path(d) / "actions.log").read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(lines), 30)
+            self.assertIn("10.0.0.49", lines[-1])
+            self.assertEqual(a.last(1)[0][2], actions.describe(actions.Pending("ban", "10.0.0.49")))
+
+    def test_incident_kinds_hetzner(self):
+        import incidents
+        self.assertEqual(incidents.event_kind("🔴 Hetzner: сервер x не работает, статус off"), "сервер Hetzner не работает")
+        self.assertEqual(incidents.event_kind("📶 Hetzner: сервер x израсходовал 80%"), "трафик тарифа Hetzner")
+
+    def test_disk_trend_cached(self):
+        hist = mock.MagicMock()
+        hist.disk_trend.return_value = None
+        smart._disk_trend.clear()
+        st = checks.AlertState()
+        cfg = {"disk_forecast_days": 14}
+        t0 = 1_800_000_000.0
+        for i in range(5):
+            smart.disk_forecast_events(cfg, st, hist, t0 + i * 60, False, False, "srv")
+        self.assertEqual(hist.disk_trend.call_count, 1)
+        smart.disk_forecast_events(cfg, st, hist, t0 + 3700, False, False, "srv")
+        self.assertEqual(hist.disk_trend.call_count, 2)
+
+    def test_kill_names_only_last_list(self):
+        import remote
+        rows1 = [{"pid": 100, "start": 5, "name": "python3", "cpu": 50}]
+        rows2 = [{"pid": 200, "start": 6, "name": "node", "cpu": 40}]
+        remote.KILL_NAMES.clear()
+        with mock.patch.object(remote, "server", return_value={"name": "ovh"}), \
+             mock.patch.object(remote, "run_agent", side_effect=[(True, json.dumps(rows1)), (True, json.dumps(rows2))]):
+            remote.kill_candidates("ovh")
+            remote.kill_candidates("ovh")
+        self.assertEqual(remote.KILL_NAMES, {("ovh", "200-6"): "node"})

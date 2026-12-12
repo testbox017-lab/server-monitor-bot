@@ -20,7 +20,8 @@ import statusfeed
 import stock
 import i18n
 from i18n import N_, _
-from tgcore import BILL, CFG, STOCK, HIST, INC, REP, S, STATE, allowed, broadcast, edit, host, kb, local_dt, log, onoff, rows_of, send
+from tgcore import (BILL, CFG, STOCK, HIST, INC, REP, S, STATE, allowed, broadcast, edit, host, kb, local_dt, log, onoff,
+                    rows_of, send, short_id)
 from views import banned_ips, settings_text
 from settings_menu import backup_view, report_sched_btn, settings_kb
 
@@ -337,7 +338,9 @@ def stock_kb() -> InlineKeyboardMarkup:
     return kb(*links, [Btn(_('🆕 Новый сервер'), callback_data="stk:add"),
                Btn(_('⬆️ Апгрейд текущего'), callback_data="stk:up")],
               [Btn(_('🔄 Проверить сейчас'), callback_data="stk:r") if has else None,
-               Btn(_('✏️ Изменить'), callback_data="stk:ed") if has else None])
+               Btn(_('✏️ Изменить'), callback_data="stk:ed") if has else None],
+              [Btn(_('{onoff} Ночью со звуком', onoff=onoff(CFG.get("stock_loud_night"))), callback_data="stk:loud")
+               if has else None])
 
 
 def stock_view(errors: list[str] | None = None, note: str = "") -> str:
@@ -346,15 +349,52 @@ def stock_view(errors: list[str] | None = None, note: str = "") -> str:
     return (note + "\n\n" + text) if note else text
 
 
-def stock_check(force: bool = True) -> list[str]:
-    """Проверить список сейчас и запомнить результат (без уведомлений: человек и так видит экран)."""
-    res, errors = STOCK.check(CFG, force)
-    res, miss = stock.settle(STATE.stock, res, STATE.stock_miss)  # как в задаче: короткий провал не стирает локацию
+def stock_apply(res: dict, count_miss: bool = True) -> tuple[list[str], list[tuple[str, str]]]:
+    """Записать результат проверки в STATE.stock и вернуть (тексты уведомлений, кнопки заказа).
+    count_miss — двигать счётчики «проверок без локации» (только задача по расписанию: иначе два нажатия
+    «Проверить сейчас» подряд снимали бы защиту от дребезга)."""
+    old = STATE.stock
+    res, miss = stock.settle(old, res, STATE.stock_miss)  # короткий провал в ответе API не стирает локацию
+    msgs = stock.changes(CFG, old, res)
+    links = stock.order_links(CFG, old, res)[:5] if msgs else []
     keep = {stock.key(w) for w in stock.watch_list(CFG)}
-    STATE.stock = {k: v for k, v in {**STATE.stock, **res}.items() if k in keep}
-    STATE.stock_miss = {k: v for k, v in miss.items() if k in keep}
+    STATE.stock = {k: v for k, v in {**old, **res}.items() if k in keep}
+    STATE.stock_miss = {k: v for k, v in (miss if count_miss else STATE.stock_miss).items() if k in keep}
     STATE.stock_at = time.time()
     STATE.save()
+    return msgs, links
+
+
+def stock_silent(now: float | None = None) -> bool:
+    """Уведомление о тарифах без звука? При /mute и обслуживании — да; в тихие часы — если не включено
+    «громко и ночью» (stock_loud_night: ресурсы могут появиться ночью и закончиться к утру)."""
+    now = now or time.time()
+    if STATE.muted(now) or STATE.in_maintenance(now):
+        return True
+    return checks.in_quiet_hours(CFG, now) and not CFG.get("stock_loud_night")
+
+
+async def stock_notify(bot, msgs: list[str], links: list[tuple[str, str]]) -> None:
+    """🟢/🔴 о тарифах — одним сообщением, с кнопками заказа и «📦 Наличие тарифов»."""
+    if not msgs:
+        return
+    btns = [[Btn(text, url=url)] for text, url in links]
+    await broadcast(bot, "\n".join(msgs), kb(*btns, [Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]),
+                    silent=stock_silent())
+
+
+def stock_check(force: bool = True) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Проверить список сейчас (кнопка «🔄 Проверить сейчас», после добавления и правки записи) и запомнить
+    результат: (ошибки, уведомления, кнопки заказа). Уведомления отправляет вызывающий — иначе 🟢, замеченное
+    вручную, задача по расписанию уже не прислала бы."""
+    res, errors = STOCK.check(CFG, force)
+    msgs, links = stock_apply(res, count_miss=False)
+    return errors, msgs, links
+
+
+async def stock_check_notify(update: Update, force: bool = True) -> list[str]:
+    errors, msgs, links = await asyncio.to_thread(stock_check, force)
+    await stock_notify(update.get_bot(), msgs, links)
     return errors
 
 
@@ -437,10 +477,34 @@ def _same_kind(items: list[dict], i: int) -> list[int]:
     return [j for j, x in enumerate(items) if bool(x.get("for")) == up]
 
 
-def stock_edit_list() -> tuple[str, InlineKeyboardMarkup]:
+def _rid(w: dict) -> str:
+    """Короткая метка записи в кнопках правки: номер в списке мог смениться, пока сообщение висело в чате."""
+    return short_id(stock.key(w))[:6]
+
+
+def _record_at(n: str, rid: str = "") -> int | None:
+    """Индекс записи по номеру из кнопки и метке. Без метки (кнопки старых сообщений) — по номеру;
+    с меткой — запись с этой меткой (если её передвинули) или None, если её уже нет."""
     items = stock.watch_list(CFG)
-    btns = [Btn("✏️ " + _record_label(i, w), callback_data=f"stk:e:{i}") for i, w in enumerate(items, 1)]
-    return _('✏️ Какую запись изменить?'), kb(*rows_of(btns, 1), [_back()])
+    if not n.isdigit():
+        return None
+    i = int(n) - 1
+    if not rid:
+        return i if 0 <= i < len(items) else None
+    if 0 <= i < len(items) and _rid(items[i]) == rid:
+        return i
+    return next((j for j, w in enumerate(items) if _rid(w) == rid), None)
+
+
+def stock_edit_list(note: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    items = stock.watch_list(CFG)
+    btns = [Btn("✏️ " + _record_label(i, w), callback_data=f"stk:e:{i}:{_rid(w)}") for i, w in enumerate(items, 1)]
+    text = _('✏️ Какую запись изменить?')
+    return ((note + "\n\n" + text) if note else text), kb(*rows_of(btns, 1), [_back()])
+
+
+def _changed() -> tuple[str, InlineKeyboardMarkup]:
+    return stock_edit_list(_('Список изменился — выберите запись заново.'))
 
 
 def stock_edit_view(n: int, note: str = "") -> tuple[str, InlineKeyboardMarkup]:
@@ -454,15 +518,16 @@ def stock_edit_view(n: int, note: str = "") -> tuple[str, InlineKeyboardMarkup]:
         _('✏️ <b>Запись {n}</b>', n=n),
         (f"⬆️ {html.escape(w['for'])} → " if w.get("for") else "")
         + stock.status_line(w, STATE.stock.get(stock.key(w), "?"))]
+    r = _rid(w)
     if w.get("for"):
-        change = Btn(_('📋 Изменить тарифы'), callback_data=f"stk:ep:{n}")
+        change = Btn(_('📋 Изменить тарифы'), callback_data=f"stk:ep:{n}:{r}")
     else:
-        change = Btn(_('📍 Изменить локации'), callback_data=f"stk:el:{n}")
+        change = Btn(_('📍 Изменить локации'), callback_data=f"stk:el:{n}:{r}")
     kind = _same_kind(items, i)
     pos = kind.index(i)
-    move = [Btn(_('🔼 Выше'), callback_data=f"stk:mv:{n}:u") if pos > 0 else None,
-            Btn(_('🔽 Ниже'), callback_data=f"stk:mv:{n}:d") if pos < len(kind) - 1 else None]
-    return "\n".join(lines), kb([change], move, [Btn(_('🗑 Убрать'), callback_data=f"stk:d:{n}")],
+    move = [Btn(_('🔼 Выше'), callback_data=f"stk:mv:{n}:u:{r}") if pos > 0 else None,
+            Btn(_('🔽 Ниже'), callback_data=f"stk:mv:{n}:d:{r}") if pos < len(kind) - 1 else None]
+    return "\n".join(lines), kb([change], move, [Btn(_('🗑 Убрать'), callback_data=f"stk:d:{n}:{r}")],
                                 [Btn(_('⬅️ Назад'), callback_data="stk:ed")])
 
 
@@ -498,8 +563,13 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
     sub = parts[1] if len(parts) > 1 else ""
     if sub == "new":
         await send(update, stock_view(), stock_kb())
+    elif sub == "loud":  # 🟢/🔴 о тарифах в тихие часы со звуком
+        S.set("stock_loud_night", not CFG.get("stock_loud_night"))
+        note = (_('🔔 Уведомления о тарифах будут приходить со звуком и в тихие часы')
+                if CFG.get("stock_loud_night") else _('🔕 В тихие часы уведомления о тарифах — без звука'))
+        await edit(update, stock_view(note=note), stock_kb())
     elif sub == "r":
-        errors = await asyncio.to_thread(stock_check)
+        errors = await stock_check_notify(update)
         await edit(update, stock_view(errors), stock_kb())
     elif sub == "add":
         STOCK_EDIT.clear()
@@ -592,11 +662,15 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
     elif sub in ("ed", "del"):  # «del» — кнопка старых сообщений
         STOCK_EDIT.clear()
         await edit(update, *stock_edit_list())
-    elif sub == "e" and len(parts) > 2 and parts[2].isdigit():
-        await edit(update, *stock_edit_view(int(parts[2])))
-    elif sub == "mv" and len(parts) > 3 and parts[2].isdigit():
+    elif sub == "e" and len(parts) > 2:
+        i = _record_at(parts[2], parts[3] if len(parts) > 3 else "")
+        await edit(update, *(stock_edit_view(i + 1) if i is not None else _changed()))
+    elif sub == "mv" and len(parts) > 3:
         items = stock.watch_list(CFG)
-        i = int(parts[2]) - 1
+        i = _record_at(parts[2], parts[4] if len(parts) > 4 else "")
+        if i is None:
+            await edit(update, *_changed())
+            return
         if 0 <= i < len(items):
             kind = _same_kind(items, i)
             pos = kind.index(i) + (-1 if parts[3] == "u" else 1)
@@ -607,10 +681,13 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
                 await edit(update, *stock_edit_view(j + 1))
                 return
         await edit(update, *stock_edit_view(i + 1))
-    elif sub == "el" and len(parts) > 2 and parts[2].isdigit():  # локации записи нового сервера
+    elif sub == "el" and len(parts) > 2:  # локации записи нового сервера
         items = stock.watch_list(CFG)
-        i = int(parts[2]) - 1
-        if not 0 <= i < len(items) or items[i].get("for"):
+        i = _record_at(parts[2], parts[3] if len(parts) > 3 else "")
+        if i is None:
+            await edit(update, *_changed())
+            return
+        if items[i].get("for"):
             await edit(update, *stock_edit_list())
             return
         w = items[i]
@@ -618,11 +695,18 @@ async def handle_stock(update: Update, parts: list[str], app=None) -> None:
         STOCK_SEL[(w["p"], w["plan"])] = set() if w["loc"] == "*" else set(stock.loc_list(w["loc"]))
         STOCK_EDIT[(w["p"], w["plan"])] = stock.key(w)
         await stock_multi(update, w["p"], w["plan"])
-    elif sub == "ep" and len(parts) > 2 and parts[2].isdigit():  # тарифы записи апгрейда
-        await stock_edit_plans(update, int(parts[2]))
+    elif sub == "ep" and len(parts) > 2:  # тарифы записи апгрейда
+        i = _record_at(parts[2], parts[3] if len(parts) > 3 else "")
+        if i is None:
+            await edit(update, *_changed())
+            return
+        await stock_edit_plans(update, i + 1)
     elif sub == "d" and len(parts) > 2:
         items = stock.watch_list(CFG)
-        i = int(parts[2]) - 1
+        i = _record_at(parts[2], parts[3] if len(parts) > 3 else "")
+        if i is None:
+            await edit(update, *_changed())
+            return
         note = ""
         if 0 <= i < len(items):
             gone = items.pop(i)
@@ -720,7 +804,7 @@ async def stock_add(update: Update, w: dict, app, replace: str | None = None) ->
             note = _('👁 Добавлено: {p} {plan} · {where}', p=stock.PROVIDERS[prov],
                      plan=html.escape(stock.plan_name(prov, w["plan"])),
                      where=html.escape(stock.loc_name(prov, w["loc"])))
-    errors = await asyncio.to_thread(stock_check, False)
+    errors = await stock_check_notify(update, False)
     await edit(update, stock_view(errors, note), stock_kb())
 
 

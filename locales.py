@@ -1867,6 +1867,20 @@ UK = {
         '. Далі вихідний трафік платний',
     '✅ Hetzner: сервер {name} снова работает':
         '✅ Hetzner: сервер {name} знову працює',
+    "Список изменился — выберите запись заново.":
+        "Список змінився — виберіть запис заново.",
+    "{onoff} Ночью со звуком":
+        "{onoff} Вночі зі звуком",
+    "🔔 Уведомления о тарифах будут приходить со звуком и в тихие часы":
+        "🔔 Сповіщення про тарифи приходитимуть зі звуком і в тихі години",
+    "🔕 В тихие часы уведомления о тарифах — без звука":
+        "🔕 У тихі години сповіщення про тарифи — без звуку",
+    '⏳ Задержано на {n} мин: не было связи с Telegram':
+        "⏳ Затримано на {n} хв: не було зв'язку з Telegram",
+    "сервер Hetzner не работает":
+        "сервер Hetzner не працює",
+    "трафик тарифа Hetzner":
+        "трафік тарифу Hetzner",
 }
 
 EN = {
@@ -3733,4 +3747,18 @@ EN = {
         '. Further outgoing traffic is billed',
     '✅ Hetzner: сервер {name} снова работает':
         '✅ Hetzner: server {name} is running again',
+    "Список изменился — выберите запись заново.":
+        "The list has changed — pick the entry again.",
+    "{onoff} Ночью со звуком":
+        "{onoff} Sound at night",
+    "🔔 Уведомления о тарифах будут приходить со звуком и в тихие часы":
+        "🔔 Plan notifications will make a sound during quiet hours too",
+    "🔕 В тихие часы уведомления о тарифах — без звука":
+        "🔕 During quiet hours plan notifications are silent",
+    "⏳ Задержано на {n} мин: не было связи с Telegram":
+        "⏳ Delayed by {n} min: no connection to Telegram",
+    "сервер Hetzner не работает":
+        "Hetzner server down",
+    "трафик тарифа Hetzner":
+        "Hetzner plan traffic",
 }

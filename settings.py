@@ -24,7 +24,7 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
             "offsite_max_age_h", "verify_backups", "weekly_report", "daily_report", "report_charts", "lang", "server_name",
-            "stock_watch", "stock_ovh_subsidiary")
+            "stock_watch", "stock_ovh_subsidiary", "stock_loud_night")
 
 DEFAULTS = {
     "check_interval_sec": 60,
@@ -97,6 +97,7 @@ DEFAULTS = {
     "stock_watch": [],              # наличие тарифов: [{"p": "hetzner"|"ovh", "plan": "cx33", "loc": "fsn1"|"*"}]
     "stock_interval_min": 5,        # как часто проверять наличие, мин (не чаще раза в 5 мин)
     "stock_ovh_subsidiary": None,   # страна каталога OVH (FR, GB, PL, CA…); по умолчанию по billing.ovh.endpoint
+    "stock_loud_night": False,      # 🟢/🔴 о тарифах со звуком и в тихие часы (кнопка в «📦 Тарифах»)
     # Действия из Telegram (только config.yaml, кнопками не меняются)
     "actions_enabled": True,
     "action_services": [],      # какие службы можно перезапускать; должны совпадать с /etc/monitor-bot/allowed-services
@@ -105,8 +106,14 @@ DEFAULTS = {
 
 def data_dir(cfg: dict, config_path: Path) -> Path:
     """Куда бот пишет settings.json и state.json. systemd StateDirectory= передаёт STATE_DIRECTORY."""
-    d = cfg.get("data_dir") or os.environ.get("STATE_DIRECTORY") or config_path.parent
-    p = Path(str(d).split(":")[0])
+    env = os.environ.get("STATE_DIRECTORY")
+    if cfg.get("data_dir"):
+        d = str(cfg["data_dir"])
+    elif env:
+        d = env.split(":")[0]  # systemd перечисляет через «:», если папок несколько; на Linux «:» в пути нет
+    else:
+        d = str(config_path.parent)  # на Windows путь с «C:\» — его не режем
+    p = Path(d)
     p.mkdir(parents=True, exist_ok=True)
     return p
 

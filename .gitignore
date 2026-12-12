@@ -15,3 +15,6 @@ venv/
 # Копии с сервера и настройки скрипта на ПК (внутри токен)
 Backups/
 deploy/pc/pull-backups.json
+
+# Журнал действий (на Windows при запуске из папки кода)
+actions.log

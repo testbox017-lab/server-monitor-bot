@@ -1,6 +1,7 @@
 """Действия над сервером из Telegram. Всё, что требует root, идёт через deploy/monitor-bot-action и sudo."""
 from __future__ import annotations
 
+import os
 import secrets
 import subprocess
 import time
@@ -13,6 +14,8 @@ from i18n import N_, _
 
 HELPER = "/usr/local/sbin/monitor-bot-action"
 CONFIRM_TTL = 120  # секунд на подтверждение
+LOG_MAX_BYTES = 1_000_000   # actions.log больше этого — обрезаем до последних LOG_KEEP_LINES строк
+LOG_KEEP_LINES = 5000
 # Как в помощнике monitor-bot-action: такие процессы он не останавливает
 PROTECTED = {"init", "dockerd", "docker-proxy", "dbus-daemon", "dbus-broker", "polkitd", "rsyslogd", "agetty",
              "ufw", "iptables", "nft", "chronyd", "monitor-bot-act"}
@@ -149,8 +152,17 @@ class Actions:
         try:
             with open(self.log_path, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
+            if self.log_path.stat().st_size > LOG_MAX_BYTES:
+                self.trim()
         except OSError:
             pass
+
+    def trim(self, keep: int | None = None) -> None:
+        """Журнал без конца не растёт: оставляем последние keep строк (каждый автобан — строка)."""
+        lines = self.log_path.read_text(encoding="utf-8").splitlines()[-(keep or LOG_KEEP_LINES):]
+        tmp = self.log_path.with_name(self.log_path.name + ".tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, self.log_path)
 
     def last(self, n: int = 10) -> list[list[str]]:
         try:

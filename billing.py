@@ -16,6 +16,7 @@ import calendar
 import datetime as dt
 import hashlib
 import html
+import http.client
 import json
 import math
 import re
@@ -58,6 +59,8 @@ def http_json(method: str, url: str, headers: dict, timeout: int = TIMEOUT, form
         raise ApiError(_('API ответил ошибкой HTTP {status}', status=e.code)) from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise ApiError(_('нет связи с API: {e}', e=getattr(e, "reason", e))) from None
+    except http.client.HTTPException as e:  # IncompleteRead и др.: ответ оборвался на середине
+        raise ApiError(_('нет связи с API: {e}', e=repr(e))) from None
     except ValueError:
         raise ApiError(_('API прислал непонятный ответ')) from None
 

@@ -180,8 +180,12 @@ def kill_candidates(name: str, n: int = 8) -> tuple[list[dict] | None, str]:
         if pname in ("monitor-agent", "fail2ban-server"):
             continue
         keep.append(r)
-        KILL_NAMES[(name, f"{int(r['pid'])}-{int(r['start'])}")] = pname
-    return keep[:n], ""
+    keep = keep[:n]
+    for k in [k for k in KILL_NAMES if k[0] == name]:  # подтверждаем только PID из последнего списка
+        del KILL_NAMES[k]
+    for r in keep:
+        KILL_NAMES[(name, f"{int(r['pid'])}-{int(r['start'])}")] = str(r.get("name") or "?")
+    return keep, ""
 
 
 def cleanup_estimate(name: str) -> str:

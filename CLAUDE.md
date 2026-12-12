@@ -28,7 +28,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 с откатом). Один бот следит и за **вторым сервером** через ограниченного SSH-агента.
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
-`/status /procs /mem /services /servers /alerts /incidents /report /billing /stock /settings /logs /chart /probe /backup /net /speed /updates
+`/status /procs /mem /services /servers /alerts /incidents /report /billing /stock /hosting /settings /logs /chart /probe /backup /net /speed /updates
 /ban /actions /mute /unmute /maint /lang /name`.
 
 ## Инфраструктура (без адресов)
@@ -123,7 +123,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 420 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 429 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -353,6 +353,16 @@ python -m unittest discover tests      # сейчас 420 тестов, ~2 ми�
 - 2026-12-11 — наличие тарифов проверяется раз в 5 мин (`stock_interval_min` по умолчанию 5, минимум 5; было 20/10).
   Против дребезга `stock.settle`: появление (🟢/⬆️) — сразу, а пропавшая локация (тариф) держится в `STATE.stock`, пока
   её нет `GONE_CHECKS` (2) проверок подряд (`STATE.stock_miss`), только потом 🔴. «🔄 Проверить сейчас» считает так же.
+
+- 2026-12-12 — ревью (`/mnt/project-files/reviews/code-review-2026-12-12.md`) и исправления. «📦 Тарифы»: ручная проверка
+  (кнопка и после добавления/правки) теперь сама шлёт 🟢/🔴 (`stock_apply`/`stock_notify` — общие с задачей) и не двигает
+  счётчики пропаж; кнопки правки записи несут метку `_rid` (6 знаков хеша ключа): `stk:e:N:метка` — старое сообщение
+  после удаления/перемещения не трогает чужую запись; «🔔 Ночью со звуком» (`stock_loud_night`, `stk:loud`).
+  Сообщения, не ушедшие из-за сбоя связи с Telegram, копятся в `STATE.outbox` (до 50, сутки) и досылаются в начале
+  `monitor_job` с пометкой «⏳ Задержано на N мин» (`tgcore.flush_outbox`). `billing.http_json` ловит `HTTPException`.
+  `data_dir` режет по «:» только `STATE_DIRECTORY` (на Windows была папка `.\C`). `actions.log` обрезается до 5000 строк
+  после 1 МБ. События Hetzner API — свои виды в журнале, «✅ снова работает» туда не пишется. Тренд диска — раз в час.
+  Помощник и агент не менялись.
 
 ## Что осталось
 

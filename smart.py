@@ -91,6 +91,17 @@ def ram_trend_events(cfg: dict, state, hist, now: float, muted: bool, quiet: boo
 
 
 DISK_FORECAST_EVERY = 86400  # о прогнозе диска одного сервера — не чаще раза в сутки
+DISK_TREND_EVERY = 3600      # тренд за 7 дней (~10 тыс. точек) считаем раз в час, а не каждую минуту
+_disk_trend: dict[str, tuple[float, object, object]] = {}  # сервер → (когда, история, результат disk_trend)
+
+
+def disk_trend_cached(key: str, hist, now: float):
+    hit = _disk_trend.get(key)
+    if hit and hit[1] is hist and 0 <= now - hit[0] < DISK_TREND_EVERY:
+        return hit[2]
+    t = hist.disk_trend(now)
+    _disk_trend[key] = (now, hist, t)
+    return t
 
 
 def disk_forecast_events(cfg: dict, state, hist, now: float, muted: bool, quiet: bool, server: str = "") -> list:
@@ -104,7 +115,7 @@ def disk_forecast_events(cfg: dict, state, hist, now: float, muted: bool, quiet:
     key = server or "."
     if now - state.disk_forecast_at.get(key, 0) < DISK_FORECAST_EVERY:
         return []
-    t = hist.disk_trend(now)
+    t = disk_trend_cached(key, hist, now)
     if not t or t[0] > limit:
         return []
     days, per_day, last = t

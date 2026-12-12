@@ -104,13 +104,65 @@ def rows_of(btns: list, n: int) -> list[list]:
 
 # ---------- Фоновые задачи ----------
 
+OUTBOX_MAX = 50          # сколько неотправленных сообщений держим
+OUTBOX_MAX_AGE = 86400   # и сколько: старше суток уже не досылаем
+
+
+def _queue(chat_id: int, text: str, markup, silent: bool, now: float) -> None:
+    """Сообщение не ушло из-за сбоя связи с Telegram — дошлём, когда связь вернётся (flush_outbox)."""
+    item = {"chat": chat_id, "text": text, "ts": now, "silent": bool(silent)}
+    if isinstance(markup, InlineKeyboardMarkup):
+        item["markup"] = markup.to_dict()
+    STATE.outbox = (list(STATE.outbox) + [item])[-OUTBOX_MAX:]
+    try:
+        STATE.save()
+    except Exception:
+        log.exception("Не удалось сохранить очередь сообщений")
+
+
 async def broadcast(bot, text: str, markup=None, silent: bool = False) -> None:
     for chat_id in CFG["allowed_chats"]:
         try:
             await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=markup,
                                    disable_notification=silent)
-        except (NetworkError, TimedOut):
+        except (NetworkError, TimedOut) as e:
+            if isinstance(e, BadRequest):  # BadRequest — подкласс NetworkError, но связь тут ни при чём
+                log.exception("Не удалось отправить сообщение в %s", chat_id)
+                continue
             STATE.net_fail_at = time.time()  # ошибки в логах контейнеров рядом по времени — тот же сбой связи
-            log.exception("Нет связи с Telegram, сообщение в %s не отправлено", chat_id)
+            log.warning("Нет связи с Telegram, сообщение в %s дошлю позже: %s", chat_id, e)
+            _queue(chat_id, text, markup, silent, time.time())
         except Exception:
             log.exception("Не удалось отправить сообщение в %s", chat_id)
+
+
+async def flush_outbox(bot, now: float | None = None) -> int:
+    """Дослать сообщения, которые не ушли из-за сбоя связи. Снова нет связи — остальные ждут следующей
+    проверки. Возвращает, сколько отправлено."""
+    if not STATE.outbox:
+        return 0
+    now = now or time.time()
+    left = [m for m in STATE.outbox if isinstance(m, dict) and now - float(m.get("ts") or 0) < OUTBOX_MAX_AGE]
+    sent = 0
+    while left:
+        m = left[0]
+        mins = max(1, round((now - float(m["ts"])) / 60))
+        head = _('⏳ Задержано на {n} мин: не было связи с Telegram', n=mins)
+        markup = InlineKeyboardMarkup.de_json(m["markup"], bot) if m.get("markup") else None
+        try:
+            await bot.send_message(m["chat"], head + "\n" + m["text"], parse_mode=ParseMode.HTML,
+                                   reply_markup=markup, disable_notification=bool(m.get("silent")))
+            sent += 1
+        except (NetworkError, TimedOut) as e:
+            if not isinstance(e, BadRequest):
+                break  # связи всё ещё нет — попробуем в следующий раз
+            log.exception("Отложенное сообщение в %s не принято", m.get("chat"))
+        except Exception:
+            log.exception("Не удалось дослать сообщение в %s", m.get("chat"))
+        left.pop(0)
+    if left != STATE.outbox:
+        STATE.outbox = left
+        STATE.save()
+    if sent:
+        log.info("Дослано отложенных сообщений: %s", sent)
+    return sent

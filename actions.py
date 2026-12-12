@@ -164,6 +164,22 @@ class Actions:
         tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
         os.replace(tmp, self.log_path)
 
+    def since(self, ts: float) -> list[list[str]]:
+        """Строки журнала не старше ts, старые первыми: [время, chat_id, что, ok|error, вывод]."""
+        try:
+            lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for ln in lines:
+            r = ln.split("\t")
+            try:
+                if len(r) >= 4 and time.mktime(time.strptime(r[0], "%Y-%m-%d %H:%M:%S")) >= ts:
+                    out.append(r)
+            except (ValueError, OverflowError):
+                continue
+        return out
+
     def last(self, n: int = 10) -> list[list[str]]:
         try:
             lines = self.log_path.read_text(encoding="utf-8").splitlines()

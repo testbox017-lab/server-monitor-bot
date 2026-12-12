@@ -1,5 +1,6 @@
 """Проверки логики без Telegram: python -m unittest discover tests"""
 import collections
+import datetime as dt
 import asyncio
 import io
 import json
@@ -5614,3 +5615,145 @@ class Review1212Test(unittest.TestCase):
             remote.kill_candidates("ovh")
             remote.kill_candidates("ovh")
         self.assertEqual(remote.KILL_NAMES, {("ovh", "200-6"): "node"})
+
+
+class Improvements1212Test(unittest.TestCase):
+    """Улучшения после ревью 12.12.2026: сторож systemd, цена апгрейда, недельный отчёт, журнал действий, дамп."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.argv = ["bot.py", str(CONF)]
+        import bot
+        cls.bot = bot
+
+    def test_watchdog_notify(self):
+        import socket as sk
+        import watchdog
+        self.assertFalse(watchdog.notify("WATCHDOG=1", {}))  # не из systemd — ничего не делаем
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "notify")
+            srv = sk.socket(sk.AF_UNIX, sk.SOCK_DGRAM)
+            srv.bind(path)
+            srv.settimeout(2)
+            try:
+                env = {"NOTIFY_SOCKET": path}
+                now = time.time()
+                watchdog.check_done(now)
+                self.assertTrue(watchdog.ping({"check_interval_sec": 60}, now + 100, env))
+                self.assertEqual(srv.recv(100), b"WATCHDOG=1")
+                # проверка не заканчивалась дольше 3 интервалов + 2 мин — сигнала нет, systemd перезапустит
+                self.assertFalse(watchdog.ping({"check_interval_sec": 60}, now + 301, env))
+                self.assertTrue(watchdog.ping({"check_interval_sec": 300}, now + 301, env))
+            finally:
+                srv.close()
+                watchdog.check_done()
+
+    def test_watchdog_job_scheduled_and_unit(self):
+        b = self.bot
+        app = mock.MagicMock()
+        b.jobs.reschedule(app)
+        names = [c.kwargs.get("name") for c in app.job_queue.run_repeating.call_args_list]
+        self.assertIn("watchdog", names)
+        unit = (ROOT / "deploy" / "monitor-bot.service").read_text(encoding="utf-8")
+        self.assertIn("WatchdogSec=300", unit)
+        self.assertIn("NotifyAccess=main", unit)
+        import watchdog
+        watchdog.LAST_CHECK[0] = 0.0
+        with mock.patch.object(b.checks, "step", side_effect=RuntimeError("x")):
+            asyncio.run(b.jobs.monitor_job(mock.MagicMock()))  # даже упавшая проверка — «закончилась»
+        self.assertGreater(watchdog.LAST_CHECK[0], time.time() - 10)
+
+    def test_upgrade_price_in_notification(self):
+        import stock
+        srv = {"id": 7, "name": "srv", "location": {"name": "fsn1"},
+               "server_type": {"name": "cx23", "prices": [{"location": "fsn1", "price_monthly": {"gross": "4.99"}}]}}
+        types = [{"name": "cx33", "prices": [{"location": "fsn1", "price_monthly": {"gross": "7.99"}}]}]
+        self.assertEqual(stock.upgrade_price_note(srv, types, ["cx33"]),
+                         "💶 CX33: 7.99 € в месяц (+3.00 € к нынешнему CX23)")
+        cfg = {"stock_watch": [{"p": "hetzner", "plan": "cx33", "loc": "fsn1", "for": "srv"}]}
+        k = "hetzner|cx33|fsn1|srv"
+        st = stock.Stock()
+        with mock.patch.object(st, "hetzner_servers", return_value=[srv]), \
+             mock.patch.object(st, "hetzner_types", return_value=types):
+            notes = st.upgrade_notes(cfg, stock.gained(cfg, {k: []}, {k: ["fsn1"]}))
+        msgs = stock.changes(cfg, {k: []}, {k: ["fsn1"]}, notes)
+        self.assertIn("можно перевести на тариф CX33", msgs[0])
+        self.assertIn("💶 CX33: 7.99 € в месяц (+3.00 €", msgs[0])
+        self.assertNotIn("💶", stock.changes(cfg, {k: ["fsn1"]}, {k: []}, notes)[0])  # к 🔴 цену не пишем
+        with mock.patch.object(st, "hetzner_servers", side_effect=stock.ApiError("нет связи")):
+            self.assertEqual(st.upgrade_notes(cfg, {k: ["fsn1"]}), {})  # API не ответил — без цены
+
+    def test_week_lines(self):
+        import billing
+        import stock
+        cfg = {"stock_watch": [{"p": "hetzner", "plan": "cx33", "loc": "fsn1", "for": "srv"},
+                               {"p": "ovh", "plan": "vps-2027-model3", "loc": "UK"}]}
+        lines = stock.week_lines(cfg, {"hetzner|cx33|fsn1|srv": ["fsn1"], "ovh|vps-2027-model3|UK": []})
+        self.assertEqual(lines[0], "📦 Тарифы:")
+        self.assertIn("✅ можно заказать: srv → Hetzner CX33 (FSN1 (Фалькенштайн))", lines[1])
+        self.assertIn("⏳ ждём: OVH VPS-3 (2027) · UK (Лондон)", lines[2])
+        self.assertEqual(stock.week_lines({}, {}), [])
+        hz = {"servers": [{"id": 1, "name": "srv", "location": {"name": "fsn1"}, "created": "2026-01-01T00:00:00+00:00",
+                           "server_type": {"name": "cx23", "prices": [{"location": "fsn1",
+                                                                      "price_monthly": {"gross": "4.99"},
+                                                                      "price_hourly": {"gross": "0.008"}}]}}],
+              "primary_ips": [], "volumes": [], "pricing": {"currency": "EUR"}}
+        bill = billing.Billing(hetzner=lambda tok: hz)
+        today = dt.date(2026, 12, 12)
+        manual = [{"provider": "Contabo", "name": "vps", "price": 8.64, "currency": "USD", "paid": "2026-12-03",
+                   "period": 1, "auto": True}]
+        conf = {"hetzner": "t", "ovh": None, "manual": manual}
+        with mock.patch.object(billing, "configured", return_value=conf):
+            lines = bill.week_lines({}, today, time.mktime(today.timetuple()))
+        self.assertEqual(lines[0], "💰 Оплата:")
+        self.assertIn("Hetzner srv: с начала месяца", lines[1])
+        self.assertIn("Ближайшее списание: Contabo", lines[-1])
+        with mock.patch.object(billing, "configured", return_value={"hetzner": None, "ovh": None, "manual": []}):
+            self.assertEqual(bill.week_lines({}, today), [])
+        b = self.bot
+        with mock.patch.object(b.jobs.BILL, "week_lines", side_effect=RuntimeError("x")), \
+             mock.patch.object(b.jobs, "verify_line", return_value=""), \
+             mock.patch.object(b.jobs, "banned_ips", return_value=None):
+            b.jobs.weekly_extra()  # сбой оплаты не роняет недельный отчёт
+
+    def test_actions_week(self):
+        b = self.bot
+        import actions
+        with tempfile.TemporaryDirectory() as d:
+            a = actions.Actions(Path(d) / "actions.log")
+            old = time.time() - 10 * 86400
+            Path(d, "actions.log").write_text(
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(old)) + "\t42\tперезагрузка сервера\tok\t\n",
+                encoding="utf-8")
+            a.log(actions.Pending("ban", "185.220.101.5"), True, "banned")
+            a.log(actions.Pending("unban", "45.155.205.9"), False, "not banned")
+            a.log(actions.Pending("ctr", "weather-bot", 42), True, "ok")
+            self.assertEqual(len(a.since(time.time() - 7 * 86400)), 3)
+            with mock.patch.object(b.views, "ACT", a):
+                text = b.views.actions_week_text()
+        self.assertIn("Всего 3: из Telegram — 1, сам бот — 2 (из них блокировок IP — 1). С ошибкой — 1.", text)
+        self.assertIn("перезапуск контейнера weather-bot", text)
+        self.assertNotIn("перезагрузка сервера", text)  # старше недели
+        self.assertIn("разблокировка IP 45.155.205.9: not banned", text)
+        self.assertIn("rep:acts", [x.callback_data for r in b.report_menu.report_kb().inline_keyboard for x in r])
+        press = BotButtonsTest.press.__get__(self)
+        with mock.patch.object(b.report_menu, "actions_week_text", return_value="📜 журнал"):
+            q, upd = press("rep:acts")
+        self.assertEqual(upd.effective_message.reply_text.await_args.args[0], "📜 журнал")
+
+    def test_helper_sql_dump(self):
+        import gzip as gz
+        h = load_helper()
+        full = (b"--\n-- PostgreSQL database dump\n--\nCREATE TABLE public.users (\n id int\n);\n"
+                b"COPY public.users (id) FROM stdin;\n1\n\\.\n\n--\n-- PostgreSQL database dump complete\n--\n")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "ok.sql.gz").write_bytes(gz.compress(full))
+            Path(d, "cut.sql.gz").write_bytes(gz.compress(full[:120]))
+            Path(d, "other.sql").write_bytes(b"select 1;\n")
+            r = h.verify_file(d, "ok.sql.gz")
+            self.assertTrue(r["ok"], r)
+            self.assertIn("таблиц 1, блоков данных 1", r["note"])
+            r = h.verify_file(d, "cut.sql.gz")
+            self.assertFalse(r["ok"])
+            self.assertIn("неполный", r["error"])
+            self.assertIn("не дамп PostgreSQL", h.verify_file(d, "other.sql")["note"])

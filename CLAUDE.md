@@ -99,6 +99,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
 | `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%; задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
 | `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
+| `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30 |
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
@@ -123,7 +124,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 429 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 435 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -362,7 +363,17 @@ python -m unittest discover tests      # сейчас 429 тестов, ~2 ми�
   `monitor_job` с пометкой «⏳ Задержано на N мин» (`tgcore.flush_outbox`). `billing.http_json` ловит `HTTPException`.
   `data_dir` режет по «:» только `STATE_DIRECTORY` (на Windows была папка `.\C`). `actions.log` обрезается до 5000 строк
   после 1 МБ. События Hetzner API — свои виды в журнале, «✅ снова работает» туда не пишется. Тренд диска — раз в час.
-  Помощник и агент не менялись.
+  Помощник и агент не менялись. PR #108.
+- 2026-12-12 — остальные улучшения из ревью. Сторож systemd: в юните `WatchdogSec=300`, `NotifyAccess=main` (Type
+  по-прежнему simple), `watchdog.py` шлёт `WATCHDOG=1` каждые 30 с, пока `monitor_job` заканчивалась не позже
+  `3 × check_interval_sec + 120` с назад; зависли цикл событий или проверка — systemd перезапускает. **Юнит ставится
+  вручную и только после выкладки кода с `watchdog.py`** (старый код сигнала не шлёт — перезапуск каждые 5 мин; откат
+  кода на версию до этого PR при новом юните — то же). Уведомление «⬆️ можно перевести» у апгрейда Hetzner — с ценой:
+  «💶 CX33: … в месяц (+… к нынешнему CX23)» (`stock.upgrade_price_note`, `Stock.upgrade_notes`, ошибка API — без цены).
+  Недельный отчёт: «💰 Оплата» (`Billing.week_lines`: набежало у Hetzner, ближайшее списание OVH/ручных записей) и
+  «📦 Тарифы» (`stock.week_lines`). «📜 Журнал действий за неделю» в меню отчёта (`rep:acts`, `views.actions_week_text`,
+  `Actions.since`). Помощник: `backup-verify` у дампов pg_dump (`.sql`, `.sql.gz`) проверяет строку конца дампа и
+  что есть таблицы (`sql_dump_check`). **Помощник ставится вручную.**
 
 ## Что осталось
 

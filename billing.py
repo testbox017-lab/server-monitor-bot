@@ -598,6 +598,37 @@ class Billing:
         self.cache = (now, text)
         return text
 
+    def week_lines(self, cfg: dict, today: dt.date, now: float | None = None) -> list[str]:
+        """Коротко для недельного отчёта: сколько набежало за месяц у Hetzner и ближайшее списание (OVH и записи
+        billing.manual). Ничего не настроено — пусто. Ошибка API — строка об этом, отчёт всё равно уходит."""
+        now = now or time.time()
+        c = configured(cfg)
+        if not c["hetzner"] and not c["ovh"] and not c["manual"]:
+            return []
+        lines = [_('💰 Оплата:')]
+        if c["hetzner"]:
+            try:
+                for s in hetzner_summary(self.hetzner(c["hetzner"]), now):
+                    lines.append("  " + _('Hetzner {name}: с начала месяца {so_far} из {monthly}',
+                                          name=html.escape(s["name"]), so_far=money(s["so_far"], s["currency"]),
+                                          monthly=money(s["monthly"], s["currency"])))
+            except ApiError as e:
+                lines.append("  " + _('Hetzner: не удалось узнать: {e}', e=html.escape(str(e))))
+        items = [dict(x, provider=x.get("provider") or "OVH") for x in manual_items(c["manual"], today)] if c["manual"] else []
+        if c["ovh"]:
+            try:
+                items += [dict(x, provider="OVH") for x in ovh_items(self.ovh(c["ovh"], now), today)]
+            except ApiError as e:
+                lines.append("  " + _('OVH: не удалось узнать: {e}', e=html.escape(str(e))))
+        items = sorted((x for x in items if x.get("next") and (x.get("days") or 0) >= 0), key=lambda x: x["days"])
+        if items:
+            x = items[0]
+            lines.append("  " + _('Ближайшее списание: {p} {name} — {d} (через {n} дн.), ≈ {a}',
+                                  p=html.escape(str(x["provider"])), name=html.escape(str(x["name"])),
+                                  d=fmt_date(x["next"]), n=x["days"],
+                                  a=html.escape(str(x.get("charge") or x.get("price") or "?"))))
+        return lines if len(lines) > 1 else []
+
     def reminders(self, cfg: dict, today: dt.date, days=(7, 1), now: float | None = None) -> list[str]:
         """Напоминания о списаниях, до которых осталось ровно столько дней (вызывается раз в день).
 

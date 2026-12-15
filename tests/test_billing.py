@@ -10,6 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import billing  # noqa: E402
 import i18n  # noqa: E402
 
+
+def _no_network():
+    raise OSError("в тестах сети нет")
+
+
+billing.RATES_FETCH = _no_network  # курсы ЕЦБ: тесты в сеть не ходят
+
 NOW = dt.datetime(2026, 12, 10, 12, 30, tzinfo=dt.timezone.utc).timestamp()
 TODAY = dt.date(2026, 12, 10)
 
@@ -280,6 +287,86 @@ class BillingTest(unittest.TestCase):
                 billing.http_json("GET", "https://x", {"Authorization": "Bearer SECRET"})
         self.assertIn("401", str(e.exception))
         self.assertNotIn("SECRET", str(e.exception))
+
+
+ECB_XML = """<gesmes:Envelope><Cube><Cube time='2026-12-14'>
+<Cube currency='USD' rate='1.0500'/><Cube currency='GBP' rate='0.8400'/></Cube></Cube></gesmes:Envelope>"""
+
+
+class TotalTest(unittest.TestCase):
+    """Итог «💰 Оплаты» в одной валюте и оплата для отчёта за месяц."""
+
+    def setUp(self):
+        billing._rates.update(at=0.0, rates=None, day="")
+
+    def tearDown(self):
+        billing._rates.update(at=0.0, rates=None, day="")
+
+    def test_ecb_parse(self):
+        rates, day = billing.ecb_rates(lambda: ECB_XML)
+        self.assertEqual((rates["USD"], rates["EUR"], day), (1.05, 1.0, "2026-12-14"))
+        with self.assertRaises(billing.ApiError):
+            billing.ecb_rates(lambda: "<html>")
+
+    def test_total_converted_to_eur(self):
+        parts = [("cx33", 6.49, "EUR"), ("vps", 8.5, "USD"), ("contabo", 8.64, "$")]
+        line = billing.total_line(parts, {}, NOW, lambda: ECB_XML)
+        total = 6.49 + (8.5 + 8.64) / 1.05
+        self.assertIn(f"{total:.2f} €", line)
+        self.assertIn(f"{total * 12:.2f} €", line)
+        self.assertIn("ЕЦБ на 14.12.2026", line)
+        self.assertIsNone(billing.total_line([("cx33", 6.49, "EUR")], {}, NOW, lambda: ECB_XML))
+
+    def test_total_without_ecb(self):
+        parts = [("cx33", 6.49, "EUR"), ("vps", 8.5, "USD")]
+        line = billing.total_line(parts, {}, NOW)  # ЕЦБ недоступен (заглушка в тестах)
+        self.assertIn("6.49 € + 8.50 $ в месяц", line)
+        billing._rates.update(at=0.0, rates=None, day="")
+        line = billing.total_line(parts, {"billing": {"rates": {"USD": 1.25}}}, NOW)
+        self.assertIn(f"{6.49 + 8.5 / 1.25:.2f} €", line)
+        self.assertIn("config.yaml", line)
+        billing._rates.update(at=0.0, rates=None, day="")
+        line = billing.total_line(parts, {"billing": {"currency": "USD"}}, NOW, lambda: ECB_XML)
+        self.assertIn(f"{6.49 * 1.05 + 8.5:.2f} $", line)
+
+    def test_snapshots_and_month_lines(self):
+        data = dict(HETZNER, images=[{"type": "snapshot", "image_size": 10}],
+                    pricing=dict(HETZNER["pricing"], image={"price_per_gb_month": {"gross": "0.0119"}}))
+        snap = billing.hetzner_snapshots(data)
+        self.assertEqual((snap["count"], round(snap["monthly"], 3)), (1, 0.119))
+        self.assertIn("Снимки Hetzner: 1 шт.", billing.snapshots_line(snap))
+        self.assertIsNone(billing.hetzner_snapshots(HETZNER))
+        manual = {"provider": "Contabo", "name": "vps", "price": 8.64, "currency": "USD", "paid": "2026-12-03"}
+        b = billing.Billing(hetzner=lambda tok: data, ovh=None)
+        cfg = {"billing": {"hetzner_token": "t", "manual": [manual]}}
+        billing._rates.update(at=NOW, rates={"EUR": 1.0, "USD": 1.05}, day="2026-12-14")
+        lines = b.month_lines(cfg, TODAY, NOW)
+        self.assertEqual(lines[0], "💰 <b>Оплата серверов в месяц</b>")
+        self.assertTrue(any(ln.strip().startswith("Contabo vps: 8.64 $") for ln in lines))
+        self.assertTrue(any("снимки (1 шт.)" in ln for ln in lines))
+        self.assertIn("Итого за все серверы", lines[-1])
+        text = b.text(cfg, TODAY, force=True, now=NOW)
+        self.assertIn("📸 Снимки Hetzner", text)
+        self.assertIn("🧾 Итого за все серверы", text)
+        self.assertEqual(billing.Billing(hetzner=None).month_lines({}, TODAY, NOW), [])
+
+    def test_monthly_value_ovh_and_manual(self):
+        x = billing.manual_items([{"name": "c", "price": 8.64, "currency": "USD", "paid": "2026-12-03"}], TODAY)[0]
+        self.assertEqual((x["monthly_value"], x["cur"]), (8.64, "USD"))
+        o = billing.ovh_items(OVH, TODAY)[0]
+        self.assertEqual((o["monthly_value"], o["cur"]), (5.49, "EUR"))
+
+    def test_previous_month_bounds(self):
+        import report
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Europe/Kyiv")
+        first, prev = report.month_bounds(dt.date(2027, 1, 1), tz)
+        self.assertEqual(dt.datetime.fromtimestamp(prev, tz).strftime("%Y-%m-%d %H:%M"), "2026-12-01 00:00")
+        self.assertEqual(dt.datetime.fromtimestamp(first, tz).strftime("%Y-%m-%d %H:%M"), "2027-01-01 00:00")
+        now = dt.datetime(2027, 1, 1, 9, 0, tzinfo=tz).timestamp()
+        since, until, title = report.bounds("pm", {"tz": "Europe/Kyiv"}, now)
+        self.assertEqual((since, until), (prev, first))
+        self.assertIn("12.2026", title)
 
 
 if __name__ == "__main__":

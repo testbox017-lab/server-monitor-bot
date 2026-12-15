@@ -29,7 +29,8 @@ from tgcore import (ACT, BILL, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, bro
                     local_dt, log)
 from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
 from settings_menu import report_apt, report_update, send_backups, verify_line
-from report_menu import billing_remind_job, report_daily_job, report_job, stock_apply, stock_notify
+from report_menu import (billing_remind_job, monthly_report_job, report_daily_job, report_job, stock_apply,
+                         stock_notify)
 from commands import maint_end_text
 
 
@@ -316,8 +317,16 @@ async def hetzner_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Не удалось опросить Hetzner API")
         return
     STATE.hetzner_watch, msgs = hzwatch.step(CFG, STATE.hetzner_watch, servers)
-    await asyncio.to_thread(STATE.save)
     now = time.time()
+    try:  # защита от удаления, старые снимки, действия в панели — сбой не мешает тревогам выше
+        extra = await asyncio.to_thread(hzwatch.fetch_extra, token, CFG, servers)
+        STATE.hetzner_watch, more = hzwatch.extra_step(CFG, STATE.hetzner_watch, servers, extra, now, checks.tz(CFG))
+        msgs += more
+    except billing.ApiError as e:
+        log.warning("Hetzner API (снимки, действия): %s", e)
+    except Exception:
+        log.exception("Не удалось узнать снимки и действия Hetzner")
+    await asyncio.to_thread(STATE.save)
     for key, text, critical in msgs:
         recovered = key.startswith("status:") and not critical  # «✅ снова работает» — не новый инцидент
         try:
@@ -336,7 +345,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def reschedule(app: Application) -> None:
     jq = app.job_queue
-    for name in ("monitor", "watchdog", "summary", "backup", "verify", "weekly", "report", "report_daily", "billing", "status_feeds",
+    for name in ("monitor", "watchdog", "summary", "backup", "verify", "weekly", "report", "report_daily", "monthly", "billing", "status_feeds",
                  "images", "stock", "hetzner"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
@@ -368,6 +377,9 @@ def reschedule(app: Application) -> None:
     if CFG.get("weekly_report"):  # понедельник (в PTB 1 = понедельник)
         h, m = map(int, CFG["weekly_report"].split(":"))
         jq.run_daily(weekly_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), days=(1,), name="weekly")
+    if CFG.get("monthly_report"):  # проверяется каждый день, отчёт уходит только 1-го числа
+        h, m = map(int, CFG["monthly_report"].split(":"))
+        jq.run_daily(monthly_report_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="monthly")
     if CFG.get("verify_backups", True):  # воскресенье (в PTB 0 = воскресенье), после ночных бэкапов
         jq.run_daily(verify_job, time=dt.time(4, 30, tzinfo=checks.tz(CFG)), days=(0,), name="verify")
     log.info("Проверка каждые %s с, сводка: %s", interval, CFG.get("daily_summary") or "выкл")

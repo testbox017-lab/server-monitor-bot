@@ -121,7 +121,19 @@ def hetzner_fetch(token: str, get=None) -> dict:
     return {"servers": get("servers?per_page=50").get("servers") or [],
             "primary_ips": get("primary_ips?per_page=50").get("primary_ips") or [],
             "volumes": get("volumes?per_page=50").get("volumes") or [],
+            "images": get("images?type=snapshot&per_page=50").get("images") or [],
             "pricing": get("pricing").get("pricing") or {}}
+
+
+def hetzner_snapshots(data: dict) -> dict | None:
+    """Снимки проекта: сколько, ГБ и цена в месяц (по image.price_per_gb_month). Нет снимков — None."""
+    ims = [im for im in data.get("images") or [] if im.get("type", "snapshot") == "snapshot"]
+    if not ims:
+        return None
+    pr = data.get("pricing") or {}
+    size = sum(num(im.get("image_size")) for im in ims)
+    per_gb = num(((pr.get("image") or {}).get("price_per_gb_month") or {}).get("gross"))
+    return {"count": len(ims), "gb": size, "monthly": size * per_gb, "currency": pr.get("currency") or "EUR"}
 
 
 def month_hours(now: float, created: str | None) -> tuple[int, int]:
@@ -208,6 +220,11 @@ def hetzner_text(items: list[dict], now: float) -> list[str]:
             lines.append(_('Трафик наружу: {used} из {incl}', used=gb(x.get('traffic_out')), incl=gb(x['traffic_incl'])))
         lines.append("")
     return lines
+
+
+def snapshots_line(snap: dict) -> str:
+    return _('📸 Снимки Hetzner: {n} шт., {size} ≈ {m} в месяц', n=snap["count"], size=_('{v:.1f} ГБ', v=snap["gb"]),
+             m=money(snap["monthly"], snap["currency"]))
 
 
 # ---------- OVH ----------
@@ -370,7 +387,13 @@ def ovh_items(data: dict, today: dt.date) -> list[dict]:
             charge = money(num(price["value"]) * every / per, price.get("currencyCode") or "")
         if every and every > per and not charge and bill:
             charge = _price_text(bill.get("priceWithTax"))
+        mval, mcur = None, ""  # цена в месяц числом — для итога «💰 Оплаты» в одной валюте
+        if price.get("value") is not None:
+            mval, mcur = num(price["value"]) / per, str(price.get("currencyCode") or "")
+        elif every and bill and isinstance(bill.get("priceWithTax"), dict) and bill["priceWithTax"].get("value") is not None:
+            mval, mcur = num(bill["priceWithTax"]["value"]) / every, str(bill["priceWithTax"].get("currencyCode") or "")
         out.append({"name": str(v["vps"].get("displayName") or v["name"]),
+                    "monthly_value": mval, "cur": mcur,
                     "plan": (billing.get("plan") or {}).get("invoiceName") or model.get("offer") or model.get("name") or "",
                     "model": model, "price": _price_text(price), "per": pricing.get("duration"),
                     "every": every if every and every > per else None, "charge": charge, "next": nxt,
@@ -466,6 +489,7 @@ def manual_items(entries: list[dict], today: dt.date) -> list[dict]:
             k += 1
             nxt = add_months(paid, per * k)
         out.append({"name": name, "provider": provider, "plan": str(e.get("plan") or ""),
+                    "monthly_value": price, "cur": cur,
                     "price": money(price, cur) if price is not None else None,
                     "every": per if per > 1 else None,
                     "charge": money(price * per, cur) if price is not None else None,
@@ -515,6 +539,84 @@ def manual_reminders(entries: list[dict], today: dt.date, days) -> list[str]:
                          'выключено — оплатите вручную ≈ {a}', p=html.escape(x['provider']), n=x['days'],
                          d=fmt_date(x['next']), name=html.escape(x['name']), a=html.escape(amount)))
     return out
+
+
+# ---------- Итог в одной валюте ----------
+
+ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+RATES_SEC = 12 * 3600
+CUR_CODES = {"€": "EUR", "$": "USD", "£": "GBP"}
+_rates: dict = {"at": 0.0, "rates": None, "day": ""}  # курсы ЕЦБ, обновляются не чаще RATES_SEC
+RATES_FETCH = None  # fetch() -> str для ecb_rates; тесты ставят сюда заглушку, чтобы не ходить в сеть
+
+
+def cur_code(c) -> str:
+    c = str(c or "").strip()
+    return CUR_CODES.get(c, c.upper())
+
+
+def ecb_rates(fetch=None) -> tuple[dict, str]:
+    """Курсы ЕЦБ на день: ({код: сколько единиц за 1 EUR}, «ГГГГ-ММ-ДД»). fetch() -> str подменяется в тестах."""
+    if fetch is None:
+        def fetch():
+            req = urllib.request.Request(ECB_URL, headers={"User-Agent": "monitor-bot"})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                return r.read().decode("utf-8", "replace")
+    try:
+        xml = fetch()
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as e:
+        raise ApiError(_('нет связи с API: {e}', e=getattr(e, "reason", e))) from None
+    rates = {"EUR": 1.0}
+    for cur, rate in re.findall(r"currency=['\"]([A-Z]{3})['\"]\s+rate=['\"]([0-9.]+)['\"]", xml or ""):
+        if num(rate) > 0:
+            rates[cur] = num(rate)
+    if len(rates) < 2:
+        raise ApiError(_('API прислал непонятный ответ'))
+    m = re.search(r"time=['\"](\d{4}-\d\d-\d\d)['\"]", xml)
+    return rates, m.group(1) if m else ""
+
+
+def rates_for(cfg: dict, now: float, fetch=None) -> tuple[dict, str]:
+    """Курсы за 1 EUR: ЕЦБ (кэш 12 ч), поверх — billing.rates из config.yaml. ЕЦБ не ответил — прошлые курсы
+    или только свои. Вторым — дата курса ЕЦБ («» — его нет)."""
+    if _rates["rates"] is None or now - _rates["at"] > RATES_SEC:
+        try:
+            r, day = ecb_rates(fetch or RATES_FETCH)
+            _rates.update(at=now, rates=r, day=day)
+        except ApiError:
+            _rates["at"] = now - RATES_SEC + 1800  # попробуем снова через полчаса
+    own = {cur_code(k): num(v) for k, v in ((cfg.get("billing") or {}).get("rates") or {}).items() if num(v) > 0}
+    return {"EUR": 1.0, **(_rates["rates"] or {}), **own}, (_rates["day"] if _rates["rates"] else "")
+
+
+def target_currency(cfg: dict) -> str:
+    return cur_code((cfg.get("billing") or {}).get("currency") or "EUR")
+
+
+def total_line(parts: list[tuple[str, float | None, str]], cfg: dict, now: float, fetch=None) -> str | None:
+    """parts — [(сервер, цена в месяц, валюта)]. «Итого за все серверы: ≈ X в месяц, ≈ Y в год» в валюте
+    billing.currency (EUR) по курсу ЕЦБ. Валюта без курса прибавляется отдельно. Меньше двух цен — None."""
+    parts = [(n, num(v), cur_code(c)) for n, v, c in parts if v]
+    if len(parts) < 2:
+        return None
+    target = target_currency(cfg)
+    rates, day = rates_for(cfg, now, fetch)
+    total, other, converted = 0.0, {}, False
+    for _n, v, c in parts:
+        if c == target or not c:
+            total += v
+        elif c in rates and target in rates:
+            total += v / rates[c] * rates[target]
+            converted = True
+        else:
+            other[c] = other.get(c, 0.0) + v
+
+    def fmt(k: float) -> str:
+        return " + ".join([money(total * k, target)] + [money(v * k, c) for c, v in other.items()])
+    line = _('🧾 Итого за все серверы: ≈ {m} в месяц, ≈ {y} в год', m=fmt(1), y=fmt(12))
+    if converted:
+        line += " " + (_('(курс ЕЦБ на {d})', d=fmt_date(parse_date(day))) if day else _('(курс из config.yaml)'))
+    return line
 
 
 # ---------- Вместе ----------
@@ -571,20 +673,34 @@ class Billing:
         if not c["hetzner"] and not c["ovh"] and not c["manual"]:
             return setup_text(cfg)
         lines = [_('💰 <b>Оплата серверов</b>'), ""]
+        parts: list[tuple[str, float | None, str]] = []  # для итога в одной валюте
         if c["hetzner"]:
             try:
-                lines += hetzner_text(hetzner_summary(self.hetzner(c["hetzner"]), now), now)
+                data = self.hetzner(c["hetzner"])
+                hz = hetzner_summary(data, now)
+                parts += [(x["name"], x["monthly"], x["currency"]) for x in hz]
+                lines += hetzner_text(hz, now)
+                snap = hetzner_snapshots(data)
+                if snap:
+                    parts.append(("snapshots", snap["monthly"], snap["currency"]))
+                    lines.insert(len(lines) - 1, snapshots_line(snap))
                 lines.insert(len(lines) - 1, _('Остаток на счёте Hetzner API не показывает: счёт списывается со '
                                                'способа оплаты в аккаунте'))
             except ApiError as e:
                 lines += [_('<b>Hetzner</b>: не удалось узнать: {e}', e=html.escape(str(e))), ""]
         if c["ovh"]:
             try:
-                lines += ovh_text(self.ovh(c["ovh"], now), now, today)
+                od = self.ovh(c["ovh"], now)
+                parts += [(x["name"], x["monthly_value"], x["cur"]) for x in ovh_items(od, today)]
+                lines += ovh_text(od, now, today)
             except ApiError as e:
                 lines += [_('<b>OVH</b>: не удалось узнать: {e}', e=html.escape(str(e))), ""]
         if c["manual"]:
+            parts += [(x["name"], x["monthly_value"], x["cur"]) for x in manual_items(c["manual"], today)]
             lines += manual_text(c["manual"], today)
+        total = total_line(parts, cfg, now)
+        if total:
+            lines += [total, ""]
         missing = [n for n in ("hetzner", "ovh") if not c[n]]
         if missing:
             lines.append(_('Не настроено: {names} — как подключить: /billing setup',
@@ -597,6 +713,37 @@ class Billing:
         text = "\n".join(lines).strip()
         self.cache = (now, text)
         return text
+
+    def month_lines(self, cfg: dict, today: dt.date, now: float | None = None) -> list[str]:
+        """Для отчёта за месяц: цена в месяц по каждому серверу и итог в одной валюте. Ничего не настроено — пусто."""
+        now = now or time.time()
+        c = configured(cfg)
+        if not c["hetzner"] and not c["ovh"] and not c["manual"]:
+            return []
+        lines = [_('💰 <b>Оплата серверов в месяц</b>')]
+        parts: list[tuple[str, str, float | None, str]] = []
+        if c["hetzner"]:
+            try:
+                data = self.hetzner(c["hetzner"])
+                parts += [("Hetzner", x["name"], x["monthly"], x["currency"]) for x in hetzner_summary(data, now)]
+                snap = hetzner_snapshots(data)
+                if snap:
+                    parts.append(("Hetzner", _('снимки ({n} шт.)', n=snap["count"]), snap["monthly"], snap["currency"]))
+            except ApiError as e:
+                lines.append("  " + _('Hetzner: не удалось узнать: {e}', e=html.escape(str(e))))
+        if c["ovh"]:
+            try:
+                parts += [("OVH", x["name"], x["monthly_value"], x["cur"]) for x in ovh_items(self.ovh(c["ovh"], now), today)]
+            except ApiError as e:
+                lines.append("  " + _('OVH: не удалось узнать: {e}', e=html.escape(str(e))))
+        parts += [(x["provider"], x["name"], x["monthly_value"], x["cur"]) for x in manual_items(c["manual"], today)]
+        for prov, name, v, cur in parts:
+            if v:
+                lines.append("  " + f"{html.escape(str(prov))} {html.escape(str(name))}: {money(v, cur)}")
+        total = total_line([(n, v, cur) for _p, n, v, cur in parts], cfg, now)
+        if total:
+            lines.append(total)
+        return lines if len(lines) > 1 else []
 
     def week_lines(self, cfg: dict, today: dt.date, now: float | None = None) -> list[str]:
         """Коротко для недельного отчёта: сколько набежало за месяц у Hetzner и ближайшее списание (OVH и записи

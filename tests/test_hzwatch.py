@@ -92,5 +92,71 @@ class HzWatchTest(unittest.TestCase):
         self.assertEqual(hzwatch.problems(CFG, [srv(1, "main", out=5 * TB, incl=0)]), {})
 
 
+class HzExtraTest(unittest.TestCase):
+    """Защита от удаления, старые снимки, действия в панели."""
+    NOW = 1_800_000_000.0
+
+    def iso(self, days_ago):
+        import datetime as dt
+        return dt.datetime.fromtimestamp(self.NOW - days_ago * 86400, dt.timezone.utc).isoformat()
+
+    def test_fetch_extra_paths(self):
+        calls = []
+
+        def get(path):
+            calls.append(path)
+            return {"images": [], "actions": []}
+        out = hzwatch.fetch_extra("t", {**CFG, "hetzner_alerts_ignore": ["spare"]}, [srv(1, "a"), srv(2, "spare")], get)
+        self.assertEqual(calls, ["images?type=snapshot&per_page=50", "servers/1/actions?sort=id:desc&per_page=25"])
+        self.assertEqual(out["actions"], {"1": []})
+        calls.clear()
+        hzwatch.fetch_extra("t", {**CFG, "hetzner_snapshot_days": 0, "hetzner_actions_alert": False}, [srv(1, "a")], get)
+        self.assertEqual(calls, [])
+
+    def test_protection_and_snapshots_once(self):
+        s = dict(srv(1, "main"), protection={"delete": False, "rebuild": False})
+        images = [{"id": 7, "description": "before-upgrade", "image_size": 2.5, "created": self.iso(45)},
+                  {"id": 8, "description": "fresh", "image_size": 1, "created": self.iso(3)}]
+        st, msgs = hzwatch.extra_step(CFG, {}, [s], {"images": images, "actions": {}}, self.NOW)
+        keys = sorted(k for k, _t, _c in msgs)
+        self.assertEqual(keys, ["protect:1", "snap:7"])
+        self.assertIn("before-upgrade", dict((k, t) for k, t, _c in msgs)["snap:7"])
+        self.assertTrue(all(not c for _k, _t, c in msgs))
+        st, msgs = hzwatch.extra_step(CFG, st, [s], {"images": images, "actions": {}}, self.NOW)
+        self.assertEqual(msgs, [])  # второй раз молчим
+        s["protection"] = {"delete": True, "rebuild": True}
+        st, msgs = hzwatch.extra_step(CFG, st, [s], {"images": [], "actions": {}}, self.NOW)
+        self.assertEqual((msgs, st["notes"]), ([], {}))
+        cfg = {**CFG, "hetzner_protection_alert": False}
+        s["protection"] = {"delete": False}
+        self.assertEqual(hzwatch.notes(cfg, [s], [], self.NOW), {})
+
+    def test_actions_first_poll_silent_then_new(self):
+        old = [{"id": 10, "command": "reboot", "status": "success", "started": self.iso(1)}]
+        st, msgs = hzwatch.extra_step(CFG, {}, [srv(1, "main")], {"images": [], "actions": {"1": old}}, self.NOW)
+        self.assertEqual((msgs, st["last_action"]), ([], 10))
+        new = [{"id": 12, "command": "rebuild", "status": "error", "started": self.iso(0)},
+               {"id": 11, "command": "poweroff", "status": "success", "started": self.iso(0)}] + old
+        st, msgs = hzwatch.extra_step(CFG, st, [srv(1, "main")], {"images": [], "actions": {"1": new}}, self.NOW)
+        self.assertEqual([k for k, _t, _c in msgs], ["action:11", "action:12"])
+        self.assertEqual([c for _k, _t, c in msgs], [False, True])  # rebuild — критично
+        self.assertIn("переустановка системы", msgs[1][1])
+        self.assertIn("ошибкой", msgs[1][1])
+        self.assertEqual(st["last_action"], 12)
+        st, msgs = hzwatch.extra_step(CFG, st, [srv(1, "main")], {"images": [], "actions": {"1": new}}, self.NOW)
+        self.assertEqual(msgs, [])
+
+    def test_no_actions_yet_then_first_one_reported(self):
+        st, msgs = hzwatch.extra_step(CFG, {}, [srv(1, "main")], {"images": [], "actions": {"1": []}}, self.NOW)
+        self.assertEqual(st["last_action"], 0)
+        a = [{"id": 5, "command": "reset_password", "status": "success", "started": self.iso(0)}]
+        st, msgs = hzwatch.extra_step(CFG, st, [srv(1, "main")], {"images": [], "actions": {"1": a}}, self.NOW)
+        self.assertEqual([(k, c) for k, _t, c in msgs], [("action:5", True)])
+
+    def test_step_keeps_extra_state(self):
+        st, _m = hzwatch.step(CFG, {"notes": {"snap:1": "x"}, "last_action": 3}, [srv(1, "main")])
+        self.assertEqual((st["notes"], st["last_action"]), ({"snap:1": "x"}, 3))
+
+
 if __name__ == "__main__":
     unittest.main()

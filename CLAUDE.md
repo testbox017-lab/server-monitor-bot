@@ -102,6 +102,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `autoupd.py` | Автообновления (unattended-upgrades) всех серверов: выключены, давно не запускались, ошибка; помощник `uu-status`, агент v13 поле `uu`; задача `autoupd` раз в час, `STATE.autoupd`, строка в недельном отчёте |
 | `silence.py` | «Бот замолчал»: контейнер/служба из `silence_alerts` работает, но N ч нет строк в логе; помощник `last-log`, journalctl, агент v13 `lastlog`; задача `silence` |
 | `statusfiles.py` | Файлы статуса чужих скриптов (копия и проверка восстановления BankInfo): список `/etc/monitor-bot/status-watch`, помощник `status-files`; ошибка в строке или файл старше N ч — алерт, задача `statusfiles` раз в час, `STATE.status_files` |
+| `capacity.py` | Совет по запасу мощности в отчёте за прошлый месяц (`send_monthly`): p95/пик/среднее CPU и RAM за 30 дней по истории, `capacity_high`/`capacity_low` |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `cleanup.py` | «🧹 Очистка» (`cl:СЕРВЕР:…`, `/clean`): разбор `clean-scan`, выбор категорий (`SEL`), подтверждение, итог; экраны — в `remote_menu.py` (`send_clean`, `handle_clean`) |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
@@ -129,7 +130,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 500 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 506 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -432,6 +433,10 @@ python -m unittest discover tests      # сейчас 500 тестов, ~2 ми�
   сравнивает AST функций и констант `CLEAN_*`). Помощник: `clean-scan`, `clean CATS` → `systemd-run --wait --pipe … clean-run`
   (в песочнице бота /usr, /etc, /root только для чтения). Агент v14: `clean-scan`, `clean CATS`. Старая «Очистить место»
   (`cleanup`, `rclean` с «-») остаётся для старых помощника/агента. **Помощник и агент ставятся вручную.**
+- 2026-12-15 — пункт 9 плана: «📐 Запас мощности» (`capacity.py`) — отдельное сообщение после отчёта за прошлый месяц
+  (1-го числа, кнопка «Прошлый месяц», `/report pm`): по каждому серверу 95-й перцентиль, пик и среднее CPU/RAM за 30 дней
+  из истории; `up` при p95 ≥ `capacity_high` (80), `low` при обоих < `capacity_low` (25). Меньше 3 суток истории — пропуск.
+  Помощник и агент не менялись.
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

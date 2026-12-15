@@ -12,6 +12,7 @@ from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 import billing
+import capacity
 import checks
 import history
 import remote
@@ -111,12 +112,22 @@ async def send_monthly(bot, chat_ids: list[int], silent: bool = False) -> None:
     except Exception:  # оплата не главное: отчёт уходит и без неё
         log.exception("Отчёт за месяц: оплата")
         money_lines = []
+    cap_lines = []
+    if capacity.enabled(CFG):
+        servers = [(host(), HIST)] + [(remote.label(s["name"]), remote.history(s["name"], S.dir)) for s in remote.servers(CFG)]
+        try:
+            cap_lines = await asyncio.to_thread(capacity.advice, CFG, servers)
+        except Exception:
+            log.exception("Отчёт за месяц: запас мощности")
     for chat_id in chat_ids:
         try:
             await send_report(bot, chat_id, "pm", silent=silent)
             if money_lines:
                 await bot.send_message(chat_id, "\n".join(money_lines), parse_mode=ParseMode.HTML,
                                        disable_notification=silent, reply_markup=billing_kb())
+            if cap_lines:
+                await bot.send_message(chat_id, "\n".join(cap_lines), parse_mode=ParseMode.HTML,
+                                       disable_notification=silent)
         except Exception:
             log.exception("Не удалось отправить отчёт за месяц в %s", chat_id)
 

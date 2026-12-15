@@ -861,6 +861,9 @@ class AlertState:
     stock_at: float = 0.0                                      # когда последний раз проверяли наличие тарифов
     hetzner_watch: dict = field(default_factory=dict)          # тревоги Hetzner API: {"active": …, "pending": …}
     outbox: list = field(default_factory=list)                 # не ушедшие из-за сбоя связи с Telegram сообщения
+    autoupd: dict = field(default_factory=dict)                # автообновления: {сервер: {ключ проблемы: текст}}
+    autoupd_last: dict = field(default_factory=dict)           # сервер → последний ответ uu-status (для отчёта)
+    silence: dict = field(default_factory=dict)                # «бот замолчал»: «сервер:имя» → время последней строки
 
     path: Path | None = field(default=None, repr=False, compare=False)
     load_error: str = field(default="", repr=False, compare=False)  # state.json был повреждён (текст для бота)

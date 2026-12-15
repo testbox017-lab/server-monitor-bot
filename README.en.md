@@ -141,6 +141,11 @@ asks the Hetzner Cloud API about the project's servers and reports:
 
 Servers switched off on purpose go to `hetzner_alerts_ignore: [name]`. Turn it all off with `hetzner_alerts: false`.
 
+## Automatic updates and "bot went silent"
+
+- **🩹 Automatic updates** (unattended-upgrades) — hourly on every server: off (⚠️), not run for more than 3 days (`autoupd_max_days`), or the last run ended with an error (❌). Said once, until the problem is gone. The weekly report has a line per server: last run and how many packages were installed. `autoupd_alerts: false` = off. Needs the helper with the `uu-status` command and agent v13.
+- **🔇 Bot went silent** — a container or service is running but has written nothing to its log for longer than set (it probably hangs). Turned on per bot in `config.yaml`: `silence_alerts: {bankinfo_bot-bot-1: 6, "ovh:weather-bot": 12}` — name → hours of silence, `server:name` for another server. Many bots are quiet when nobody uses them, so pick hours with a margin. When lines appear again: "🔊 writing to the log again". Needs the helper with `last-log` and agent v13.
+
 ## Hosting status news
 The bot reads status page feeds (RSS/Atom) and sends new entries about outages and planned maintenance, and the latest update when an entry changes. Every 15 minutes (`status_feed_interval_min`); silent during quiet hours, `/mute` and maintenance. Old entries are not sent on the first poll.
 The **📣 Hosting** button (or `/hosting`) shows the last 3 entries of each feed, filtered, with date and link.

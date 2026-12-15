@@ -1985,6 +1985,8 @@ UK = {
         "Місячна (1-го числа): звіт про сервери за минулий місяць і оплата всіх серверів на місяць з підсумком в одній валюті.",
     "1-го числа:":
         "1-го числа:",
+    "💱 Итог в {cur}":
+        "💱 Разом у {cur}",
 }
 
 EN = {
@@ -3969,4 +3971,6 @@ EN = {
         "Monthly (on the 1st): server report for last month and monthly costs of all servers with a total in one currency.",
     "1-го числа:":
         "On the 1st:",
+    "💱 Итог в {cur}":
+        "💱 Total in {cur}",
 }

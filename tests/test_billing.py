@@ -329,6 +329,16 @@ class TotalTest(unittest.TestCase):
         line = billing.total_line(parts, {"billing": {"currency": "USD"}}, NOW, lambda: ECB_XML)
         self.assertIn(f"{6.49 * 1.05 + 8.5:.2f} $", line)
 
+    def test_currency_choice(self):
+        self.assertEqual(billing.target_currency({}), "EUR")
+        self.assertEqual(billing.target_currency({"billing": {"currency": "usd"}}), "USD")
+        self.assertEqual(billing.target_currency({"billing": {"currency": "USD"}, "billing_currency": "GBP"}), "GBP")
+        self.assertEqual(billing.next_currency({}), "USD")
+        self.assertEqual(billing.next_currency({"billing_currency": "GBP"}), "EUR")
+        self.assertEqual(billing.next_currency({"billing_currency": "PLN"}), "EUR")
+        line = billing.total_line([("a", 10, "EUR"), ("b", 5, "USD")], {"billing_currency": "USD"}, NOW, lambda: ECB_XML)
+        self.assertIn(f"{10 * 1.05 + 5:.2f} $ в месяц", line)
+
     def test_snapshots_and_month_lines(self):
         data = dict(HETZNER, images=[{"type": "snapshot", "image_size": 10}],
                     pricing=dict(HETZNER["pricing"], image={"price_per_gb_month": {"gross": "0.0119"}}))

@@ -589,8 +589,18 @@ def rates_for(cfg: dict, now: float, fetch=None) -> tuple[dict, str]:
     return {"EUR": 1.0, **(_rates["rates"] or {}), **own}, (_rates["day"] if _rates["rates"] else "")
 
 
+TOTAL_CURRENCIES = ("EUR", "USD", "GBP")  # кнопка «💱» в «💰 Оплате» переключает по кругу
+
+
 def target_currency(cfg: dict) -> str:
-    return cur_code((cfg.get("billing") or {}).get("currency") or "EUR")
+    """Валюта итога: выбранная кнопкой (billing_currency), иначе billing.currency из config.yaml, иначе EUR."""
+    return cur_code(cfg.get("billing_currency") or (cfg.get("billing") or {}).get("currency") or "EUR")
+
+
+def next_currency(cfg: dict) -> str:
+    cur = target_currency(cfg)
+    i = TOTAL_CURRENCIES.index(cur) if cur in TOTAL_CURRENCIES else -1
+    return TOTAL_CURRENCIES[(i + 1) % len(TOTAL_CURRENCIES)]
 
 
 def total_line(parts: list[tuple[str, float | None, str]], cfg: dict, now: float, fetch=None) -> str | None:

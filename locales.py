@@ -2029,6 +2029,18 @@ UK = {
         '🔇 {name} мовчить уже {ago}: останній рядок логу {when}. Процес працює, але, схоже, нічого не робить — перевірте бота',
     '🔊 {name} снова пишет в лог':
         '🔊 {name} знову пише в лог',
+    'скрипты копий':
+        'скрипти копій',
+    '🗂 Скрипты копий:':
+        '🗂 Скрипти копій:',
+    '🗂 {name}: ❌ {line}':
+        '🗂 {name}: ❌ {line}',
+    '🗂 {name}: ⏰ файл статуса не обновлялся {h} ч (с {d}) — скрипт, похоже, перестал запускаться':
+        '🗂 {name}: ⏰ файл статусу не оновлювався {h} год (з {d}) — скрипт, схоже, перестав запускатися',
+    '✅ {name}: снова в порядке — {line}':
+        '✅ {name}: знову в порядку — {line}',
+    '{name}: файла ещё нет (скрипт не запускался)':
+        '{name}: файлу ще немає (скрипт не запускався)',
 }
 
 EN = {
@@ -4057,4 +4069,16 @@ EN = {
         '🔇 {name} has been silent for {ago}: last log line {when}. The process is running but seems to be doing nothing — check the bot',
     '🔊 {name} снова пишет в лог':
         '🔊 {name} is writing to the log again',
+    'скрипты копий':
+        'backup scripts',
+    '🗂 Скрипты копий:':
+        '🗂 Backup scripts:',
+    '🗂 {name}: ❌ {line}':
+        '🗂 {name}: ❌ {line}',
+    '🗂 {name}: ⏰ файл статуса не обновлялся {h} ч (с {d}) — скрипт, похоже, перестал запускаться':
+        '🗂 {name}: ⏰ the status file has not changed for {h} h (since {d}) — the script seems to have stopped running',
+    '✅ {name}: снова в порядке — {line}':
+        '✅ {name}: back to normal — {line}',
+    '{name}: файла ещё нет (скрипт не запускался)':
+        '{name}: no file yet (the script has not run)',
 }

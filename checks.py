@@ -864,6 +864,8 @@ class AlertState:
     autoupd: dict = field(default_factory=dict)                # автообновления: {сервер: {ключ проблемы: текст}}
     autoupd_last: dict = field(default_factory=dict)           # сервер → последний ответ uu-status (для отчёта)
     silence: dict = field(default_factory=dict)                # «бот замолчал»: «сервер:имя» → время последней строки
+    status_files: dict = field(default_factory=dict)           # файлы статуса: {путь: {ключ проблемы: текст}}
+    status_files_last: list = field(default_factory=list)      # последний ответ status-files (для отчёта)
 
     path: Path | None = field(default=None, repr=False, compare=False)
     load_error: str = field(default="", repr=False, compare=False)  # state.json был повреждён (текст для бота)

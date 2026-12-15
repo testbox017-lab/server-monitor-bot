@@ -101,6 +101,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
 | `autoupd.py` | Автообновления (unattended-upgrades) всех серверов: выключены, давно не запускались, ошибка; помощник `uu-status`, агент v13 поле `uu`; задача `autoupd` раз в час, `STATE.autoupd`, строка в недельном отчёте |
 | `silence.py` | «Бот замолчал»: контейнер/служба из `silence_alerts` работает, но N ч нет строк в логе; помощник `last-log`, journalctl, агент v13 `lastlog`; задача `silence` |
+| `statusfiles.py` | Файлы статуса чужих скриптов (копия и проверка восстановления BankInfo): список `/etc/monitor-bot/status-watch`, помощник `status-files`; ошибка в строке или файл старше N ч — алерт, задача `statusfiles` раз в час, `STATE.status_files` |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30 |
@@ -112,11 +113,11 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/monitor-bot-action` | **Root-помощник** (stdlib, `python3 -I`): проверяет каждый аргумент; команды перечислены в его docstring |
 | `deploy/monitor-agent` | **Агент второго сервера** (stdlib, root): `status`, действия, `pull-stream` |
 | `deploy/monitor-bot.service`, `deploy/sudoers-monitor-bot` | systemd-юнит и sudoers |
-| `deploy/allowed-services`, `deploy/backup-watch` | Примеры файлов для `/etc/monitor-bot/` |
+| `deploy/allowed-services`, `deploy/backup-watch`, `deploy/status-watch` | Примеры файлов для `/etc/monitor-bot/` |
 | `deploy/bankinfo-bot-backup`, `deploy/bankinfo-bot-backup.cron` | Ежедневная копия базы `BankInfo_bot` (`pg_dump`, 14 копий, 03:40 UTC); ставится вручную |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -126,7 +127,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 464 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 476 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -406,6 +407,14 @@ python -m unittest discover tests      # сейчас 464 теста, ~2 мин 
   (`split_server`, `remote.find`) принимают и `name`, и новое имя. Помощник и агент не менялись.
   Кнопки «✏️ ИМЯ» у каждого сервера (и своего) в «🏷 Имя сервера» (`name:edit[:ИМЯ]`): новое имя — следующим сообщением
   в течение 5 мин (`WAIT_NAME`, `take_name_input`, проверка — `apply_name`, общая с `/name`).
+- 2026-12-15 — шаг 3 плана. Оказалось: копии BankInfo делает его собственный `scripts/backup.sh` (03:30 UTC,
+  `/root/backups/bankinfo/*.dump`, сам шлёт SQL на Contabo, пишет `run/backup-status`), наши `bankinfo-bot-backup`/`-offsite`
+  в cron закомментированы с 14.12. Проверка восстановления — его `scripts/restore-check.sh` (временная база
+  `bankinfo_restore_check` в контейнере db, итог в `run/restore-status`: «ДАТА OK: …» или «ДАТА НЕ УДАЛАСЬ: …»).
+  Копии alerts_bot Hetzner сам забирает с OVH (`/root/alerts_backup/offsite_backup.py`, root-crontab 03:30).
+  В монитор добавлено `statusfiles.py`: помощник `status-files` читает первую строку файлов из
+  `/etc/monitor-bot/status-watch`, бот пишет об ошибке (`FAIL_RE`) или устаревшем файле. **Помощник ставится вручную,
+  status-watch создаётся вручную.**
 
 ## Что осталось
 

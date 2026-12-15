@@ -127,7 +127,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 464 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 476 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -405,6 +405,8 @@ python -m unittest discover tests      # сейчас 464 теста, ~2 мин 
   в «🖥 Серверах», карточках, заголовках и префиксе `[…]` алертов, отчёте, тесте скорости, бэкапах, образах. Ключи алертов
   (`ovh|…`), `metrics-ovh.db`, callback-данные `rs:ovh:…`, `billing.manual[].name` остаются по `name`; команды
   (`split_server`, `remote.find`) принимают и `name`, и новое имя. Помощник и агент не менялись.
+  Кнопки «✏️ ИМЯ» у каждого сервера (и своего) в «🏷 Имя сервера» (`name:edit[:ИМЯ]`): новое имя — следующим сообщением
+  в течение 5 мин (`WAIT_NAME`, `take_name_input`, проверка — `apply_name`, общая с `/name`).
 - 2026-12-15 — шаг 3 плана. Оказалось: копии BankInfo делает его собственный `scripts/backup.sh` (03:30 UTC,
   `/root/backups/bankinfo/*.dump`, сам шлёт SQL на Contabo, пишет `run/backup-status`), наши `bankinfo-bot-backup`/`-offsite`
   в cron закомментированы с 14.12. Проверка восстановления — его `scripts/restore-check.sh` (временная база

@@ -71,19 +71,24 @@ def settings_kb() -> InlineKeyboardMarkup:
 SERVER_NAME_MAX = 64
 
 
+WAIT_NAME_SEC = 300
+WAIT_NAME: dict[int, tuple[str, float]] = {}  # чат → (сервер: «» — свой, до какого времени ждём имя сообщением)
+
+
 def name_view() -> tuple[str, InlineKeyboardMarkup]:
     srvs = remote.servers(CFG)
     text = _('🏷 <b>Имя сервера</b>: {name}\n'
              'Оно стоит в начале каждого сообщения бота.\n'
              '\n'
-             'Чтобы сменить, отправьте: <code>/name новое-имя</code>',
+             'Чтобы сменить, нажмите ✏️ и пришлите новое имя сообщением (или <code>/name новое-имя</code>).',
              name=html.escape(host()))
     if srvs:
         text += "\n\n" + _('🖥 <b>Другие серверы</b>') + "\n" + "\n".join(
             f"• {html.escape(s['name'])} → {html.escape(remote.label(s['name'], CFG))}" for s in srvs)
-        text += "\n" + _('Сменить: <code>/name {name} новое-имя</code>. Команды по-прежнему принимают и старое имя, '
+        text += "\n" + _('Сменить: ✏️ или <code>/name {name} новое-имя</code>. Команды по-прежнему принимают и старое имя, '
                          'история и настройки сервера сохраняются.', name=html.escape(srvs[0]["name"]))
-    rows = []
+    rows = [[Btn(f"✏️ {host()}", callback_data="name:edit")]]
+    rows += [[Btn(f"✏️ {remote.label(s['name'], CFG)}", callback_data=f"name:edit:{s['name']}")] for s in srvs]
     if "server_name" in S.overrides:
         rows.append([Btn(_('↩️ Как в config.yaml'), callback_data="name:reset")])
     titles = S.overrides.get("server_titles") or {}
@@ -105,6 +110,50 @@ def set_server_title(name: str, title: str | None) -> None:
         S.unset("server_titles")
 
 
+def apply_name(target: str | None, name: str) -> tuple[bool, str]:
+    """Сменить имя своего (target пустой) или другого сервера: (получилось, ответ)."""
+    if not checks.valid_server_name(name, SERVER_NAME_MAX):
+        return False, _('Имя может содержать буквы, цифры, пробел и знаки . _ - ( ), не длиннее {n} символов.',
+                        n=SERVER_NAME_MAX)
+    other = remote.find(name, CFG)
+    taken = (other is not None and other != (target or None)) or (target and name.lower() == host().lower())
+    if taken:
+        return False, _('Имя {name} уже занято другим сервером.', name=html.escape(name))
+    if target:
+        set_server_title(target, name)
+        return True, _('✅ Имя сервера {old}: {name}', old=html.escape(target),
+                       name=html.escape(remote.label(target, CFG)))
+    S.set("server_name", name)
+    return True, _('✅ Имя сервера: {name}', name=html.escape(host()))
+
+
+def ask_name(chat: int, target: str) -> str:
+    """Кнопка ✏️: следующее сообщение в течение 5 мин — новое имя сервера target («» — свой)."""
+    WAIT_NAME[chat] = (target, time.time() + WAIT_NAME_SEC)
+    old = remote.label(target, CFG) if target else host()
+    return _('✏️ Пришлите новое имя для {name} (буквы, цифры, пробел, . _ - ( )).', name=html.escape(old))
+
+
+async def take_name_input(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
+    """Ответ на ✏️ в «🏷 Имя сервера». True — сообщение было именем, дальше не разбираем."""
+    chat = update.effective_chat.id
+    wait = WAIT_NAME.get(chat)
+    if wait is None:
+        return False
+    target, until = wait
+    if time.time() > until or (target and remote.server(target, CFG) is None):
+        WAIT_NAME.pop(chat, None)
+        return False
+    ok, answer = apply_name(target, text.strip())
+    if not ok:
+        await send(update, answer + "\n" + _('Пришлите другое имя.'))
+        return True
+    WAIT_NAME.pop(chat, None)
+    await send(update, answer, None)
+    await send(update, *name_view())
+    return True
+
+
 async def cmd_name(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed(update):
         return
@@ -116,22 +165,11 @@ async def cmd_name(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not name:
         await send(update, *name_view())
         return
-    if not checks.valid_server_name(name, SERVER_NAME_MAX):
-        await send(update, _('Имя может содержать буквы, цифры, пробел и знаки . _ - ( ), не длиннее {n} символов.',
-                             n=SERVER_NAME_MAX))
-        return
-    other = remote.find(name, CFG)
-    taken = (other is not None and other != target) or (target and name.lower() == host().lower())
-    if taken:
-        await send(update, _('Имя {name} уже занято другим сервером.', name=html.escape(name)))
-        return
-    if target:
-        set_server_title(target, name)
-        await send(update, _('✅ Имя сервера {old}: {name}', old=html.escape(target),
-                             name=html.escape(remote.label(target, CFG))), None)
-        return
-    S.set("server_name", name)
-    await send(update, _('✅ Имя сервера: {name}', name=html.escape(host())), None)
+    ok, answer = apply_name(target, name)
+    if ok:
+        await send(update, answer, None)
+    else:
+        await send(update, answer)
 
 
 def thresholds_view() -> tuple[str, InlineKeyboardMarkup]:

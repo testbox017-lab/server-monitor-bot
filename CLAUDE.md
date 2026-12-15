@@ -99,6 +99,8 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
 | `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%, выключенная защита от удаления, снимки старше 30 дн., действия с сервером в панели/API (`extra_step`); задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
 | `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
+| `autoupd.py` | Автообновления (unattended-upgrades) всех серверов: выключены, давно не запускались, ошибка; помощник `uu-status`, агент v13 поле `uu`; задача `autoupd` раз в час, `STATE.autoupd`, строка в недельном отчёте |
+| `silence.py` | «Бот замолчал»: контейнер/служба из `silence_alerts` работает, но N ч нет строк в логе; помощник `last-log`, journalctl, агент v13 `lastlog`; задача `silence` |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30 |
@@ -114,7 +116,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/bankinfo-bot-backup`, `deploy/bankinfo-bot-backup.cron` | Ежедневная копия базы `BankInfo_bot` (`pg_dump`, 14 копий, 03:40 UTC); ставится вручную |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -124,7 +126,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 451 тест, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 464 теста, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -387,6 +389,15 @@ python -m unittest discover tests      # сейчас 451 тест, ~2 мин н
   ISO/защита/консоль — критично, громко и ночью). Тесты курсов: `billing.RATES_FETCH` — заглушка без сети.
   Валюту итога переключает кнопка «💱 Итог в …» (`bill:cur`, настройка `billing_currency`, EUR → USD → GBP);
   пользователь выбрал USD. Платные бэкапы Hetzner у CX33 выключены — их свежесть не проверяем. Помощник и агент не менялись.
+- 2026-12-15 — шаг 2 плана. «🩹 Автообновления» (`autoupd.py`, задача `autoupd` раз в час): на каждом сервере
+  unattended-upgrades выключены (`APT::Periodic::Unattended-Upgrade "0"` или таймер `apt-daily-upgrade.timer` выключен),
+  служба не отрабатывала дольше `autoupd_max_days` (3) дней, или последний запуск — ошибка (строки ` ERROR ` в
+  `/var/log/unattended-upgrades/unattended-upgrades.log` с последнего «Starting…», либо Result службы не success).
+  Один раз на проблему (`STATE.autoupd`), журнал инцидентов, в недельном отчёте «🩹 Автообновления:» (`STATE.autoupd_last`).
+  «🔇 Бот замолчал» (`silence.py`, задача `silence`, `silence_check_min` 15): только для `silence_alerts` из config.yaml
+  (имя → часов, «сервер:имя» для другого), если контейнер/служба работает; «🔊 снова пишет в лог». Помощник: `uu-status`,
+  `last-log CONTAINER`; агент v13: поле `uu` в status и `lastlog ctr|svc NAME`. `uu_status`/`_log_ts`/`last_log` в помощнике
+  и агенте одинаковые (тест сравнивает AST). **Помощник и агент ставятся вручную**; со старыми проверки молча пропускаются.
 
 - 2026-12-15 — имена других серверов в сообщениях: `remote.label(name)` — `server_titles` в settings.json (`/name ovh
   ovh-vps2`, сброс кнопкой `name:reset:ИМЯ` в «🏷 Имя сервера») или `title` в `remote_servers`, иначе `name`. Показывается

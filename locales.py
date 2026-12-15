@@ -1997,6 +1997,34 @@ UK = {
         "1-го числа:",
     "💱 Итог в {cur}":
         "💱 Разом у {cur}",
+    '⚠️ Автообновления выключены: обновления безопасности сами не ставятся. Включить: <code>sudo dpkg-reconfigure -plow unattended-upgrades</code>':
+        '⚠️ Автооновлення вимкнені: оновлення безпеки самі не встановлюються. Увімкнути: <code>sudo dpkg-reconfigure -plow unattended-upgrades</code>',
+    '🩹 Автообновления не запускались {n} дн. (последний раз {d}). Проверьте таймер apt-daily-upgrade.timer':
+        '🩹 Автооновлення не запускалися {n} дн. (останній раз {d}). Перевірте таймер apt-daily-upgrade.timer',
+    '❌ Автообновления {d} закончились с ошибкой: {why}':
+        '❌ Автооновлення {d} завершилися з помилкою: {why}',
+    '{s}: выключены':
+        '{s}: вимкнені',
+    '{s}: запусков ещё не было':
+        '{s}: запусків ще не було',
+    ', поставлено пакетов: {n}':
+        ', встановлено пакетів: {n}',
+    'итог службы: {r}':
+        'результат служби: {r}',
+    '{s}: последний запуск {d}':
+        '{s}: останній запуск {d}',
+    'бот замолчал':
+        'бот замовк',
+    '🩹 Автообновления:':
+        '🩹 Автооновлення:',
+    '{n} ч':
+        '{n} год',
+    '{n} мин':
+        '{n} хв',
+    '🔇 {name} молчит уже {ago}: последняя строка лога {when}. Процесс работает, но, похоже, ничего не делает — проверьте бота':
+        '🔇 {name} мовчить уже {ago}: останній рядок логу {when}. Процес працює, але, схоже, нічого не робить — перевірте бота',
+    '🔊 {name} снова пишет в лог':
+        '🔊 {name} знову пише в лог',
 }
 
 EN = {
@@ -3993,4 +4021,32 @@ EN = {
         "On the 1st:",
     "💱 Итог в {cur}":
         "💱 Total in {cur}",
+    '⚠️ Автообновления выключены: обновления безопасности сами не ставятся. Включить: <code>sudo dpkg-reconfigure -plow unattended-upgrades</code>':
+        '⚠️ Automatic updates are off: security updates are not installed by themselves. To enable: <code>sudo dpkg-reconfigure -plow unattended-upgrades</code>',
+    '🩹 Автообновления не запускались {n} дн. (последний раз {d}). Проверьте таймер apt-daily-upgrade.timer':
+        '🩹 Automatic updates have not run for {n} days (last time {d}). Check the apt-daily-upgrade.timer',
+    '❌ Автообновления {d} закончились с ошибкой: {why}':
+        '❌ Automatic updates on {d} ended with an error: {why}',
+    '{s}: выключены':
+        '{s}: off',
+    '{s}: запусков ещё не было':
+        '{s}: no runs yet',
+    ', поставлено пакетов: {n}':
+        ', packages installed: {n}',
+    'итог службы: {r}':
+        'service result: {r}',
+    '{s}: последний запуск {d}':
+        '{s}: last run {d}',
+    'бот замолчал':
+        'bot went silent',
+    '🩹 Автообновления:':
+        '🩹 Automatic updates:',
+    '{n} ч':
+        '{n} h',
+    '{n} мин':
+        '{n} min',
+    '🔇 {name} молчит уже {ago}: последняя строка лога {when}. Процесс работает, но, похоже, ничего не делает — проверьте бота':
+        '🔇 {name} has been silent for {ago}: last log line {when}. The process is running but seems to be doing nothing — check the bot',
+    '🔊 {name} снова пишет в лог':
+        '🔊 {name} is writing to the log again',
 }

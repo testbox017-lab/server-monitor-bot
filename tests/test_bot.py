@@ -3657,6 +3657,22 @@ class RemoteBotTest(unittest.TestCase):
             self.assertIn("ovh → ovh-vps2", text)
             self.assertIn("name:reset:ovh", self.cbs(markup))
             self.assertNotIn("name:reset:contabo", self.cbs(markup))
+            self.assertIn("name:edit:ovh", self.cbs(markup))
+            self.assertIn("name:edit", self.cbs(markup))
+            # кнопка ✏️ → имя следующим сообщением
+            sm = b.settings_menu
+            self.assertIn("ovh-vps2", sm.ask_name(42, "ovh"))
+            self.assertTrue(asyncio.run(sm.take_name_input(upd, ctx, "<bad>")))  # неверное — ждём дальше
+            self.assertIn("Пришлите другое имя", upd.effective_message.reply_text.await_args_list[-1].args[0])
+            self.assertTrue(asyncio.run(sm.take_name_input(upd, ctx, "ovh-vps3")))
+            b.CFG["remote_servers"] = srvs
+            self.assertEqual(remote.label("ovh"), "ovh-vps3")
+            self.assertNotIn(42, sm.WAIT_NAME)
+            self.assertFalse(asyncio.run(sm.take_name_input(upd, ctx, "просто текст")))  # больше не ждём
+            sm.ask_name(42, "ovh")
+            sm.WAIT_NAME[42] = ("ovh", time.time() - 1)  # 5 минут прошли
+            self.assertFalse(asyncio.run(sm.take_name_input(upd, ctx, "ovh-vps4")))
+            self.assertEqual(remote.label("ovh"), "ovh-vps3")
             b.settings_menu.set_server_title("ovh", None)
             b.CFG["remote_servers"] = srvs
             self.assertEqual(remote.label("ovh"), "ovh")

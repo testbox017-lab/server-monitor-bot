@@ -32,7 +32,7 @@ from views import (
 from settings_menu import (
     LATEST, add_view, backup_view, check_updates, docker_view, interval_view, lang_view, name_view, pkg_view,
     probe_id, probes_view, quiet_view, remind_view, run_probes_now, security_view, send_backups, send_file,
-    set_language, set_server_title, settings_kb, smart_view, summary_view, thresholds_view, update_view, watch_view)
+    set_language, set_server_title, settings_kb, WAIT_NAME, ask_name, take_name_input, smart_view, summary_view, thresholds_view, update_view, watch_view)
 from remote_menu import handle_remote, rask, rback, send_speed
 from report_menu import (
     WAIT_TIME, cmd_billing, cmd_news, cmd_stock, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
@@ -52,10 +52,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     fn = next((f for b, f in TEXT_BUTTONS.items() if text in i18n.variants(b)), None)
     if fn:
         WAIT_TIME.pop(update.effective_chat.id, None)  # нажал кнопку клавиатуры — время уже не ждём
+        WAIT_NAME.pop(update.effective_chat.id, None)  # и имя сервера тоже
         await fn(update, ctx)
         return
     if allowed(update):
-        await take_time_input(update, ctx, text)
+        if not await take_name_input(update, ctx, text):
+            await take_time_input(update, ctx, text)
 
 
 # ---------- Inline-кнопки ----------
@@ -390,6 +392,13 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await handle_act(update, parts)
         elif cmd in ("do", "no"):
             note = await handle_confirm(update, cmd, parts[1], parts[2] if len(parts) > 2 else "")
+        elif cmd == "name" and parts[1] == "edit":
+            target = parts[2] if len(parts) > 2 else ""
+            if target and remote.server(target, CFG) is None:
+                note = _('Сервера {name} нет в remote_servers', name=target)
+            else:
+                WAIT_TIME.pop(update.effective_chat.id, None)
+                await send(update, ask_name(update.effective_chat.id, target))
         elif cmd == "name":
             if parts[1] == "reset" and len(parts) > 2:
                 set_server_title(parts[2], None)

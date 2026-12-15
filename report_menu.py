@@ -23,7 +23,7 @@ from i18n import N_, _
 from tgcore import (BILL, CFG, STOCK, HIST, INC, REP, S, STATE, allowed, broadcast, edit, host, kb, local_dt, log, onoff,
                     rows_of, send, short_id)
 from views import actions_week_text, banned_ips, settings_text
-from settings_menu import backup_view, report_sched_btn, settings_kb
+from settings_menu import WAIT_NAME, backup_view, report_sched_btn, settings_kb
 
 # ---------- Отчёт о состоянии серверов ----------
 
@@ -277,6 +277,7 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
         val = ":".join(parts[2:])
         if val == "ask":
             WAIT_TIME[update.effective_chat.id] = time.time() + WAIT_TIME_SEC
+            WAIT_NAME.pop(update.effective_chat.id, None)
             await send(update, _('✏️ Пришлите время отчёта в формате ЧЧ:ММ, например <code>07:45</code> '
                                  '(или «выкл», чтобы выключить).'))
             return ""

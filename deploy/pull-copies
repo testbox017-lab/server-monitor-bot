@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Забрать копии с другого сервера на этот (pull по rsync). Ставится вручную в /usr/local/bin/pull-copies.
+
+На том сервере ключ ограничен одной папкой только на чтение:
+    command="/usr/bin/rrsync -ro /var/backups/weather-bot",restrict ssh-ed25519 … weather_backup
+Здесь — cron, например /etc/cron.d/weather-bot-pull:
+    50 3 * * * root /usr/local/bin/pull-copies --host root@HOST --key /root/.ssh/weather_backup \
+        --dest /root/weather_backup/copies --pattern 'weather-bot-*.tar.gz' >> /root/weather_backup/log.txt 2>&1
+
+Забирает новые и изменённые файлы по шаблону, каждую новую копию проверяет (.tar.gz/.tgz — читается архив целиком,
+.gz — распаковывается, .db/.sqlite — PRAGMA integrity_check), битую удаляет. Хранит --keep самых свежих по имени.
+Ошибка, если самая свежая копия старше --max-age часов. Одна строка итога: «ДАТА OK|FAIL …», код выхода 0/1.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import gzip
+import os
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import time
+from datetime import datetime
+
+
+def check(path: str) -> str | None:
+    """None — копия читается; иначе текст ошибки."""
+    name = path.lower()
+    try:
+        if name.endswith((".tar.gz", ".tgz", ".tar")):
+            with tarfile.open(path) as tf:
+                n = 0
+                for m in tf:
+                    if m.isfile():
+                        f = tf.extractfile(m)
+                        while f and f.read(1 << 20):
+                            pass
+                    n += 1
+            return None if n else "пустой архив"
+        if name.endswith(".gz"):
+            with gzip.open(path) as f:
+                while f.read(1 << 20):
+                    pass
+            return None
+        if name.endswith((".db", ".sqlite", ".sqlite3")):
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                res = con.execute("PRAGMA integrity_check").fetchone()
+            finally:
+                con.close()
+            return None if res and res[0] == "ok" else f"integrity_check: {res[0] if res else '?'}"
+        return None if os.path.getsize(path) > 0 else "пустой файл"
+    except Exception as e:  # noqa: BLE001 — любая ошибка чтения значит «копия битая»
+        return f"{type(e).__name__}: {e}"
+
+
+def snapshot(dest: str, pattern: str) -> dict[str, tuple[int, float]]:
+    out = {}
+    for e in os.scandir(dest):
+        if e.is_file(follow_symlinks=False) and fnmatch.fnmatch(e.name, pattern):
+            st = e.stat(follow_symlinks=False)
+            out[e.name] = (st.st_size, st.st_mtime)
+    return out
+
+
+def main(argv: list[str] | None = None, now: float | None = None) -> int:
+    p = argparse.ArgumentParser(description="Забрать копии с другого сервера (rsync, ключ с rrsync -ro).")
+    p.add_argument("--host", required=True, help="user@host")
+    p.add_argument("--key", help="ключ ssh")
+    p.add_argument("--port", type=int, default=22)
+    p.add_argument("--dest", required=True)
+    p.add_argument("--pattern", required=True, help="шаблон имён, например 'weather-bot-*.tar.gz'")
+    p.add_argument("--keep", type=int, default=30)
+    p.add_argument("--max-age", type=float, default=30, help="часов")
+    a = p.parse_args(argv)
+    if "/" in a.pattern or not a.pattern.strip("*"):
+        p.error("плохой --pattern")
+    now = time.time() if now is None else now
+    os.makedirs(a.dest, mode=0o700, exist_ok=True)
+    errors: list[str] = []
+    before = snapshot(a.dest, a.pattern)
+    ssh = ["ssh", "-p", str(a.port), "-o", "BatchMode=yes", "-o", "ConnectTimeout=20"]
+    if a.key:
+        ssh += ["-i", a.key, "-o", "IdentitiesOnly=yes"]
+    cmd = ["rsync", "-a", "--no-owner", "--no-group", "--timeout=120", "-e", " ".join(ssh),
+           "--include", a.pattern, "--exclude", "*", f"{a.host}:", a.dest.rstrip("/") + "/"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if r.returncode != 0:
+            errors.append(f"rsync {r.returncode}: {(r.stderr or r.stdout).strip()[-300:]}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        errors.append(f"rsync: {e}")
+    after = snapshot(a.dest, a.pattern)
+    new = sorted(n for n, v in after.items() if before.get(n) != v)
+    for n in new:
+        bad = check(os.path.join(a.dest, n))
+        if bad:
+            errors.append(f"{n} битая ({bad}), удалена")
+            os.unlink(os.path.join(a.dest, n))
+            after.pop(n)
+    names = sorted(after, reverse=True)
+    removed = 0
+    for n in names[max(a.keep, 1):]:
+        os.unlink(os.path.join(a.dest, n))
+        after.pop(n)
+        removed += 1
+    if not after:
+        errors.append("копий нет")
+    else:
+        newest = max(v[1] for v in after.values())
+        if now - newest > a.max_age * 3600:
+            errors.append(f"самая свежая копия старше {a.max_age:g} ч")
+    stamp = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S")
+    print(f"{stamp} {'FAIL' if errors else 'OK'} новых/изменённых: {len([n for n in new if n in after])}, "
+          f"удалено старых: {removed}, всего копий: {len(after)}")
+    for e in errors:
+        print(f"ОШИБКА: {e}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

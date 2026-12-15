@@ -32,7 +32,7 @@ from views import (
 from settings_menu import (
     LATEST, add_view, backup_view, check_updates, docker_view, interval_view, lang_view, name_view, pkg_view,
     probe_id, probes_view, quiet_view, remind_view, run_probes_now, security_view, send_backups, send_file,
-    set_language, settings_kb, smart_view, summary_view, thresholds_view, update_view, watch_view)
+    set_language, set_server_title, settings_kb, smart_view, summary_view, thresholds_view, update_view, watch_view)
 from remote_menu import handle_remote, rask, rback, send_speed
 from report_menu import (
     WAIT_TIME, cmd_billing, cmd_news, cmd_stock, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
@@ -391,7 +391,10 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         elif cmd in ("do", "no"):
             note = await handle_confirm(update, cmd, parts[1], parts[2] if len(parts) > 2 else "")
         elif cmd == "name":
-            if parts[1] == "reset":
+            if parts[1] == "reset" and len(parts) > 2:
+                set_server_title(parts[2], None)
+                note = _('Имя как в config.yaml: {name}', name=remote.label(parts[2]))
+            elif parts[1] == "reset":
                 S.unset("server_name")
                 note = _('Имя как в config.yaml: {name}', name=host())
             await edit(update, *name_view())

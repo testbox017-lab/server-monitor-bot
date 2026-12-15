@@ -124,7 +124,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 450 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 451 тест, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -387,6 +387,12 @@ python -m unittest discover tests      # сейчас 450 тестов, ~2 ми�
   ISO/защита/консоль — критично, громко и ночью). Тесты курсов: `billing.RATES_FETCH` — заглушка без сети.
   Валюту итога переключает кнопка «💱 Итог в …» (`bill:cur`, настройка `billing_currency`, EUR → USD → GBP);
   пользователь выбрал USD. Платные бэкапы Hetzner у CX33 выключены — их свежесть не проверяем. Помощник и агент не менялись.
+
+- 2026-12-15 — имена других серверов в сообщениях: `remote.label(name)` — `server_titles` в settings.json (`/name ovh
+  ovh-vps2`, сброс кнопкой `name:reset:ИМЯ` в «🏷 Имя сервера») или `title` в `remote_servers`, иначе `name`. Показывается
+  в «🖥 Серверах», карточках, заголовках и префиксе `[…]` алертов, отчёте, тесте скорости, бэкапах, образах. Ключи алертов
+  (`ovh|…`), `metrics-ovh.db`, callback-данные `rs:ovh:…`, `billing.manual[].name` остаются по `name`; команды
+  (`split_server`, `remote.find`) принимают и `name`, и новое имя. Помощник и агент не менялись.
 
 ## Что осталось
 

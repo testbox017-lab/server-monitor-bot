@@ -3614,6 +3614,55 @@ class RemoteBotTest(unittest.TestCase):
             self.assertEqual(b.split_server(["hetzner", "weather-bot"]), ("", ["weather-bot"]))
             self.assertEqual(b.split_server(["weather-bot"]), (None, ["weather-bot"]))
 
+    def test_server_title(self):
+        """Имя другого сервера в сообщениях (/name ovh …): ключи, callback-данные и команды остаются по name."""
+        b = self.bot
+        b.S.reset()
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.reply_text = mock.AsyncMock()
+        ctx = mock.MagicMock()
+        srv = {"name": "ovh", "host": "203.0.113.5"}
+        srvs = [srv, {"name": "contabo", "host": "203.0.113.6", "title": "contabo-vps20"}]
+        with mock.patch.dict(b.CFG, {"remote_servers": srvs}), mock.patch.object(remote, "CFG", b.CFG), \
+             mock.patch.object(b.views, "host", return_value="hetzner"), \
+             mock.patch.object(b.settings_menu, "host", return_value="hetzner"):
+            self.assertEqual(remote.label("ovh"), "ovh")
+            self.assertEqual(remote.label("contabo"), "contabo-vps20")  # title из config.yaml
+            ctx.args = ["OVH", "ovh-vps2"]
+            asyncio.run(b.cmd_name(upd, ctx))
+            self.assertIn("ovh-vps2", upd.effective_message.reply_text.await_args.args[0])
+            self.assertEqual(b.S.overrides["server_titles"], {"ovh": "ovh-vps2"})
+            b.CFG["remote_servers"] = srvs  # S.set заново собирает CFG из config.yaml теста, где серверов нет
+            self.assertEqual(remote.label("ovh"), "ovh-vps2")
+            self.assertEqual(b.host(), b.checks.host_name(b.CFG))  # своё имя не тронуто
+            for taken in (["ovh", "contabo-vps20"], ["contabo", "hetzner"]):
+                ctx.args = taken
+                asyncio.run(b.cmd_name(upd, ctx))
+                self.assertIn("занято", upd.effective_message.reply_text.await_args.args[0], taken)
+            self.assertEqual(b.split_server(["ovh-vps2", "50"]), ("ovh", ["50"]))  # и по новому имени
+            self.assertEqual(b.split_server(["ovh", "50"]), ("ovh", ["50"]))      # и по старому
+            with mock.patch.object(remote, "history", return_value=None):
+                text, markup = b.servers_view()
+            self.assertIn("<b>ovh-vps2</b>", text)
+            self.assertIn("<b>contabo-vps20</b>", text)
+            btns = {x.callback_data: x.text for row in markup.inline_keyboard for x in row}
+            self.assertEqual(btns["rs:ovh:card"], "🖥 ovh-vps2")
+            self.assertEqual(btns["rs:contabo:card"], "🖥 contabo-vps20")
+            res = remote.results_from(srv, b.CFG, {"cpu": 99, "mem": {"percent": 10}})
+            self.assertTrue(all(v.startswith("[ovh-vps2] ") for v in res.values() if v), res)
+            self.assertTrue(all(k.startswith("ovh|") for k in res), res)  # ключи алертов прежние
+            text, markup = b.name_view()
+            self.assertIn("ovh → ovh-vps2", text)
+            self.assertIn("name:reset:ovh", self.cbs(markup))
+            self.assertNotIn("name:reset:contabo", self.cbs(markup))
+            b.settings_menu.set_server_title("ovh", None)
+            b.CFG["remote_servers"] = srvs
+            self.assertEqual(remote.label("ovh"), "ovh")
+            self.assertNotIn("server_titles", b.S.overrides)
+        b.S.reset()
+
     def test_actions_choose_server(self):
         b = self.bot
         text, markup = b.actions_entry()  # без других серверов — сразу своё меню, без «Назад»

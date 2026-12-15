@@ -50,7 +50,8 @@ containers: []
 # Другие серверы: бот заходит на них по SSH и спрашивает состояние у агента deploy/monitor-agent
 # (установка — в README, раздел «Другие серверы»). Пороги общие (thresholds).
 remote_servers: []
-#  - name: ovh                          # имя в сообщениях: буквы, цифры, . _ -
+#  - name: ovh                          # имя-ключ (история, команды, алерты): буквы, цифры, . _ -
+#    title: ovh-vps2                    # как показывать в сообщениях (можно сменить из Telegram: /name ovh …)
 #    host: 203.0.113.5
 #    user: root                         # по умолчанию root; ключ там ограничен command=...monitor-agent
 #    key: /var/lib/monitor_bot/remote_ed25519   # по умолчанию remote_ed25519 в папке данных бота

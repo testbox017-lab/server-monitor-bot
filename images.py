@@ -190,7 +190,7 @@ def gather(cfg: dict, local_name: str) -> list[dict]:
         if last and not last.get("containers"):
             continue  # Docker там нет (или нет контейнеров) — агента лишний раз не зовём
         items, err = remote_images(srv)
-        out.append({"id": srv["name"], "name": srv["name"], "items": items, "error": err})
+        out.append({"id": srv["name"], "name": remote.label(srv["name"], cfg), "items": items, "error": err})
     return [s for s in out if s["error"] or s["items"]]
 
 

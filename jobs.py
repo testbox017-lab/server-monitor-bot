@@ -19,6 +19,7 @@ import history
 import hzwatch
 import images
 import incidents
+import remote
 import report
 import security
 import statusfeed
@@ -95,8 +96,9 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         markup = alert_kb(a.key, a.kind in ("alert", "remind")) if a.kind in ("alert", "remind") or checks.local_key(a.key or "").startswith(("log:", "slog:", "brute:", "apt:updates")) else None
         if a.key == "apt:updates":
             markup = kb([Btn(_('📦 Показать и установить'), callback_data="pkg:view:new")])
-        body = a.text.replace(f"[{a.server}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
-        text = f"<b>{html.escape(a.server or host())}</b>\n{html.escape(body)}"
+        title = remote.label(a.server) if a.server else host()
+        body = a.text.replace(f"[{title}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
+        text = f"<b>{html.escape(title)}</b>\n{html.escape(body)}"
         if a.send == "quiet":
             await broadcast(ctx.bot, text, markup, silent=True)
         else:

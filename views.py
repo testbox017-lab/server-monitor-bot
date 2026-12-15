@@ -109,11 +109,11 @@ def servers_view() -> tuple[str, InlineKeyboardMarkup]:
         name = srv["name"]
         n = sum(1 for k in STATE.active if remote.split_key(k)[0] == name)
         hist = remote.history(name, S.dir)
-        lines += [server_line(name, last_row(hist, now), n, no_link=bool(remote.ERRORS.get(name))),
+        lines += [server_line(remote.label(name), last_row(hist, now), n, no_link=bool(remote.ERRORS.get(name))),
                   traffic_line(hist, now)]
     lines = [x for x in lines if x]
     rows = [[Btn(f"🖥 {host()}", callback_data="status")]]
-    rows += [[Btn(f"🖥 {x['name']}", callback_data=f"rs:{x['name']}:card")] for x in srvs]
+    rows += [[Btn(f"🖥 {remote.label(x['name'])}", callback_data=f"rs:{x['name']}:card")] for x in srvs]
     rows.append([Btn(_('🔄 Обновить'), callback_data="servers")])
     return _('🖥 <b>Серверы</b>') + "\n" + "\n".join(lines), InlineKeyboardMarkup(rows)
 
@@ -221,6 +221,7 @@ def group_text(alerts: list) -> str:
     for a in alerts:
         # у событий другого сервера (вход по SSH, перезапуск контейнера) имени сервера в тексте нет — добавляем
         srv = getattr(a, "server", None)
+        srv = remote.label(srv) if srv else srv
         prefix = f"[{srv}] " if srv and not a.text.startswith(f"[{srv}] ") else ""
         lines.append("• " + html.escape((prefix + a.text)[:300]))
     text = "\n".join(lines)
@@ -256,7 +257,7 @@ def actions_entry() -> tuple[str, InlineKeyboardMarkup]:
     if not srvs:
         return actions_menu()
     rows = [[Btn(f"🖥 {host()}", callback_data="act:local")]]
-    rows += [[Btn(f"🖥 {s['name']}", callback_data=f"rs:{s['name']}:menu")] for s in srvs]
+    rows += [[Btn(f"🖥 {remote.label(s['name'])}", callback_data=f"rs:{s['name']}:menu")] for s in srvs]
     return _('🧰 <b>Действия</b>\nНа каком сервере?'), InlineKeyboardMarkup(rows)
 
 
@@ -264,12 +265,11 @@ def split_server(args: list[str] | None) -> tuple[str | None, list[str]]:
     """Имя сервера среди аргументов команды (/procs ovh, /ban 1.2.3.4 ovh): (имя, остальные аргументы).
     Имя другого сервера — оно само; имя своего — ""; не указано — None (свой сервер, как раньше).
     Берётся первое совпадение, без учёта регистра."""
-    names = {s["name"].lower(): s["name"] for s in remote.servers(CFG)}
     name, rest = None, []
     for a in args or []:
         low = a.lower()
-        if name is None and low in names:
-            name = names[low]
+        if name is None and remote.find(a, CFG):
+            name = remote.find(a, CFG)
         elif name is None and low == host().lower():
             name = ""
         else:

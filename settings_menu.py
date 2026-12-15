@@ -14,6 +14,7 @@ import backups
 import checks
 import pkgupdates
 import probes
+import remote
 import security
 import updater
 import i18n
@@ -71,27 +72,63 @@ SERVER_NAME_MAX = 64
 
 
 def name_view() -> tuple[str, InlineKeyboardMarkup]:
+    srvs = remote.servers(CFG)
     text = _('🏷 <b>Имя сервера</b>: {name}\n'
              'Оно стоит в начале каждого сообщения бота.\n'
              '\n'
              'Чтобы сменить, отправьте: <code>/name новое-имя</code>',
              name=html.escape(host()))
+    if srvs:
+        text += "\n\n" + _('🖥 <b>Другие серверы</b>') + "\n" + "\n".join(
+            f"• {html.escape(s['name'])} → {html.escape(remote.label(s['name'], CFG))}" for s in srvs)
+        text += "\n" + _('Сменить: <code>/name {name} новое-имя</code>. Команды по-прежнему принимают и старое имя, '
+                         'история и настройки сервера сохраняются.', name=html.escape(srvs[0]["name"]))
     rows = []
     if "server_name" in S.overrides:
         rows.append([Btn(_('↩️ Как в config.yaml'), callback_data="name:reset")])
+    titles = S.overrides.get("server_titles") or {}
+    rows += [[Btn(_('↩️ {name}: как в config.yaml', name=s["name"]), callback_data=f"name:reset:{s['name']}")]
+             for s in srvs if s["name"] in titles]
     return text, InlineKeyboardMarkup(rows + [[back()]])
+
+
+def set_server_title(name: str, title: str | None) -> None:
+    """Имя другого сервера в сообщениях (settings.json → server_titles); None — как в config.yaml."""
+    titles = dict(S.overrides.get("server_titles") or {})
+    if title is None:
+        titles.pop(name, None)
+    else:
+        titles[name] = title
+    if titles:
+        S.set("server_titles", titles)
+    else:
+        S.unset("server_titles")
 
 
 async def cmd_name(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed(update):
         return
-    name = " ".join(ctx.args or []).strip()
+    args = list(ctx.args or [])
+    target = remote.find(args[0], CFG) if len(args) > 1 else None  # /name ovh новое-имя — другой сервер
+    if target:
+        args = args[1:]
+    name = " ".join(args).strip()
     if not name:
         await send(update, *name_view())
         return
     if not checks.valid_server_name(name, SERVER_NAME_MAX):
         await send(update, _('Имя может содержать буквы, цифры, пробел и знаки . _ - ( ), не длиннее {n} символов.',
                              n=SERVER_NAME_MAX))
+        return
+    other = remote.find(name, CFG)
+    taken = (other is not None and other != target) or (target and name.lower() == host().lower())
+    if taken:
+        await send(update, _('Имя {name} уже занято другим сервером.', name=html.escape(name)))
+        return
+    if target:
+        set_server_title(target, name)
+        await send(update, _('✅ Имя сервера {old}: {name}', old=html.escape(target),
+                             name=html.escape(remote.label(target, CFG))), None)
         return
     S.set("server_name", name)
     await send(update, _('✅ Имя сервера: {name}', name=html.escape(host())), None)

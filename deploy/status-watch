@@ -1,0 +1,5 @@
+# /etc/monitor-bot/status-watch  (root:root, 644)
+# Строка: ПУТЬ ЧАСОВ [подпись]. В файле — первая строка итога; «НЕ УДАЛ…», FAIL, ERROR, «ошибк…» — алерт,
+# файл старше ЧАСОВ — алерт «скрипт перестал запускаться». Файла ещё нет — молчим.
+/root/BankInfo_bot/run/backup-status   26  BankInfo: копия
+/root/BankInfo_bot/run/restore-status 192  BankInfo: проверка восстановления

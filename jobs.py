@@ -25,6 +25,7 @@ import report
 import security
 import silence
 import statusfeed
+import statusfiles
 import stock
 import watchdog
 from i18n import _
@@ -239,6 +240,9 @@ def weekly_extra() -> list[str]:
     uu = [autoupd.week_line(s, st, time.time(), checks.tz(CFG)) for s, st in STATE.autoupd_last.items()]
     if any(uu):
         lines += [_('🩹 Автообновления:')] + ["  " + x for x in uu if x]
+    sf = statusfiles.week_lines(STATE.status_files_last)
+    if sf:
+        lines += [_('🗂 Скрипты копий:')] + ["  " + x for x in sf]
     return lines
 
 
@@ -380,6 +384,29 @@ async def autoupd_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await broadcast(ctx.bot, text, silent=silent)
 
 
+async def statusfiles_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в час: файлы статуса чужих скриптов (копия и проверка восстановления BankInfo) — ошибка или давно не обновлялись."""
+    try:
+        ok, out = await asyncio.to_thread(ACT._helper, "status-files", timeout=60)
+    except Exception:
+        log.exception("Не удалось прочитать файлы статуса")
+        return
+    items = statusfiles.parse(out) if ok else None
+    now = time.time()
+    STATE.status_files, msgs = statusfiles.step(STATE.status_files, items, now, checks.tz(CFG))
+    if items is not None:
+        STATE.status_files_last = items
+    await asyncio.to_thread(STATE.save)
+    silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+    for text in msgs:
+        if not text.startswith("✅"):
+            try:
+                await asyncio.to_thread(INC.event, "statusfiles", text, now)
+            except Exception:
+                log.exception("Журнал инцидентов: файлы статуса")
+        await broadcast(ctx.bot, f"<b>{html.escape(host())}</b>\n{text}", silent=silent)
+
+
 def silence_collect() -> list[tuple[str, str, str, float, float | None]]:
     """[(подпись сервера, ключ, имя, часов, время последней строки или None)] по silence_alerts."""
     out = []
@@ -449,7 +476,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 def reschedule(app: Application) -> None:
     jq = app.job_queue
     for name in ("monitor", "watchdog", "summary", "backup", "verify", "weekly", "report", "report_daily", "monthly", "billing", "status_feeds",
-                 "images", "stock", "hetzner", "autoupd", "silence"):
+                 "images", "stock", "hetzner", "autoupd", "silence", "statusfiles"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -468,6 +495,8 @@ def reschedule(app: Application) -> None:
         jq.run_repeating(hetzner_job, interval=hzwatch.interval_min(CFG) * 60, first=120, name="hetzner")
     if autoupd.enabled(CFG):  # автообновления Ubuntu на всех серверах
         jq.run_repeating(autoupd_job, interval=3600, first=600, name="autoupd")
+    if statusfiles.enabled(CFG):  # итог чужих скриптов копий (BankInfo)
+        jq.run_repeating(statusfiles_job, interval=3600, first=660, name="statusfiles")
     if silence.entries(CFG):  # «бот замолчал»
         jq.run_repeating(silence_job, interval=silence.check_min(CFG) * 60, first=300, name="silence")
     if stock.watch_list(CFG):  # наличие тарифов у хостингов

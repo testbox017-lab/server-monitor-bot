@@ -41,6 +41,8 @@
     uu-status              — автообновления (unattended-upgrades): включены ли, последний запуск и его итог,
                              что поставлено и ошибки последнего запуска (JSON)
     last-log NAME          — время последней строки лога контейнера NAME (unix-время или пусто)
+    status-files           — файлы статуса из /etc/monitor-bot/status-watch («ПУТЬ ЧАСОВ [подпись]»): первая
+                             строка (до 500 знаков) и время изменения каждого (JSON)
     docker ARGS...         — только чтение и перезапуск контейнеров, ровно в этих видах:
                                docker ps -a --format <PS_FMT>
                                docker inspect --format <INSPECT_FMT> NAME...
@@ -269,6 +271,40 @@ def backup_files(path: str) -> list[tuple[str, int, float]]:
         return []
     files.sort(key=lambda x: x[2], reverse=True)
     return files
+
+
+STATUS_WATCH = "/etc/monitor-bot/status-watch"
+
+
+def status_files() -> list[dict]:
+    """Файлы статуса чужих скриптов (например, итог проверки восстановления): строка «ПУТЬ ЧАСОВ [подпись]»."""
+    out = []
+    try:
+        with open(STATUS_WATCH, encoding="utf-8") as f:
+            lines = f.read(65536).splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        parts = line.split("#", 1)[0].split(None, 2)
+        if len(parts) < 2 or not parts[0].startswith("/") or ".." in parts[0].split("/"):
+            continue
+        try:
+            hours = float(parts[1])
+        except ValueError:
+            continue
+        item = {"path": parts[0], "max_age_h": hours, "label": parts[2].strip() if len(parts) > 2 else "",
+                "exists": False, "mtime": None, "text": ""}
+        try:
+            fd = os.open(parts[0], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                if stat.S_ISREG(st.st_mode):
+                    first = fh.read(2000).decode("utf-8", "replace").strip().splitlines()
+                    item.update(exists=True, mtime=st.st_mtime, text=(first[0] if first else "")[:500])
+        except OSError:
+            pass
+        out.append(item)
+    return out
 
 
 def backup_status() -> None:
@@ -1506,6 +1542,8 @@ def main(argv: list[str]) -> None:
         print(json.dumps(access_audit()))
     elif cmd == "uu-status" and not args:
         print(json.dumps(uu_status()))
+    elif cmd == "status-files" and not args:
+        print(json.dumps(status_files(), ensure_ascii=False))
     elif cmd == "last-log" and len(args) == 1:
         t = last_log("ctr", docker_names(args)[0])
         print(f"{t:.0f}" if t else "")

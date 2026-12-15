@@ -622,7 +622,7 @@ def build(cfg: dict, state, inc, hist, store: Store | None, kind: str, now: floa
         return [title + "\n" + _('Эта дата ещё не наступила')]
     head = f"{title}\n{_local(cfg, since)} – {_local(cfg, until)}"
     live = until >= now - LIVE_SLACK
-    servers = [("", checks.host_name(cfg), hist)] + [(s["name"], s["name"], remote.history(s["name"], data_dir))
+    servers = [("", checks.host_name(cfg), hist)] + [(s["name"], remote.label(s["name"], cfg), remote.history(s["name"], data_dir))
                                                      for s in remote.servers(cfg)]
     out = []
     for server, label, h in servers:

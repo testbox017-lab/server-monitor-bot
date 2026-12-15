@@ -188,7 +188,7 @@ def report_charts(kind: str, day: dt.date | None = None, now: float | None = Non
     since, until, label = report.bounds(kind, CFG, now, day)
     label = re.sub(r"<[^>]+>", "", label).replace("📋", "").strip()
     out = []
-    for name, hist in [(host(), HIST)] + [(s["name"], remote.history(s["name"], S.dir)) for s in remote.servers(CFG)]:
+    for name, hist in [(host(), HIST)] + [(remote.label(s["name"]), remote.history(s["name"], S.dir)) for s in remote.servers(CFG)]:
         try:
             png = history.chart_png(hist, "24h", checks.tz(CFG), name, until, since, f"{name}: {label}")
         except Exception:

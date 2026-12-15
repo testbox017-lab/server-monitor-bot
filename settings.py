@@ -23,7 +23,7 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "probes", "probe_fail_count", "ssl_alerts", "ssl_warn_days",
             "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
-            "offsite_max_age_h", "verify_backups", "weekly_report", "monthly_report", "daily_report", "report_charts", "lang", "server_name",
+            "offsite_max_age_h", "verify_backups", "weekly_report", "monthly_report", "daily_report", "report_charts", "lang", "server_name", "server_titles",
             "stock_watch", "stock_ovh_subsidiary", "stock_loud_night", "billing_currency")
 
 DEFAULTS = {

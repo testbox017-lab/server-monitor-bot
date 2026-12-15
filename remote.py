@@ -109,6 +109,26 @@ def server(name: str, cfg: dict | None = None) -> dict | None:
     return next((s for s in servers(cfg if cfg is not None else CFG) if s["name"] == name), None)
 
 
+def label(name: str, cfg: dict | None = None) -> str:
+    """Имя другого сервера в сообщениях и на кнопках: из «Настройки → Имя сервера» (server_titles),
+    иначе title из remote_servers в config.yaml, иначе само имя. Ключи алертов, история (metrics-ИМЯ.db),
+    callback-данные и команды по-прежнему по name — переименование их не трогает."""
+    cfg = cfg if cfg is not None else CFG
+    title = (cfg.get("server_titles") or {}).get(name) or (server(name, cfg) or {}).get("title")
+    title = str(title or "").strip()
+    return title or name
+
+
+def find(word: str, cfg: dict | None = None) -> str | None:
+    """Имя другого сервера по имени или по названию (без учёта регистра)."""
+    cfg = cfg if cfg is not None else CFG
+    low = word.strip().lower()
+    for s in servers(cfg):
+        if low in (s["name"].lower(), label(s["name"], cfg).lower()):
+            return s["name"]
+    return None
+
+
 def run_agent(srv: dict, args: list[str], timeout: int = 180, cfg: dict | None = None) -> tuple[bool, str]:
     """Выполнить действие агентом: (успех, вывод)."""
     cfg = cfg if cfg is not None else CFG
@@ -286,7 +306,7 @@ def results_from(srv: dict, cfg: dict, data: dict) -> dict[str, str | None]:
     """Проверки по ответу агента — те же пороги и тексты, что у главного сервера."""
     name = srv["name"]
     th = cfg.get("thresholds", {})
-    pfx = f"[{name}] "
+    pfx = f"[{label(name, cfg)}] "
     res: dict[str, str | None] = {}
 
     def check(key, value, limit, label):
@@ -327,7 +347,7 @@ def health_results(srv: dict, cfg: dict, data: dict, prev: dict, t0: float, t1: 
     и ntp_synced — тогда эти проверки просто пропускаются. t0/t1 — когда начали и закончили опрос."""
     import checks
     name = srv["name"]
-    pfx = f"[{name}] "
+    pfx = f"[{label(name, cfg)}] "
     res: dict[str, str | None] = {}
     if cfg.get("failed_units_alerts", True) and isinstance(data.get("failed_units"), list):
         units = [str(u) for u in data["failed_units"] if checks.valid_service(str(u))]
@@ -354,7 +374,7 @@ def backup_results(cfg: dict, state, now: float, srv: dict, data: dict) -> dict[
     проверки и тексты, что для своих; ключи «имя|bak:ПАПКА» и «имя|bak:pc»."""
     import backups
     name = srv["name"]
-    pfx = f"[{name}] "
+    pfx = f"[{label(name, cfg)}] "
     res: dict[str, str | None] = {}
     if not cfg.get("backup_alerts", True):
         return res
@@ -413,10 +433,10 @@ def evaluate(cfg: dict, state, now: float, data_dir: Path | None = None, fetcher
             res[down_key] = res[agent_key] = None
             if n >= DOWN_AFTER:
                 if port_check(srv):
-                    res[agent_key] = f"[{name}] " + _('🤖 Агент не отвечает, но сервер доступен (порт SSH открыт): {err}',
+                    res[agent_key] = f"[{label(name, cfg)}] " + _('🤖 Агент не отвечает, но сервер доступен (порт SSH открыт): {err}',
                                                       err=err)
                 else:
-                    res[down_key] = f"[{name}] " + _('📡 Сервер недоступен целиком (порт SSH закрыт): {err}', err=err)
+                    res[down_key] = f"[{label(name, cfg)}] " + _('📡 Сервер недоступен целиком (порт SSH закрыт): {err}', err=err)
                     # прежний алерт «агент не отвечает» поглощается падением сервера: закрываем его молча,
                     # без «✅ Восстановлено: агент» рядом с «сервер недоступен»
                     del res[agent_key]
@@ -442,11 +462,11 @@ def server_text(srv: dict, cfg: dict, now: float | None = None, state=None) -> s
     with _lock:
         last, err = LAST.get(name), ERRORS.get(name)
     if not last:
-        line = f"🖥 <b>{html.escape(name)}</b>\n"
+        line = f"🖥 <b>{html.escape(label(name))}</b>\n"
         return line + (_('📡 Нет связи: {err}', err=html.escape(err)) if err
                        else _('Данных ещё нет: первая проверка через минуту'))
     s = last["data"]
-    lines = [f"🖥 <b>{html.escape(name)}</b> ({html.escape(str(s.get('os', '')))})"]
+    lines = [f"🖥 <b>{html.escape(label(name))}</b> ({html.escape(str(s.get('os', '')))})"]
     if err:
         lines.append(_('📡 Нет связи: {err}', err=html.escape(err)))
     lines.append(_('🕑 Данные {n} с назад', n=int(now - last["ts"])))
@@ -697,10 +717,10 @@ def procs_text(name: str, by: str, n: int) -> str:
     except ValueError:
         rows = None
     if rows is None:
-        return f"🖥 <b>{html.escape(name)}</b>\n❌ {html.escape(out)}"
+        return f"🖥 <b>{html.escape(label(name))}</b>\n❌ {html.escape(out)}"
     total = (last_data(name).get("ram") or {}).get("total") or 0
     title = "CPU" if by == "cpu" else "RAM"
-    lines = [f"🖥 <b>{html.escape(name)}</b>", _('🔝 <b>Топ-{n} процессов по {title}</b>', n=n, title=title),
+    lines = [f"🖥 <b>{html.escape(label(name))}</b>", _('🔝 <b>Топ-{n} процессов по {title}</b>', n=n, title=title),
              _('<pre>  CPU%  RAM%    PID  Имя')]
     for r in rows:
         mem = 100.0 * r.get("rss", 0) / total if total else 0.0
@@ -713,7 +733,7 @@ def procs_text(name: str, by: str, n: int) -> str:
 def services_text(name: str) -> str:
     srv = server(name)
     s = last_data(name)
-    lines = [f"🖥 <b>{html.escape(name)}</b>", _('⚙️ <b>Службы и процессы</b>')]
+    lines = [f"🖥 <b>{html.escape(label(name))}</b>", _('⚙️ <b>Службы и процессы</b>')]
     for svc, st in (s.get("services") or {}).items():
         lines.append(_('{icon} служба {escape}: {escape2}', icon="✅" if st == "running" else "❌",
                        escape=html.escape(svc), escape2=html.escape(st)))
@@ -734,7 +754,7 @@ def net_text(name: str, state=None, data_dir: Path | None = None, now: float | N
     from checks import fmt_bytes
     now = now or time.time()
     s = last_data(name)
-    lines = [f"🖥 <b>{html.escape(name)}</b>", _('🌐 <b>Сеть и диск</b>')]
+    lines = [f"🖥 <b>{html.escape(label(name))}</b>", _('🌐 <b>Сеть и диск</b>')]
     hist = history(name, data_dir if data_dir is not None else DATA_DIR)
     if hist is not None:
         rows = [r for r in hist.rows(now - 600, now) if r[4] is not None and r[5] is not None]

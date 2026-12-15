@@ -32,7 +32,7 @@ def speed_choice(name: str = "") -> tuple[str, InlineKeyboardMarkup]:
     p = f"rs:{name}:speed" if name else "speed"
     btns = [rbtn(("☁️ " if t["url"] is None else "📦 ") + t["name"], f"{p}:{i}")
             for i, t in enumerate(speedtest.targets(CFG))]
-    text = (_('🚀 <b>Тест скорости · {name}</b>', name=html.escape(name or host())) + "\n"
+    text = (_('🚀 <b>Тест скорости · {name}</b>', name=html.escape(remote.label(name) if name else host())) + "\n"
             + _('До чего мерить? Cloudflare меряет пинг, загрузку и отдачу, остальные — пинг и загрузку '
                 'тестового файла. Около 30 секунд и до 140 МБ трафика.\n'
                 'Свой список — <code>speed_targets</code> в config.yaml.'))
@@ -50,7 +50,7 @@ async def send_speed(update: Update, name: str = "", idx: int | None = None) -> 
         await send(update, *speed_choice(name))
         return
     t = lst[idx]
-    title = name or host()
+    title = remote.label(name) if name else host()
     data = f"rs:{name}:speed:{idx}" if name else f"speed:{idx}"
     msg = await update.effective_message.reply_text(
         _('🚀 Меряю скорость на {name} до {target}… Около 30 секунд.', name=html.escape(title),
@@ -90,7 +90,7 @@ def rsvcs_kb(name: str) -> InlineKeyboardMarkup:
 
 async def send_rlogs(update: Update, name: str, kind: str, target: str, tail: int = 30) -> None:
     out = await asyncio.to_thread(remote.logs, name, kind, target, tail)
-    await send(update, f"📜 <b>{html.escape(target)}</b> · {html.escape(name)}\n<pre>{html.escape(out[-3500:])}</pre>",
+    await send(update, f"📜 <b>{html.escape(target)}</b> · {html.escape(remote.label(name))}\n<pre>{html.escape(out[-3500:])}</pre>",
                kb([rbtn(_('🔄 Обновить'), f"rs:{name}:logs:{kind}:{target}")]))
 
 
@@ -118,7 +118,7 @@ def rmenu(name: str) -> tuple[str, InlineKeyboardMarkup]:
     rows.append([Btn(_('🚫 Заблокированные IP'), callback_data=f"rs:{name}:banned"),
                  Btn(_('📦 Обновления пакетов'), callback_data=f"rs:{name}:upd")])
     rows.append([b for b in [act_btn(_('🔄 Перезагрузить сервер'), f"{p}:reboot:-")] if b] + [rback(name)])
-    text = (f"🖥 <b>{html.escape(name)}</b>\n"
+    text = (f"🖥 <b>{html.escape(remote.label(name))}</b>\n"
             + _('🧰 <b>Действия</b>\nКаждое действие нужно подтвердить. Службы перезапускаются только из списка '
                 '/etc/monitor-agent/allowed-services на том сервере.'))
     return text, InlineKeyboardMarkup(rows)
@@ -160,7 +160,7 @@ def rupd_view(name: str, force: bool = False) -> tuple[str, InlineKeyboardMarkup
 def rbanned_view(name: str) -> tuple[str, InlineKeyboardMarkup]:
     ips = remote.banned_ips(name)
     p = f"rs:{name}:do:unban"
-    text = f"🖥 <b>{html.escape(name)}</b>\n" + (
+    text = f"🖥 <b>{html.escape(remote.label(name))}</b>\n" + (
         _('🚫 <b>Заблокированные ботом IP ({len})</b>\n', len=len(ips)) + "\n".join(html.escape(i) for i in ips[:50])
         if ips else _('🚫 Бот пока никого не блокировал.\nЗаблокировать вручную: <code>/ban IP {name}</code>',
                      name=html.escape(name)))
@@ -193,22 +193,22 @@ async def rask(update: Update, name: str, kind: str, target: str) -> None:
                              'Бот внутри будет недоступен несколько секунд.', escape=html.escape(who)), confirm_kb(token))
     elif kind == "ban":
         await send(update, _('🚫 Заблокировать <b>{ip}</b> на сервере {name} (fail2ban)?',
-                             ip=html.escape(target), name=html.escape(name)), confirm_kb(token))
+                             ip=html.escape(target), name=html.escape(remote.label(name))), confirm_kb(token))
     elif kind == "unban":
         await send(update, _('Снять блокировку с <b>{escape}</b>?', escape=html.escape(who)), confirm_kb(token))
     elif kind == "reboot":
-        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+        await send(update, f"🖥 <b>{html.escape(remote.label(name))}</b>\n"
                    + _('🔄 <b>Перезагрузить сервер?</b>\nСервер и все контейнеры будут недоступны 1–2 минуты.'),
                    confirm_kb(token, _('Да, перезагрузить')))
     elif kind == "apt":
-        await send(update, _('📦 Установить на {name}: {what}?', name=html.escape(name),
+        await send(update, _('📦 Установить на {name}: {what}?', name=html.escape(remote.label(name)),
                              what=pkgupdates.mode_text(target)), confirm_kb(token))
     elif kind == "kill":
-        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+        await send(update, f"🖥 <b>{html.escape(remote.label(name))}</b>\n"
                    + _('⛔ Остановить процесс <b>{escape}</b> (PID {pid})?', escape=html.escape(extra["name"]),
                        pid=target.split("-")[0]), confirm_kb(token))
     elif kind == "clean":
-        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+        await send(update, f"🖥 <b>{html.escape(remote.label(name))}</b>\n"
                    + _('🧹 <b>Очистить место?</b>\n'
                        'Удалятся неиспользуемые Docker-образы и кэш сборки, журнал systemd сократится до 200 '
                        'МБ, очистится кэш apt. Контейнеры и их данные не трогаются.\n'
@@ -265,11 +265,11 @@ async def handle_remote(update: Update, parts: list[str]) -> str | None:
             return _('Действия выключены в config.yaml')
         rows, err = await asyncio.to_thread(remote.kill_candidates, name)
         if rows is None:
-            await send(update, f"🖥 <b>{html.escape(name)}</b>\n❌ {html.escape(err)}")
+            await send(update, f"🖥 <b>{html.escape(remote.label(name))}</b>\n❌ {html.escape(err)}")
             return None
         btns = [[Btn(f"⛔ {str(r['name'])[:20]} (PID {int(r['pid'])}, CPU {float(r.get('cpu') or 0):.0f}%)",
                      callback_data=f"rs:{name}:do:kill:{int(r['pid'])}-{int(r['start'])}")] for r in rows]
-        await send(update, f"🖥 <b>{html.escape(name)}</b>\n"
+        await send(update, f"🖥 <b>{html.escape(remote.label(name))}</b>\n"
                    + _('⛔ <b>Какой процесс остановить?</b> (SIGTERM, процесс может завершиться не сразу)'),
                    InlineKeyboardMarkup(btns) if btns else None)
     elif sub == "do" and len(parts) > 4:

@@ -126,7 +126,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 463 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 464 теста, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -398,6 +398,12 @@ python -m unittest discover tests      # сейчас 463 теста, ~2 мин 
   (имя → часов, «сервер:имя» для другого), если контейнер/служба работает; «🔊 снова пишет в лог». Помощник: `uu-status`,
   `last-log CONTAINER`; агент v13: поле `uu` в status и `lastlog ctr|svc NAME`. `uu_status`/`_log_ts`/`last_log` в помощнике
   и агенте одинаковые (тест сравнивает AST). **Помощник и агент ставятся вручную**; со старыми проверки молча пропускаются.
+
+- 2026-12-15 — имена других серверов в сообщениях: `remote.label(name)` — `server_titles` в settings.json (`/name ovh
+  ovh-vps2`, сброс кнопкой `name:reset:ИМЯ` в «🏷 Имя сервера») или `title` в `remote_servers`, иначе `name`. Показывается
+  в «🖥 Серверах», карточках, заголовках и префиксе `[…]` алертов, отчёте, тесте скорости, бэкапах, образах. Ключи алертов
+  (`ovh|…`), `metrics-ovh.db`, callback-данные `rs:ovh:…`, `billing.manual[].name` остаются по `name`; команды
+  (`split_server`, `remote.find`) принимают и `name`, и новое имя. Помощник и агент не менялись.
 
 ## Что осталось
 

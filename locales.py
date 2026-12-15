@@ -1022,6 +1022,16 @@ UK = {
         "Ім'я може містити літери, цифри, пробіл і знаки . _ - ( ), не довше {n} символів.",
     "✅ Имя сервера: {name}":
         "✅ Ім'я сервера: {name}",
+    "🖥 <b>Другие серверы</b>":
+        "🖥 <b>Інші сервери</b>",
+    "Сменить: <code>/name {name} новое-имя</code>. Команды по-прежнему принимают и старое имя, история и настройки сервера сохраняются.":
+        "Змінити: <code>/name {name} нове-ім'я</code>. Команди, як і раніше, приймають і старе ім'я, історія та налаштування сервера зберігаються.",
+    "↩️ {name}: как в config.yaml":
+        "↩️ {name}: як у config.yaml",
+    "Имя {name} уже занято другим сервером.":
+        "Ім'я {name} вже зайняте іншим сервером.",
+    "✅ Имя сервера {old}: {name}":
+        "✅ Ім'я сервера {old}: {name}",
     "Имя как в config.yaml: {name}":
         "Ім'я як у config.yaml: {name}",
     'это установка обновлений пакетов, её нельзя прерывать':
@@ -3036,6 +3046,16 @@ EN = {
         "The name may contain letters, digits, spaces and . _ - ( ), up to {n} characters.",
     "✅ Имя сервера: {name}":
         "✅ Server name: {name}",
+    "🖥 <b>Другие серверы</b>":
+        "🖥 <b>Other servers</b>",
+    "Сменить: <code>/name {name} новое-имя</code>. Команды по-прежнему принимают и старое имя, история и настройки сервера сохраняются.":
+        "To change: <code>/name {name} new-name</code>. Commands still accept the old name; the server's history and settings are kept.",
+    "↩️ {name}: как в config.yaml":
+        "↩️ {name}: as in config.yaml",
+    "Имя {name} уже занято другим сервером.":
+        "The name {name} is already used by another server.",
+    "✅ Имя сервера {old}: {name}":
+        "✅ Server {old} name: {name}",
     "Имя как в config.yaml: {name}":
         "Name as in config.yaml: {name}",
     'это установка обновлений пакетов, её нельзя прерывать':

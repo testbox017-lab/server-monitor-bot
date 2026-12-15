@@ -334,7 +334,7 @@ def status_text(cfg: dict, data_dir: Path, now: float | None = None, watched_fn=
         data = remote.last_data(srv["name"])
         if not data.get("backups") and data.get("offsite") is None:
             continue
-        lines.append(f"\n🖥 <b>{html.escape(srv['name'])}</b>")
+        lines.append(f"\n🖥 <b>{html.escape(remote.label(srv['name'], cfg))}</b>")
         lines.append(offsite_text(cfg, now, lambda d=data: d.get("offsite")))
         for st in data.get("backups") or []:
             lines.append(describe(html.escape(str(st.get("path"))), st))

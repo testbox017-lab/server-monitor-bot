@@ -12,6 +12,7 @@ from telegram.constants import ParseMode
 from telegram.ext import (Application, ContextTypes)
 
 import actions
+import autoupd
 import backups
 import billing
 import checks
@@ -19,8 +20,10 @@ import history
 import hzwatch
 import images
 import incidents
+import remote
 import report
 import security
+import silence
 import statusfeed
 import stock
 import watchdog
@@ -232,6 +235,9 @@ def weekly_extra() -> list[str]:
     except Exception:
         log.exception("Недельный отчёт: оплата")
     lines += stock.week_lines(CFG, STATE.stock)
+    uu = [autoupd.week_line(s, st, time.time(), checks.tz(CFG)) for s, st in STATE.autoupd_last.items()]
+    if any(uu):
+        lines += [_('🩹 Автообновления:')] + ["  " + x for x in uu if x]
     return lines
 
 
@@ -338,6 +344,102 @@ async def hetzner_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await broadcast(ctx.bot, html.escape(text), silent=quiet)
 
 
+def autoupd_collect() -> list[tuple[str, dict | None]]:
+    """[(сервер, uu-status или None)]: свой — помощник, другие — последний ответ агента v13."""
+    out = []
+    ok, text = ACT._helper("uu-status", timeout=60)
+    out.append((host(), autoupd.parse(text) if ok else None))
+    for srv in remote.servers(CFG):
+        uu = remote.last_data(srv["name"]).get("uu")
+        out.append((srv["name"], uu if isinstance(uu, dict) else None))
+    return out
+
+
+async def autoupd_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в час: автообновления на всех серверах выключены, давно не запускались или упали."""
+    try:
+        results = await asyncio.to_thread(autoupd_collect)
+    except Exception:
+        log.exception("Не удалось узнать состояние автообновлений")
+        return
+    now = time.time()
+    msgs = []
+    for server, st in results:
+        STATE.autoupd, new = autoupd.step(CFG, STATE.autoupd, server, st, now, checks.tz(CFG))
+        if st is not None:
+            STATE.autoupd_last[server] = st
+        msgs += new
+    await asyncio.to_thread(STATE.save)
+    silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+    for text in msgs:
+        try:
+            await asyncio.to_thread(INC.event, "autoupd", text.split("\n", 1)[-1], now)
+        except Exception:
+            log.exception("Журнал инцидентов: автообновления")
+        await broadcast(ctx.bot, text, silent=silent)
+
+
+def silence_collect() -> list[tuple[str, str, str, float, float | None]]:
+    """[(подпись сервера, ключ, имя, часов, время последней строки или None)] по silence_alerts."""
+    out = []
+    own_states = None
+    for server, name, hours in silence.entries(CFG):
+        key = f"{server}:{name}"
+        last = None
+        if not server:
+            if own_states is None:
+                own_states = checks.container_states() or {}
+            if name in own_states:
+                if own_states[name] == "running":
+                    ok, text = ACT._helper("last-log", name, timeout=60)
+                    last = silence.parse_ts(text) if ok else None
+            elif checks.service_state(name) == "running":
+                last = silence.journal_last(name)
+            out.append((host(), key, name, hours, last))
+            continue
+        srv = remote.server(server, CFG)
+        if not srv:
+            continue
+        data = remote.last_data(server)
+        ctrs = data.get("containers") or {}
+        if name in ctrs:
+            kind = "ctr"
+            running = (ctrs[name] or {}).get("state") == "running"
+        else:
+            kind = "svc"
+            running = (data.get("services") or {}).get(name, "running") == "running"
+        if running and int(data.get("v") or 0) >= 13:
+            ok, text = remote.run_agent(srv, ["lastlog", kind, name], timeout=60, cfg=CFG)
+            last = silence.parse_ts(text) if ok else None
+        out.append((server, key, name, hours, last))
+    return out
+
+
+async def silence_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """«Бот замолчал»: работающий контейнер или служба из silence_alerts давно ничего не пишут в лог."""
+    try:
+        rows = await asyncio.to_thread(silence_collect)
+    except Exception:
+        log.exception("Не удалось проверить, пишут ли боты в лог")
+        return
+    now = time.time()
+    msgs = []
+    for label, key, name, hours, last in rows:
+        STATE.silence, text = silence.step(STATE.silence, label, key, name, hours, last, now, checks.tz(CFG))
+        if text:
+            msgs.append(text)
+    if msgs:
+        await asyncio.to_thread(STATE.save)
+    silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
+    for text in msgs:
+        if "🔇" in text:
+            try:
+                await asyncio.to_thread(INC.event, "silence", text.split("\n", 1)[-1], now)
+            except Exception:
+                log.exception("Журнал инцидентов: бот замолчал")
+        await broadcast(ctx.bot, text, silent=silent)
+
+
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
     await broadcast(ctx.bot, text, status_kb())
@@ -346,7 +448,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 def reschedule(app: Application) -> None:
     jq = app.job_queue
     for name in ("monitor", "watchdog", "summary", "backup", "verify", "weekly", "report", "report_daily", "monthly", "billing", "status_feeds",
-                 "images", "stock", "hetzner"):
+                 "images", "stock", "hetzner", "autoupd", "silence"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -363,6 +465,10 @@ def reschedule(app: Application) -> None:
         jq.run_repeating(status_feed_job, interval=every, first=60, name="status_feeds")
     if hzwatch.enabled(CFG):  # сервер Hetzner выключен, трафик тарифа на исходе
         jq.run_repeating(hetzner_job, interval=hzwatch.interval_min(CFG) * 60, first=120, name="hetzner")
+    if autoupd.enabled(CFG):  # автообновления Ubuntu на всех серверах
+        jq.run_repeating(autoupd_job, interval=3600, first=600, name="autoupd")
+    if silence.entries(CFG):  # «бот замолчал»
+        jq.run_repeating(silence_job, interval=silence.check_min(CFG) * 60, first=300, name="silence")
     if stock.watch_list(CFG):  # наличие тарифов у хостингов
         jq.run_repeating(stock_job, interval=stock.interval_min(CFG) * 60, first=90, name="stock")
     if CFG.get("daily_summary"):

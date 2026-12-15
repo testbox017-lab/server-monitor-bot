@@ -23,7 +23,7 @@ The **Settings** menu (saved to `settings.json`, previous version in `settings.j
 
 **🐳 Docker** in settings: watch all containers automatically, alert on errors in container logs.
 
-Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/billing`, `/stock`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/speed`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
+Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/report`, `/billing`, `/stock`, `/settings`, `/logs name [lines]`, `/chart 1h|24h|7d`, `/probe address`, `/backup`, `/net`, `/speed`, `/clean`, `/updates`, `/ban IP`, `/mute 2h`, `/unmute`, `/maint 45m`, `/actions`, `/lang`.
 
 ## Language
 
@@ -218,7 +218,9 @@ Note: Docker bypasses ufw for published container ports (`-p 8080:80`). Close th
 
 ## Actions from Telegram
 
-`/actions`: restart a container or service, stop a process, free disk space (unused Docker images, build cache, journal down to 200 MB, apt cache), reboot the server. Every action needs a confirmation (a reboot needs two) and is written to `actions.log`.
+`/actions`: restart a container or service, stop a process, clean up junk, reboot the server. Every action needs a confirmation (a reboot needs two) and is written to `actions.log`.
+
+"🧹 Cleanup" in any server card or `/clean [server]` first shows what can be removed and how much space it frees, by category: untagged Docker images and build cache, systemd journal above 200 MB, apt cache, rotated logs and crash reports older than 7 days, old `NAME.bak-label` copies in system folders (the two newest of each name are kept, only copies older than 3 days go) and unneeded packages/old kernels (`apt autoremove`, unchecked by default). Untick what you want to keep, confirm, and the bot reports what was freed. Bot and database backups, containers, volumes and current logs are never touched. The helper (`clean-scan`, `clean`, run in its own systemd unit) cleans the main server, agent v14 the others.
 
 Everything that needs root goes through the helper `deploy/monitor-bot-action`, which validates its arguments: services only from `/etc/monitor-bot/allowed-services`; no kernel, system or apt/dpkg processes; Docker limited to reading state and logs and restarting a container. The bot's user **must not be in the `docker` group**, since that group is equivalent to root.
 

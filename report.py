@@ -306,6 +306,13 @@ def parse_date(text: str, today: date) -> date | None:
     return d.replace(year=d.year - 1) if d > today else d
 
 
+def month_bounds(today: date, tzinfo) -> tuple[float, float]:
+    """(начало этого месяца, начало прошлого) в часовом поясе бота."""
+    first = date(today.year, today.month, 1)
+    prev = date(first.year - (first.month == 1), (first.month - 2) % 12 + 1, 1)
+    return day_bounds(first, tzinfo)[0], day_bounds(prev, tzinfo)[0]
+
+
 def bounds(kind: str, cfg: dict, now: float, day: date | None = None) -> tuple[float, float, str]:
     """(начало, конец, заголовок). kind: d, w, m или date (тогда day)."""
     import checks
@@ -313,6 +320,9 @@ def bounds(kind: str, cfg: dict, now: float, day: date | None = None) -> tuple[f
     if kind == "date" and day is not None:
         since, until = day_bounds(day, tzinfo)
         return since, min(until, now), _('📋 <b>Отчёт за {d}</b>', d=day.strftime("%d.%m.%Y"))
+    if kind == "pm":  # прошлый календарный месяц — для отчёта 1-го числа
+        first, prev = month_bounds(datetime.fromtimestamp(now, tzinfo).date(), tzinfo)
+        return prev, min(first, now), _('📋 <b>Отчёт за месяц {m}</b>', m=datetime.fromtimestamp(prev, tzinfo).strftime("%m.%Y"))
     return now - PERIODS[kind], now, _(PERIOD_TITLES[kind])
 
 

@@ -32,7 +32,8 @@ REPORT_ARGS = {"d": "d", "day": "d", "24h": "d", "w": "w", "week": "w", "7d": "w
 def report_kb() -> InlineKeyboardMarkup:
     return kb([Btn(_('За сутки'), callback_data="rep:d"), Btn(_('За неделю'), callback_data="rep:w"),
                Btn(_('За месяц'), callback_data="rep:m")],
-              [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday")],
+              [Btn(_('📅 На дату…'), callback_data="rep:cal"), Btn(_('Вчера'), callback_data="rep:yday"),
+               Btn(_('Прошлый месяц'), callback_data="rep:pm")],
               [Btn(report_sched_btn(), callback_data="rep:sched")],
               [Btn(_('{onoff} Графики в отчёте', onoff=onoff(CFG.get("report_charts", True))),
                    callback_data="rep:charts")],
@@ -101,6 +102,30 @@ async def report_daily_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await send_report(ctx.bot, chat_id, "d", silent=silent)
         except Exception:
             log.exception("Не удалось отправить ежедневный отчёт в %s", chat_id)
+
+
+async def send_monthly(bot, chat_ids: list[int], silent: bool = False) -> None:
+    """Отчёт за прошлый календарный месяц по всем серверам и оплата в месяц с итогом в одной валюте."""
+    try:
+        money_lines = await asyncio.to_thread(BILL.month_lines, CFG, today_local())
+    except Exception:  # оплата не главное: отчёт уходит и без неё
+        log.exception("Отчёт за месяц: оплата")
+        money_lines = []
+    for chat_id in chat_ids:
+        try:
+            await send_report(bot, chat_id, "pm", silent=silent)
+            if money_lines:
+                await bot.send_message(chat_id, "\n".join(money_lines), parse_mode=ParseMode.HTML,
+                                       disable_notification=silent, reply_markup=billing_kb())
+        except Exception:
+            log.exception("Не удалось отправить отчёт за месяц в %s", chat_id)
+
+
+async def monthly_report_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Каждый день в monthly_report, но работает только 1-го числа."""
+    if today_local().day != 1:
+        return
+    await send_monthly(ctx.bot, CFG["allowed_chats"], silent=checks.in_quiet_hours(CFG, time.time()))
 
 
 async def take_time_input(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: str) -> bool:
@@ -210,6 +235,9 @@ async def cmd_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             return
         await send(update, set_report_time(value, getattr(ctx, "application", None)), report_kb())
         return
+    if arg in ("pm", "lastmonth", "prev"):  # прошлый календарный месяц с оплатой
+        await send_monthly(ctx.bot, [update.effective_chat.id])
+        return
     if arg in REPORT_ARGS:
         await send_report(ctx.bot, update.effective_chat.id, REPORT_ARGS[arg])
         return
@@ -258,6 +286,10 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
         set_report_time(value, ctx.application)
         await edit(update, *report_sched_view())
         return _('Сохранено')
+    if sub == "pm":  # прошлый календарный месяц с оплатой — как 1-го числа
+        await q.answer(_('Собираю отчёт…'))
+        await send_monthly(ctx.bot, [update.effective_chat.id])
+        return None
     if sub in ("d", "w", "m", "yday", "day"):
         day = None
         if sub == "yday":

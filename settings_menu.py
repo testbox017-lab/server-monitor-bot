@@ -188,12 +188,17 @@ def summary_view() -> tuple[str, InlineKeyboardMarkup]:
     wk = CFG.get("weekly_report")
     wbtns = [Btn(("• " if wk == t else "") + (t or _('Выкл')), callback_data=f"wk:time:{t or 'off'}")
              for t in (None, "09:00", "20:00")]
+    mo = CFG.get("monthly_report")
+    mbtns = [Btn(("• " if mo == t else "") + (t or _('Выкл')), callback_data=f"mo:time:{t or 'off'}")
+             for t in (None, "09:00", "20:00")]
     return (_('📋 <b>Сводки</b>\n'
               'Ежедневная: состояние сервера и алерты за сутки.\n'
               'Недельная (по понедельникам): инциденты и простой, доступность сайтов, нагрузка, события, бэкапы и '
-              'график за 7 дней.'),
+              'график за 7 дней.') + "\n" + _('Месячная (1-го числа): отчёт о серверах за прошлый месяц и оплата '
+                                              'всех серверов в месяц с итогом в одной валюте.'),
             kb([Btn(_('Каждый день:'), callback_data="noop")], btns, [Btn(_('По понедельникам:'), callback_data="noop")],
                wbtns, [Btn(_('📅 Прислать недельный отчёт сейчас'), callback_data="wk:now")],
+               [Btn(_('1-го числа:'), callback_data="noop")], mbtns,
                [Btn(report_sched_btn(), callback_data="rep:sched")], [back()]))
 
 

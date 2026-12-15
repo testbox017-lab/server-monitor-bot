@@ -31,6 +31,14 @@ import smart  # noqa: E402
 from settings import Settings  # noqa: E402
 from types import SimpleNamespace as NS  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
+import billing as _billing  # noqa: E402
+
+
+def _no_network():
+    raise OSError("в тестах сети нет")
+
+
+_billing.RATES_FETCH = _no_network  # курсы ЕЦБ для итога «💰 Оплаты»: тесты в сеть не ходят
 
 T0 = 1_800_000_000
 backups.OFFSITE_STATUS = TMP / "no-offsite-status.json"  # тесты не читают настоящий файл сервера
@@ -5740,6 +5748,66 @@ class Improvements1212Test(unittest.TestCase):
         with mock.patch.object(b.report_menu, "actions_week_text", return_value="📜 журнал"):
             q, upd = press("rep:acts")
         self.assertEqual(upd.effective_message.reply_text.await_args.args[0], "📜 журнал")
+
+    def test_monthly_report_only_on_first(self):
+        b = self.bot
+        rm = b.report_menu
+        ctx = mock.MagicMock()
+        with mock.patch.object(rm, "send_monthly", new=mock.AsyncMock()) as sm, \
+             mock.patch.object(rm, "today_local", return_value=dt.date(2027, 1, 2)):
+            asyncio.run(rm.monthly_report_job(ctx))
+        sm.assert_not_called()
+        with mock.patch.object(rm, "send_monthly", new=mock.AsyncMock()) as sm, \
+             mock.patch.object(rm, "today_local", return_value=dt.date(2027, 1, 1)):
+            asyncio.run(rm.monthly_report_job(ctx))
+        sm.assert_awaited_once()
+        bot = mock.MagicMock()
+        bot.send_message = mock.AsyncMock()
+        with mock.patch.object(rm, "send_report", new=mock.AsyncMock()) as sr, \
+             mock.patch.object(rm.BILL, "month_lines", return_value=["💰 x", "🧾 Итого"]):
+            asyncio.run(rm.send_monthly(bot, [42]))
+        self.assertEqual(sr.await_args.args[2], "pm")
+        self.assertEqual(bot.send_message.await_args.args[1], "💰 x\n🧾 Итого")
+        with mock.patch.object(rm, "send_report", new=mock.AsyncMock()) as sr, \
+             mock.patch.object(rm.BILL, "month_lines", side_effect=RuntimeError("x")):
+            bot.send_message.reset_mock()
+            asyncio.run(rm.send_monthly(bot, [42]))  # сбой оплаты — отчёт всё равно уходит
+        sr.assert_awaited_once()
+        bot.send_message.assert_not_called()
+        datas = [x.callback_data for r in rm.report_kb().inline_keyboard for x in r]
+        self.assertIn("rep:pm", datas)
+        datas = [x.callback_data for r in b.settings_menu.summary_view()[1].inline_keyboard for x in r]
+        self.assertIn("mo:time:off", datas)
+
+    def test_hetzner_job_extra(self):
+        b = self.bot
+        j = b.jobs
+        ctx = mock.MagicMock()
+        srv = {"id": 1, "name": "cx33", "status": "running", "protection": {"delete": False}}
+        extra = {"images": [], "actions": {"1": [{"id": 9, "command": "rebuild", "status": "success",
+                                                   "started": "2026-12-15T10:00:00+00:00"}]}}
+        saved = dict(j.STATE.hetzner_watch or {})
+        j.STATE.hetzner_watch = {"last_action": 5}
+        try:
+            with mock.patch.dict(j.CFG, {"billing": {"hetzner_token": "t"}}), \
+                 mock.patch.object(j.hzwatch, "fetch", return_value=[srv]), \
+                 mock.patch.object(j.hzwatch, "fetch_extra", return_value=extra), \
+                 mock.patch.object(j, "broadcast", new=mock.AsyncMock()) as bc, \
+                 mock.patch.object(j.INC, "event"), mock.patch.object(j.STATE, "save"):
+                asyncio.run(j.hetzner_job(ctx))
+            texts = [c.args[1] for c in bc.await_args_list]
+            self.assertTrue(any(t.startswith("🔓 Hetzner: у сервера cx33") for t in texts))
+            self.assertTrue(any("переустановка системы" in t for t in texts))
+            self.assertEqual(j.STATE.hetzner_watch["last_action"], 9)
+            with mock.patch.dict(j.CFG, {"billing": {"hetzner_token": "t"}}), \
+                 mock.patch.object(j.hzwatch, "fetch", return_value=[srv]), \
+                 mock.patch.object(j.hzwatch, "fetch_extra", side_effect=j.billing.ApiError("нет связи")), \
+                 mock.patch.object(j, "broadcast", new=mock.AsyncMock()) as bc, \
+                 mock.patch.object(j.STATE, "save"):
+                asyncio.run(j.hetzner_job(ctx))  # сбой снимков/действий не роняет задачу
+            bc.assert_not_called()
+        finally:
+            j.STATE.hetzner_watch = saved
 
     def test_helper_sql_dump(self):
         import gzip as gz

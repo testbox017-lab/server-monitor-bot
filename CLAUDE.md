@@ -97,7 +97,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `incidents.py` | Журнал инцидентов (180 дней) и недельный отчёт |
 | `report.py` | Отчёт о состоянии серверов (сутки/неделя/месяц/дата): снимки состояния раз в час (`snap`), дневные итоги метрик (`daily`), текст по серверам, календарь |
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
-| `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%; задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
+| `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%, выключенная защита от удаления, снимки старше 30 дн., действия с сервером в панели/API (`extra_step`); задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
 | `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
@@ -124,7 +124,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 435 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 448 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -374,6 +374,18 @@ python -m unittest discover tests      # сейчас 435 тестов, ~2 ми�
   «📦 Тарифы» (`stock.week_lines`). «📜 Журнал действий за неделю» в меню отчёта (`rep:acts`, `views.actions_week_text`,
   `Actions.since`). Помощник: `backup-verify` у дампов pg_dump (`.sql`, `.sql.gz`) проверяет строку конца дампа и
   что есть таблицы (`sql_dump_check`). **Помощник ставится вручную.**
+
+- 2026-12-15 — план развития (`https://claude.ai/artifact/2FunaAaysowG2fAq2y5q1X`), шаг 1. «💰 Оплата»: строка
+  «🧾 Итого за все серверы» — в месяц и в год в одной валюте (`billing.currency`, EUR) по курсу ЕЦБ
+  (`billing.ecb_rates`, кэш 12 ч, свой курс `billing.rates`; без курса — суммы в разных валютах через «+»),
+  снимки Hetzner (`images?type=snapshot`, цена `pricing.image`). У `ovh_items`/`manual_items` поля `monthly_value`,
+  `cur`. Отчёт за прошлый календарный месяц (`report.bounds("pm")`, `month_bounds`) 1-го числа в `monthly_report`
+  (по умолчанию 09:00, задача `monthly` каждый день, работает 1-го; кнопки в «📋 Сводках» `mo:time:…`, «Прошлый месяц»
+  `rep:pm`, `/report pm`) + сообщение `Billing.month_lines`. Hetzner API (`hzwatch.fetch_extra`/`extra_step`, тот же
+  токен Read): 🔓 защита от удаления выключена (`protect:ID`, один раз), 📸 снимок старше `hetzner_snapshot_days` (30,
+  `snap:ID`), ☁️ новые действия `servers/{id}/actions` (первый опрос молча, `last_action`; rebuild/rescue/сброс пароля/
+  ISO/защита/консоль — критично, громко и ночью). Тесты курсов: `billing.RATES_FETCH` — заглушка без сети.
+  Платные бэкапы Hetzner у CX33 выключены — их свежесть не проверяем. Помощник и агент не менялись.
 
 ## Что осталось
 

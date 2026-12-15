@@ -429,6 +429,11 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 reschedule(ctx.application)
                 note = _('Сохранено')
                 await edit(update, *summary_view())
+        elif cmd == "mo":
+            S.set("monthly_report", None if parts[2] == "off" else ":".join(parts[2:]))
+            reschedule(ctx.application)
+            note = _('Сохранено')
+            await edit(update, *summary_view())
         if cmd in ("th", "thd", "int", "tg", "quiet", "remind", "summary", "dk", "sec", "secthr", "abthr", "abh", "sm", "smd",
                    "bk") and note is None:
             note = _('Сохранено')

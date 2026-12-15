@@ -1915,6 +1915,76 @@ UK = {
         "Помилки автоматичних дій:",
     "Последние {n} из Telegram:":
         "Останні {n} з Telegram:",
+    "📸 Снимки Hetzner: {n} шт., {size} ≈ {m} в месяц":
+        "📸 Знімки Hetzner: {n} шт., {size} ≈ {m} на місяць",
+    "🧾 Итого за все серверы: ≈ {m} в месяц, ≈ {y} в год":
+        "🧾 Разом за всі сервери: ≈ {m} на місяць, ≈ {y} на рік",
+    "💰 <b>Оплата серверов в месяц</b>":
+        "💰 <b>Оплата серверів на місяць</b>",
+    "(курс ЕЦБ на {d})":
+        "(курс ЄЦБ на {d})",
+    "(курс из config.yaml)":
+        "(курс з config.yaml)",
+    "снимки ({n} шт.)":
+        "знімки ({n} шт.)",
+    "перезагрузка":
+        "перезавантаження",
+    "жёсткий сброс (reset)":
+        "жорстке скидання (reset)",
+    "выключение":
+        "вимкнення",
+    "выключение питания":
+        "вимкнення живлення",
+    "включение":
+        "увімкнення",
+    "переустановка системы (rebuild)":
+        "перевстановлення системи (rebuild)",
+    "смена тарифа":
+        "зміна тарифу",
+    "сброс пароля root":
+        "скидання пароля root",
+    "включён режим rescue":
+        "увімкнено режим rescue",
+    "выключен режим rescue":
+        "вимкнено режим rescue",
+    "снимок сервера":
+        "знімок сервера",
+    "подключён ISO-образ":
+        "підключено ISO-образ",
+    "отключён ISO-образ":
+        "відключено ISO-образ",
+    "изменена защита от удаления":
+        "змінено захист від видалення",
+    "включены бэкапы Hetzner":
+        "увімкнено бекапи Hetzner",
+    "выключены бэкапы Hetzner":
+        "вимкнено бекапи Hetzner",
+    "изменена обратная DNS-запись":
+        "змінено зворотний DNS-запис",
+    "открыта консоль в браузере":
+        "відкрито консоль у браузері",
+    "☁️ Hetzner: {name} — {what} ({when}). Если это были не вы — смените пароль и токены Hetzner":
+        "☁️ Hetzner: {name} — {what} ({when}). Якщо це були не ви — змініть пароль і токени Hetzner",
+    " · завершилось ошибкой":
+        " · завершилося помилкою",
+    "📸 Hetzner: снимку «{desc}» уже {n} дн. ({size}). Снимки платные: если он не нужен, удалите в Cloud Console → Snapshots":
+        "📸 Hetzner: знімку «{desc}» вже {n} дн. ({size}). Знімки платні: якщо він не потрібен, видаліть у Cloud Console → Snapshots",
+    "🔓 Hetzner: у сервера {name} выключена защита от удаления и переустановки. Включить: Cloud Console → сервер → Protection":
+        "🔓 Hetzner: у сервера {name} вимкнено захист від видалення та перевстановлення. Увімкнути: Cloud Console → сервер → Protection",
+    "защита сервера Hetzner":
+        "захист сервера Hetzner",
+    "снимки Hetzner":
+        "знімки Hetzner",
+    "действия с сервером Hetzner":
+        "дії з сервером Hetzner",
+    "📋 <b>Отчёт за месяц {m}</b>":
+        "📋 <b>Звіт за місяць {m}</b>",
+    "Прошлый месяц":
+        "Минулий місяць",
+    "Месячная (1-го числа): отчёт о серверах за прошлый месяц и оплата всех серверов в месяц с итогом в одной валюте.":
+        "Місячна (1-го числа): звіт про сервери за минулий місяць і оплата всіх серверів на місяць з підсумком в одній валюті.",
+    "1-го числа:":
+        "1-го числа:",
 }
 
 EN = {
@@ -3829,4 +3899,74 @@ EN = {
         "Automatic action errors:",
     "Последние {n} из Telegram:":
         "Last {n} from Telegram:",
+    "📸 Снимки Hetzner: {n} шт., {size} ≈ {m} в месяц":
+        "📸 Hetzner snapshots: {n}, {size} ≈ {m} per month",
+    "🧾 Итого за все серверы: ≈ {m} в месяц, ≈ {y} в год":
+        "🧾 Total for all servers: ≈ {m} per month, ≈ {y} per year",
+    "💰 <b>Оплата серверов в месяц</b>":
+        "💰 <b>Server costs per month</b>",
+    "(курс ЕЦБ на {d})":
+        "(ECB rate of {d})",
+    "(курс из config.yaml)":
+        "(rate from config.yaml)",
+    "снимки ({n} шт.)":
+        "snapshots ({n})",
+    "перезагрузка":
+        "reboot",
+    "жёсткий сброс (reset)":
+        "hard reset",
+    "выключение":
+        "shutdown",
+    "выключение питания":
+        "power off",
+    "включение":
+        "power on",
+    "переустановка системы (rebuild)":
+        "system reinstall (rebuild)",
+    "смена тарифа":
+        "plan change",
+    "сброс пароля root":
+        "root password reset",
+    "включён режим rescue":
+        "rescue mode enabled",
+    "выключен режим rescue":
+        "rescue mode disabled",
+    "снимок сервера":
+        "server snapshot",
+    "подключён ISO-образ":
+        "ISO image attached",
+    "отключён ISO-образ":
+        "ISO image detached",
+    "изменена защита от удаления":
+        "delete protection changed",
+    "включены бэкапы Hetzner":
+        "Hetzner backups enabled",
+    "выключены бэкапы Hetzner":
+        "Hetzner backups disabled",
+    "изменена обратная DNS-запись":
+        "reverse DNS record changed",
+    "открыта консоль в браузере":
+        "web console opened",
+    "☁️ Hetzner: {name} — {what} ({when}). Если это были не вы — смените пароль и токены Hetzner":
+        "☁️ Hetzner: {name} — {what} ({when}). If this was not you, change your Hetzner password and tokens",
+    " · завершилось ошибкой":
+        " · failed",
+    "📸 Hetzner: снимку «{desc}» уже {n} дн. ({size}). Снимки платные: если он не нужен, удалите в Cloud Console → Snapshots":
+        "📸 Hetzner: snapshot «{desc}» is {n} days old ({size}). Snapshots are paid: if you don't need it, delete it in Cloud Console → Snapshots",
+    "🔓 Hetzner: у сервера {name} выключена защита от удаления и переустановки. Включить: Cloud Console → сервер → Protection":
+        "🔓 Hetzner: delete and rebuild protection is off for server {name}. Turn it on: Cloud Console → server → Protection",
+    "защита сервера Hetzner":
+        "Hetzner server protection",
+    "снимки Hetzner":
+        "Hetzner snapshots",
+    "действия с сервером Hetzner":
+        "Hetzner server actions",
+    "📋 <b>Отчёт за месяц {m}</b>":
+        "📋 <b>Report for {m}</b>",
+    "Прошлый месяц":
+        "Last month",
+    "Месячная (1-го числа): отчёт о серверах за прошлый месяц и оплата всех серверов в месяц с итогом в одной валюте.":
+        "Monthly (on the 1st): server report for last month and monthly costs of all servers with a total in one currency.",
+    "1-го числа:":
+        "On the 1st:",
 }

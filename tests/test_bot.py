@@ -5779,6 +5779,20 @@ class Improvements1212Test(unittest.TestCase):
         datas = [x.callback_data for r in b.settings_menu.summary_view()[1].inline_keyboard for x in r]
         self.assertIn("mo:time:off", datas)
 
+    def test_billing_currency_button(self):
+        b = self.bot
+        rm = b.report_menu
+        press = BotButtonsTest.press.__get__(self)
+        b.S.set("billing_currency", None)
+        try:
+            self.assertIn("bill:cur", [x.callback_data for r in rm.billing_kb().inline_keyboard for x in r])
+            with mock.patch.object(rm, "billing_text", new=mock.AsyncMock(return_value="💰")):
+                press("bill:cur")
+            self.assertEqual(b.CFG.get("billing_currency"), "USD")
+            self.assertIn("💱 Итог в USD", [x.text for r in rm.billing_kb().inline_keyboard for x in r])
+        finally:
+            b.S.set("billing_currency", None)
+
     def test_hetzner_job_extra(self):
         b = self.bot
         j = b.jobs

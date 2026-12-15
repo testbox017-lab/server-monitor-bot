@@ -24,7 +24,7 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
             "offsite_max_age_h", "verify_backups", "weekly_report", "monthly_report", "daily_report", "report_charts", "lang", "server_name",
-            "stock_watch", "stock_ovh_subsidiary", "stock_loud_night")
+            "stock_watch", "stock_ovh_subsidiary", "stock_loud_night", "billing_currency")
 
 DEFAULTS = {
     "check_interval_sec": 60,
@@ -98,6 +98,7 @@ DEFAULTS = {
     "stock_watch": [],              # наличие тарифов: [{"p": "hetzner"|"ovh", "plan": "cx33", "loc": "fsn1"|"*"}]
     "stock_interval_min": 5,        # как часто проверять наличие, мин (не чаще раза в 5 мин)
     "stock_ovh_subsidiary": None,   # страна каталога OVH (FR, GB, PL, CA…); по умолчанию по billing.ovh.endpoint
+    "billing_currency": None,       # валюта итога «💰 Оплаты» (кнопка «💱»); None — billing.currency или EUR
     "stock_loud_night": False,      # 🟢/🔴 о тарифах со звуком и в тихие часы (кнопка в «📦 Тарифах»)
     # Действия из Telegram (только config.yaml, кнопками не меняются)
     "actions_enabled": True,

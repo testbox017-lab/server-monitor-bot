@@ -124,7 +124,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 448 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 450 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -385,7 +385,8 @@ python -m unittest discover tests      # сейчас 448 тестов, ~2 ми�
   токен Read): 🔓 защита от удаления выключена (`protect:ID`, один раз), 📸 снимок старше `hetzner_snapshot_days` (30,
   `snap:ID`), ☁️ новые действия `servers/{id}/actions` (первый опрос молча, `last_action`; rebuild/rescue/сброс пароля/
   ISO/защита/консоль — критично, громко и ночью). Тесты курсов: `billing.RATES_FETCH` — заглушка без сети.
-  Платные бэкапы Hetzner у CX33 выключены — их свежесть не проверяем. Помощник и агент не менялись.
+  Валюту итога переключает кнопка «💱 Итог в …» (`bill:cur`, настройка `billing_currency`, EUR → USD → GBP);
+  пользователь выбрал USD. Платные бэкапы Hetzner у CX33 выключены — их свежесть не проверяем. Помощник и агент не менялись.
 
 ## Что осталось
 

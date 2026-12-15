@@ -325,7 +325,8 @@ async def cmd_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 # ---------- Оплата серверов ----------
 
 def billing_kb() -> InlineKeyboardMarkup:
-    return kb([Btn(_('🔄 Обновить'), callback_data="bill:r"), Btn(_('🔑 Как подключить'), callback_data="bill:setup")])
+    return kb([Btn(_('🔄 Обновить'), callback_data="bill:r"), Btn(_('🔑 Как подключить'), callback_data="bill:setup")],
+              [Btn(_('💱 Итог в {cur}', cur=billing.target_currency(CFG)), callback_data="bill:cur")])
 
 
 async def billing_text(force: bool = False) -> str:
@@ -360,6 +361,9 @@ async def handle_billing(update: Update, parts: list[str]) -> None:
         await send(update, billing.setup_text(CFG), billing_kb())
     elif sub == "new":
         await send(update, await billing_text(), billing_kb())
+    elif sub == "cur":  # валюта итога по кругу EUR → USD → GBP
+        S.set("billing_currency", billing.next_currency(CFG))
+        await edit(update, await billing_text(force=True), billing_kb())
     else:
         await edit(update, await billing_text(force=sub == "r"), billing_kb())
 

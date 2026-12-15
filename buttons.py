@@ -33,7 +33,7 @@ from settings_menu import (
     LATEST, add_view, backup_view, check_updates, docker_view, interval_view, lang_view, name_view, pkg_view,
     probe_id, probes_view, quiet_view, remind_view, run_probes_now, security_view, send_backups, send_file,
     set_language, set_server_title, settings_kb, WAIT_NAME, ask_name, take_name_input, smart_view, summary_view, thresholds_view, update_view, watch_view)
-from remote_menu import handle_remote, rask, rback, send_speed
+from remote_menu import handle_clean, handle_remote, rask, rback, send_clean, send_speed
 from report_menu import (
     WAIT_TIME, cmd_billing, cmd_news, cmd_stock, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
     take_time_input)
@@ -94,6 +94,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await send_speed(update, name, idx)
         elif cmd == "rs":
             note = await handle_remote(update, parts)
+        elif cmd == "cl":
+            note = await handle_clean(update, parts)
         elif cmd == "bill":
             await handle_billing(update, parts)
         elif cmd == "stk":
@@ -503,16 +505,7 @@ async def handle_act(update: Update, parts: list[str]) -> None:
                              '<code>{escape2}</code>',
                              escape=html.escape(name), pid=pid, escape2=html.escape(cmdline)), confirm_kb(token))
     elif sub == "clean":
-        est = await asyncio.to_thread(ACT.cleanup_estimate)
-        token = ACT.ask("clean", "", chat_id)
-        await send(update, _('🧹 <b>Очистить место?</b>\n'
-                             'Удалятся неиспользуемые Docker-образы и кэш сборки, журнал systemd сократится до 200 '
-                             'МБ, очистится кэш apt. Контейнеры и их данные не трогаются.\n'
-                             '\n'
-                             'Сколько можно освободить:\n'
-                             '<pre>{escape}</pre>',
-                             escape=html.escape(est)),
-                   confirm_kb(token))
+        await send_clean(update, "")
     elif sub == "ban":
         await ask_ban(update, ":".join(parts[2:]))
     elif sub == "unban":

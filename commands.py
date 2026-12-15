@@ -19,7 +19,7 @@ from views import (
     actions_entry, actions_menu, actions_on, alerts_kb, alerts_text, banned_ips, is_service_log, log_names,
     logs_btn, logs_kb, main_kb, procs_kb, send_chart, servers_view, services_kb, split_server, status_kb)
 from settings_menu import PROBES_HELP, pkg_view, probes_view, run_probes_now
-from remote_menu import rcard_kb, rlogs_command, rmenu, rprocs_kb, rsvcs_kb, rupd_view, send_speed
+from remote_menu import clean_choice, rcard_kb, rlogs_command, rmenu, rprocs_kb, rsvcs_kb, rupd_view, send_clean, send_speed
 
 # ---------- Команды и кнопки клавиатуры ----------
 
@@ -152,6 +152,20 @@ async def cmd_updates(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await send(update, *(await asyncio.to_thread(rupd_view, name)))
     else:
         await send(update, *(await asyncio.to_thread(pkg_view)))
+
+
+async def cmd_clean(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/clean [сервер] — очистка от мусора: что и сколько можно убрать, выбор и подтверждение."""
+    if not allowed(update):
+        return
+    if not actions_on():
+        await send(update, _('Действия выключены в config.yaml'))
+        return
+    name, _rest = split_server(ctx.args)
+    if name is None and remote.servers(CFG):
+        await send(update, *clean_choice())
+    else:
+        await send_clean(update, name or "")
 
 
 async def cmd_speed(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:

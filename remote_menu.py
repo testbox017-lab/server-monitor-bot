@@ -12,6 +12,7 @@ import pkgupdates
 import remote
 import security
 import speedtest
+import cleanup
 from i18n import _
 from tgcore import ACT, CFG, STATE, edit, host, kb, local_dt, rows_of, send
 from views import act_btn, actions_on, all_servers_btn, confirm_kb, make_chart, rbtn, rchart_kb
@@ -22,7 +23,8 @@ def rcard_kb(name: str) -> InlineKeyboardMarkup:
               [Btn(_('🔝 Процессы'), callback_data=f"{p}:procs:cpu:10"),
                Btn(_('⚙️ Службы и логи'), callback_data=f"{p}:svcs")],
               [Btn(_('🌐 Сеть и диск'), callback_data=f"{p}:net"), Btn(_('📦 Обновления'), callback_data=f"{p}:upd")],
-              [Btn(_('🚀 Тест скорости'), callback_data=f"{p}:speed")],
+              [b for b in [Btn(_('🚀 Тест скорости'), callback_data=f"{p}:speed"),
+                           act_btn(_('🧹 Очистка'), f"cl:{name}:s")] if b],
               [b for b in [act_btn(_('🧰 Действия'), f"{p}:menu"), act_btn(_('🚫 Заблокированные IP'), f"{p}:banned")]
                if b],
               [b for b in [all_servers_btn()] if b])
@@ -113,7 +115,7 @@ def rmenu(name: str) -> tuple[str, InlineKeyboardMarkup]:
     p = f"rs:{name}:do"
     rows = rows_of([act_btn(f"♻️ {c}", f"{p}:ctr:{c}") for c in remote.watched_containers(srv, s)], 2)
     rows += rows_of([act_btn(f"♻️ {x}", f"{p}:svc:{x}") for x in s.get("allowed_services") or []], 3)
-    rows.append([Btn(_('🧹 Очистить место'), callback_data=f"{p}:clean:-"),
+    rows.append([Btn(_('🧹 Очистка'), callback_data=f"cl:{name}:s"),
                  Btn(_('⛔ Остановить процесс'), callback_data=f"rs:{name}:killmenu")])
     rows.append([Btn(_('🚫 Заблокированные IP'), callback_data=f"rs:{name}:banned"),
                  Btn(_('📦 Обновления пакетов'), callback_data=f"rs:{name}:upd")])
@@ -184,7 +186,12 @@ async def rask(update: Update, name: str, kind: str, target: str) -> None:
             await send(update, _('Список процессов устарел, откройте его заново'))
             return
         extra["name"] = pname
+    if kind == "clean" and target != "old":
+        await send_clean(update, name)
+        return
     est = await asyncio.to_thread(remote.cleanup_estimate, name) if kind == "clean" else ""
+    if kind == "clean":
+        target = "-"
     token = ACT.ask("r" + kind, f"{name}{remote.SEP}{target}", chat_id, **extra)
     if kind == "svc":
         await send(update, _('♻️ Перезапустить службу <b>{escape}</b>?', escape=html.escape(who)), confirm_kb(token))
@@ -216,6 +223,85 @@ async def rask(update: Update, name: str, kind: str, target: str) -> None:
                        'Сколько можно освободить:\n'
                        '<pre>{escape}</pre>',
                        escape=html.escape(est)), confirm_kb(token))
+
+
+async def old_clean_local(update: Update) -> None:
+    """Прежняя «Очистить место» своего сервера (помощник без clean-scan)."""
+    est = await asyncio.to_thread(ACT.cleanup_estimate)
+    token = ACT.ask("clean", "", update.effective_chat.id)
+    await send(update, _('🧹 <b>Очистить место?</b>\n'
+                         'Удалятся неиспользуемые Docker-образы и кэш сборки, журнал systemd сократится до 200 '
+                         'МБ, очистится кэш apt. Контейнеры и их данные не трогаются.\n'
+                         '\n'
+                         'Сколько можно освободить:\n'
+                         '<pre>{escape}</pre>',
+                         escape=html.escape(est)),
+               confirm_kb(token))
+
+
+def clean_label(name: str) -> str:
+    return remote.label(name) if name else host()
+
+
+async def send_clean(update: Update, name: str, show=None) -> None:
+    """«🧹 Очистка» сервера name ("" — свой): посчитать мусор и показать выбор. Со старым помощником или агентом —
+    прежняя «Очистить место»."""
+    show = show or send
+    chat_id = update.effective_chat.id
+    data, err, old = await asyncio.to_thread(cleanup.scan, name, ACT._helper)
+    if old:
+        if name:
+            await rask(update, name, "clean", "old")
+        else:
+            await old_clean_local(update)
+        return
+    if data is None:
+        await show(update, f"🖥 <b>{html.escape(clean_label(name))}</b>\n"
+                   + _('🧹 Не удалось посчитать мусор: {err}', err=html.escape(err)),
+                   kb([Btn(_('🔄 Пересчитать'), callback_data=f"cl:{cleanup.key(name)}:s")]))
+        return
+    cleanup.remember(chat_id, name, data)
+    await show(update, *cleanup.view(chat_id, name, clean_label(name)))
+
+
+def clean_choice() -> tuple[str, InlineKeyboardMarkup]:
+    """/clean без имени сервера, когда серверов несколько: на каком чистить."""
+    rows = [[Btn(f"🖥 {host()}", callback_data=f"cl:{cleanup.LOCAL}:s")]]
+    rows += [[Btn(f"🖥 {remote.label(s['name'])}", callback_data=f"cl:{s['name']}:s")] for s in remote.servers(CFG)]
+    return _('🧹 <b>Очистка от мусора</b>\nНа каком сервере? Сначала покажу, что и сколько можно убрать.'), \
+        InlineKeyboardMarkup(rows)
+
+
+async def handle_clean(update: Update, parts: list[str]) -> str | None:
+    """cl:СЕРВЕР:s[:e] — посчитать, cl:СЕРВЕР:t:КАТЕГОРИЯ — отметить, cl:СЕРВЕР:go — подтверждение."""
+    if not actions_on():
+        return _('Действия выключены в config.yaml')
+    name = cleanup.unkey(parts[1]) if len(parts) > 1 else ""
+    if name and remote.server(name, CFG) is None:
+        return _('Сервера {name} нет в remote_servers', name=name)
+    op = parts[2] if len(parts) > 2 else "s"
+    chat_id = update.effective_chat.id
+    if op == "s":
+        await send_clean(update, name, edit if parts[-1] == "e" else send)
+        return None
+    if op == "t" and len(parts) > 3:
+        if not cleanup.toggle(chat_id, name, parts[3]):
+            await edit(update, *cleanup.view(chat_id, name, clean_label(name)))
+            return _('Список устарел, пересчитайте')
+        await edit(update, *cleanup.view(chat_id, name, clean_label(name)))
+        return None
+    if op == "go":
+        s = cleanup.selection(chat_id, name)
+        if s is None:
+            await edit(update, *cleanup.view(chat_id, name, clean_label(name)))
+            return _('Список устарел, пересчитайте')
+        cats = ",".join(cleanup.chosen(s))
+        if not cats:
+            return _('Ничего не выбрано')
+        token = ACT.ask("rclean" if name else "clean", f"{name}{remote.SEP}{cats}" if name else cats, chat_id)
+        cleanup.SEL.pop((chat_id, name), None)
+        await edit(update, cleanup.confirm_text(s, clean_label(name)), confirm_kb(token))
+    return None
 
 
 async def handle_remote(update: Update, parts: list[str]) -> str | None:

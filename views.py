@@ -46,7 +46,7 @@ def status_kb() -> InlineKeyboardMarkup:
               [Btn(_('🔝 Процессы'), callback_data="procs:cpu:10"),
                Btn(_('⚙️ Службы и логи'), callback_data="services")],
               [Btn(_('🌐 Сеть и диск'), callback_data="net"), Btn(_('📦 Обновления'), callback_data="pkg:view:new")],
-              [Btn(_('🚀 Тест скорости'), callback_data="speed")],
+              [b for b in [Btn(_('🚀 Тест скорости'), callback_data="speed"), act_btn(_('🧹 Очистка'), "cl:.:s")] if b],
               [b for b in [act_btn(_('🧰 Действия'), "act:local"),
                            act_btn(_('🚫 Заблокированные IP'), "act:banned")] if b],
               [b for b in [all_servers_btn()] if b])
@@ -189,6 +189,8 @@ def alert_kb(key: str | None = None, ackable: bool = False) -> InlineKeyboardMar
             fix = act_btn(_('🚫 Заблокировать {key}', key=target), f"rs:{srv}:do:ban:{target}")
         elif k == "apt:updates":
             extra.append(Btn(_('📦 Показать и установить'), callback_data=f"rs:{srv}:upd:new"))
+        elif k.startswith("disk"):
+            fix = act_btn(_('🧹 Очистка'), f"cl:{srv}:s")
     elif key and key.startswith("slog:"):  # служба из log_services: журнал и перезапуск через systemctl
         b = logs_btn(checks.key_label(key), _('📜 Логи'))
         if b:
@@ -203,7 +205,7 @@ def alert_kb(key: str | None = None, ackable: bool = False) -> InlineKeyboardMar
     elif key and key.startswith("svc:") and checks.key_label(key) in action_services():
         fix = act_btn(_('♻️ Перезапустить'), f"act:svc:{checks.key_label(key)}")
     elif key and key.startswith("disk:"):
-        fix = act_btn(_('🧹 Очистить место'), "act:clean")
+        fix = act_btn(_('🧹 Очистка'), "act:clean")
     elif key and key.startswith("brute:"):
         fix = act_btn(_('🚫 Заблокировать {key}', key=key[6:]), f"act:ban:{key[6:]}")
     ack = None
@@ -239,7 +241,7 @@ def actions_menu() -> tuple[str, InlineKeyboardMarkup]:
     svcs = [b for b in (act_btn(f"♻️ {s}", f"act:svc:{s}") for s in action_services()) if b]
     rows += [ctrs[i:i + 2] for i in range(0, len(ctrs), 2)]
     rows += [svcs[i:i + 3] for i in range(0, len(svcs), 3)]
-    rows.append([Btn(_('🧹 Очистить место'), callback_data="act:clean"),
+    rows.append([Btn(_('🧹 Очистка'), callback_data="act:clean"),
                  Btn(_('⛔ Остановить процесс'), callback_data="act:killmenu")])
     rows.append([Btn(_('📦 Обновления пакетов'), callback_data="pkg:view")])
     rows.append([Btn(_('📜 Журнал действий'), callback_data="act:log"),

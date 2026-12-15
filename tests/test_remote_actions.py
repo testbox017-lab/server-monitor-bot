@@ -86,7 +86,7 @@ class RemoteKillCleanTest(unittest.TestCase):
         with mock.patch.dict(b.CFG, SRV), mock.patch.object(b.remote, "last_data", return_value={}):
             cbs = [x.callback_data for r in b.rmenu("ovh")[1].inline_keyboard for x in r]
             self.assertIn("rs:ovh:killmenu", cbs)
-            self.assertIn("rs:ovh:do:clean:-", cbs)
+            self.assertIn("cl:ovh:s", cbs)
             with mock.patch.object(b.remote, "run_agent", return_value=(True, json.dumps(PROCS))):
                 upd = self.press("rs:ovh:killmenu")
             markup = upd.effective_message.reply_text.await_args.kwargs["reply_markup"]
@@ -104,12 +104,14 @@ class RemoteKillCleanTest(unittest.TestCase):
             upd = self.press("rs:ovh:do:kill:1-2")        # не из списка — не спрашиваем
             self.assertIn("устарел", upd.effective_message.reply_text.await_args.args[0])
 
-    def test_menu_clean_flow(self):
+    def test_menu_clean_flow_old_agent(self):
+        """Агент до v14 не знает clean-scan — прежняя «Очистить место»."""
         b = self.bot
         with mock.patch.dict(b.CFG, SRV):
-            with mock.patch.object(b.remote, "run_agent", return_value=(True, "journal: 300M")) as ra:
+            with mock.patch.object(b.remote, "run_agent",
+                                   side_effect=[(False, "command not allowed"), (True, "journal: 300M")]) as ra:
                 upd = self.press("rs:ovh:do:clean:-")
-            self.assertEqual(ra.call_args.args[1], ["cleanup-estimate"])
+            self.assertEqual([c.args[1] for c in ra.call_args_list], [["clean-scan"], ["cleanup-estimate"]])
             text = upd.effective_message.reply_text.await_args.args[0]
             self.assertIn("<b>ovh</b>", text)
             self.assertIn("<pre>journal: 300M</pre>", text)
@@ -117,7 +119,7 @@ class RemoteKillCleanTest(unittest.TestCase):
             with mock.patch.object(b.remote, "run_agent", return_value=(True, "apt-get clean: ok")) as ra:
                 self.press(yes)
             self.assertEqual(ra.call_args.args[1], ["cleanup"])
-            self.assertEqual(ra.call_args.kwargs["timeout"], 600)
+            self.assertEqual(ra.call_args.kwargs["timeout"], 1200)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "агент — только Linux")

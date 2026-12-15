@@ -122,6 +122,11 @@ class Actions:
             res = self.restart_service(p.arg)
         elif p.kind == "kill":
             res = self.kill(int(p.arg), p.extra.get("name", ""), p.extra.get("created", 0))
+        elif p.kind == "clean" and p.arg:  # «🧹 Очистка» по категориям (помощник с clean)
+            import cleanup
+            ok, out = self._helper("clean", p.arg, timeout=1300) if cleanup.valid(p.arg) \
+                else (False, _('неверная цель: {target}', target=p.arg))
+            res = (ok, cleanup.result_text(ok, out))
         elif p.kind == "clean":
             res = self.cleanup()
         elif p.kind == "reboot":
@@ -139,6 +144,9 @@ class Actions:
         elif p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean"):  # через агента
             import remote
             res = remote.execute(p.kind, p.arg)
+            if p.kind == "rclean" and not p.arg.endswith(remote.SEP + "-"):
+                import cleanup
+                res = (res[0], cleanup.result_text(*res))
         else:
             res = (False, _('неизвестное действие'))
         self.log(p, *res)
@@ -194,6 +202,9 @@ def describe(p: Pending) -> str:
         if p.kind == "rkill":
             target = target.split("-")[0]  # «PID-время запуска» → PID
         return describe(Pending(p.kind[1:], target, p.chat_id, p.expires, p.stage, p.extra)) + f" · {srv}"
+    if p.kind == "clean" and p.arg not in ("", "-"):
+        import cleanup
+        return cleanup.describe(p.arg)
     return {
         "ctr": _('перезапуск контейнера {arg}', arg=p.arg),
         "svc": _('перезапуск службы {arg}', arg=p.arg),

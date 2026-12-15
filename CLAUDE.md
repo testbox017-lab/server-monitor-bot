@@ -28,7 +28,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 с откатом). Один бот следит и за **вторым сервером** через ограниченного SSH-агента.
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
-`/status /procs /mem /services /servers /alerts /incidents /report /billing /stock /hosting /settings /logs /chart /probe /backup /net /speed /updates
+`/status /procs /mem /services /servers /alerts /incidents /report /billing /stock /hosting /settings /logs /chart /probe /backup /net /speed /clean /updates
 /ban /actions /mute /unmute /maint /lang /name`.
 
 ## Инфраструктура (без адресов)
@@ -103,6 +103,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `silence.py` | «Бот замолчал»: контейнер/служба из `silence_alerts` работает, но N ч нет строк в логе; помощник `last-log`, journalctl, агент v13 `lastlog`; задача `silence` |
 | `statusfiles.py` | Файлы статуса чужих скриптов (копия и проверка восстановления BankInfo): список `/etc/monitor-bot/status-watch`, помощник `status-files`; ошибка в строке или файл старше N ч — алерт, задача `statusfiles` раз в час, `STATE.status_files` |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
+| `cleanup.py` | «🧹 Очистка» (`cl:СЕРВЕР:…`, `/clean`): разбор `clean-scan`, выбор категорий (`SEL`), подтверждение, итог; экраны — в `remote_menu.py` (`send_clean`, `handle_clean`) |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30 |
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
@@ -118,7 +119,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/pull-copies` | Забрать копии с другого сервера (rsync по ключу с `rrsync -ro`, шаблон имён, проверка .tar.gz/.gz/.db, `--keep`, `--max-age`); на Hetzner для weather-bot с OVH; ставится вручную в `/usr/local/bin` |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -128,7 +129,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 482 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 500 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -421,6 +422,16 @@ python -m unittest discover tests      # сейчас 482 теста, ~2 мин 
   общий сборщик (у `/root/alerts_backup/offsite_backup.py` шаблон `bot-*.db` и проверка SQLite зашиты). На Hetzner:
   ключ `/root/.ssh/weather_backup`, cron 03:50 UTC, папка `/root/weather_backup/copies` в `backup-watch` с `nopull`;
   на OVH ключ ограничен `command="/usr/bin/rrsync -ro /var/backups/weather-bot",restrict`. Ставится вручную.
+- 2026-12-15 — «🧹 Очистка» от мусора на всех серверах: кнопка в карточке каждого сервера (`cl:.:s`, `cl:ИМЯ:s`),
+  в «🧰 Действиях» и под алертом о диске, `/clean [сервер]` (без имени — выбор сервера). Сначала `clean-scan`: категории
+  docker (образы без тега, кэш сборки), journal (сверх 200 МБ), apt, logs (ротированные в /var/log и /var/crash,
+  coredump старше 7 дн.), baks (`ИМЯ.bak-метка` в `CLEAN_BAK_DIRS`, у имени 2 новые остаются, удаляются старше 3 дн.),
+  pkgs (`apt autoremove`, по умолчанию выключено); галочки, подтверждение (`clean` с категориями, `rclean` «имя|категории»),
+  итог «Освобождено». Удаляется то, что найдено заново при очистке. Резервные копии ботов (/var/backups, /root/*_backup,
+  /var/lib/monitor_bot/backups) не в списках папок — не трогаются. Код очистки одинаковый в помощнике и агенте (тест
+  сравнивает AST функций и констант `CLEAN_*`). Помощник: `clean-scan`, `clean CATS` → `systemd-run --wait --pipe … clean-run`
+  (в песочнице бота /usr, /etc, /root только для чтения). Агент v14: `clean-scan`, `clean CATS`. Старая «Очистить место»
+  (`cleanup`, `rclean` с «-») остаётся для старых помощника/агента. **Помощник и агент ставятся вручную.**
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

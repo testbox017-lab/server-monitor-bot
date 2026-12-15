@@ -164,8 +164,11 @@ def agent_args(kind: str, target: str) -> list[str] | None:
         return ["reboot"]
     if kind == "rkill" and KILL_RE.match(target):
         return ["kill", *target.split("-")]
-    if kind == "rclean":
+    if kind == "rclean" and target == "-":   # прежняя «Очистить место» (агент до v14)
         return ["cleanup"]
+    if kind == "rclean":
+        import cleanup
+        return ["clean", target] if cleanup.valid(target) else None
     return None
 
 
@@ -225,7 +228,7 @@ def execute(kind: str, arg: str) -> tuple[bool, str]:
     args = agent_args(kind, target)
     if args is None:
         return False, _('неверная цель: {target}', target=target)
-    ok, out = run_agent(srv, args, timeout=600 if kind == "rclean" else 180)
+    ok, out = run_agent(srv, args, timeout=1200 if kind == "rclean" else 180)
     return ok, agent_error(out)
 
 

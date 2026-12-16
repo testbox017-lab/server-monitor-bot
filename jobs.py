@@ -299,7 +299,8 @@ async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if fresh:
         now = time.time()
         silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
-        await broadcast(ctx.bot, images.new_text(fresh), silent=silent)
+        markup = images.update_kb(fresh) if CFG.get("actions_enabled", True) else None
+        await broadcast(ctx.bot, images.new_text(fresh), markup, silent=silent)
 
 
 async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:

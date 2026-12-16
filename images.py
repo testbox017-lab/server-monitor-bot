@@ -18,9 +18,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup
+
 import checks
 import remote
-from i18n import _
+from i18n import N_, _
 
 log = logging.getLogger("monitor_bot")
 
@@ -194,6 +196,23 @@ def gather(cfg: dict, local_name: str) -> list[dict]:
     return [s for s in out if s["error"] or s["items"]]
 
 
+LAST: dict[tuple[str, str], str] = {}  # (сервер, контейнер) → образ из последней проверки, для подтверждения
+
+
+def image_of(server_id: str, name: str) -> str | None:
+    """Образ контейнера: из последней проверки, иначе спросить помощника/агента (после перезапуска бота)."""
+    if (server_id, name) not in LAST:
+        if server_id == LOCAL:
+            items, _err = local_images()
+        else:
+            srv = remote.server(server_id)
+            items, _err = remote_images(srv) if srv else (None, None)
+        for c in items or []:
+            if isinstance(c, dict) and c.get("name"):
+                LAST[(server_id, str(c["name"]))] = str(c.get("image") or "")
+    return LAST.get((server_id, name)) or None
+
+
 LOCAL_MARK = object()  # в кэше classify: образа нет в реестре
 
 
@@ -234,6 +253,9 @@ def check(cfg: dict, state, local_name: str, digest=None) -> tuple[list[dict], l
     О новой версии пишем один раз на digest; обновили образ — ключ забываем."""
     servers = gather(cfg, local_name)
     classify(servers, digest)
+    for s in servers:
+        for c in s["items"] or []:
+            LAST[(s["id"], c["name"])] = str(c.get("image") or "")
     fresh, keep = [], set()
     for s in servers:
         for c in s["items"] or []:
@@ -252,6 +274,103 @@ def check(cfg: dict, state, local_name: str, digest=None) -> tuple[list[dict], l
     return servers, fresh
 
 
+DB_REPOS = {"postgres", "postgis", "timescaledb", "timescaledb-ha", "mysql", "mariadb", "percona-server", "percona"}
+
+
+def is_db(image: str) -> bool:
+    """Образ базы данных (перед обновлением помощник/агент делают дамп) — как IMGUP_DB у них."""
+    return image.split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0] in DB_REPOS
+
+
+def update_cb(server_id: str, name: str) -> str | None:
+    """Данные кнопки «⬆️ Обновить»: iu:СЕРВЕР:КОНТЕЙНЕР (свой сервер — «.»); None — не влезает в 64 байта."""
+    data = f"iu:{server_id}:{name}"
+    return data if checks.valid_container(name) and len(data.encode()) <= 64 else None
+
+
+def update_kb(pairs: list[tuple[dict, dict]]) -> InlineKeyboardMarkup | None:
+    """Кнопка «⬆️ Обновить» у каждого контейнера с новой версией."""
+    rows = []
+    for s, c in pairs:
+        data = update_cb(s["id"], c["name"])
+        if data:
+            label = c["name"] if s["id"] == LOCAL else f"{c['name']} · {s['name']}"
+            rows.append([Btn(_('⬆️ Обновить {name}', name=label), callback_data=data)])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
+def new_items(servers: list[dict]) -> list[tuple[dict, dict]]:
+    return [(s, c) for s in servers for c in s["items"] or [] if c.get("status") == "new"]
+
+
+def confirm_text(server_name: str, name: str, image: str | None) -> str:
+    lines = [_('⬆️ <b>Обновить контейнер {name}</b> на {server}?',
+               name=html.escape(name), server=html.escape(server_name))]
+    if image:
+        lines.append(f"<code>{html.escape(image)}</code>")
+    lines.append(_('Бот скачает новую версию образа (docker compose pull) и пересоздаст только этот сервис '
+                   '(docker compose up -d). Контейнер будет недоступен несколько секунд.'))
+    if image and is_db(image):
+        lines.append(_('🗄 Это база данных: перед пересозданием будет дамп в /var/backups/monitor-image-update. '
+                       'Не удался дамп — контейнер не трогаем.'))
+    lines.append(_('Если новой версии на самом деле нет, контейнер не перезапускается.'))
+    return "\n".join(lines)
+
+
+IMGUP_ERRORS = {
+    "not a docker compose container": N_('контейнер запущен не через docker compose, обновите его вручную'),
+    "image update is already running": N_('уже идёт обновление другого образа, попробуйте позже'),
+    "container not found": N_('контейнер не найден'),
+    "pull failed": N_('не удалось скачать образ'),
+    "up failed": N_('не удалось пересоздать контейнер'),
+    "container did not start": N_('новый контейнер не заработал'),
+    "database container is not running, cannot dump": N_('база не работает, дамп сделать нельзя — не обновляю'),
+}
+
+
+def update_ok(out: str) -> bool:
+    try:
+        r = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(r, dict) and r.get("ok") is True
+
+
+def result_text(ok: bool, out: str) -> str:
+    """Итог image-update (JSON помощника или агента) — простым текстом (бот кладёт его в <pre>)."""
+    try:
+        r = json.loads(out)
+    except ValueError:
+        r = None
+    if not isinstance(r, dict):
+        return out
+    short = lambda x: str(x or "?").removeprefix("sha256:")[:12]  # noqa: E731
+    lines = []
+    if r.get("image"):
+        lines.append(_('Образ: {image}', image=r["image"]))
+    if r.get("ok") and not r.get("changed"):
+        lines.append(_('Новой версии нет: скачанный образ тот же, контейнер не перезапускался.'))
+    elif r.get("changed"):
+        lines.append(_('Было: {old} → стало: {new}', old=short(r.get("old_id")), new=short(r.get("new_id"))))
+    if r.get("dump"):
+        lines.append(_('Дамп базы: {path} ({size})', path=r["dump"], size=checks.fmt_bytes(r.get("dump_size") or 0)))
+    if r.get("state"):
+        st = r["state"] + (f", {r['health']}" if r.get("health") else "")
+        lines.append(_('Контейнер: {state}', state=st))
+    err = r.get("error")
+    if err:
+        err = str(err)
+        lines.append(_('Ошибка: {err}', err=_(IMGUP_ERRORS[err]) if err in IMGUP_ERRORS else err))
+        if err.startswith("dump failed") or err == "pull failed":
+            lines.append(_('Контейнер не трогали.'))
+        if r.get("changed") and r.get("old_id"):
+            lines.append(_('Прежний образ остался на сервере (ID {id}).', id=short(r.get("old_id"))))
+    steps = r.get("steps") or []
+    if steps and not r.get("ok"):
+        lines.append(_('Шаги: {steps}', steps="; ".join(map(str, steps))))
+    return "\n".join(lines) or out
+
+
 def new_text(fresh: list[tuple[dict, dict]]) -> str:
     lines = [_('🐳 <b>Новые версии образов Docker</b>')]
     last = None
@@ -260,7 +379,8 @@ def new_text(fresh: list[tuple[dict, dict]]) -> str:
             lines.append(f"<b>{html.escape(s['name'])}</b>")
             last = s["name"]
         lines.append(f"• {html.escape(c['name'])} — <code>{html.escape(str(c.get('image')))}</code>")
-    lines.append(_('Обновить: в папке проекта <code>docker compose pull</code>, затем '
+    lines.append(_('Обновить — кнопкой ниже: бот скачает образ и пересоздаст контейнер, у баз данных '
+                   'сначала сделает дамп. Вручную: в папке проекта <code>docker compose pull</code>, затем '
                    '<code>docker compose up -d</code>.'))
     return "\n".join(lines)
 

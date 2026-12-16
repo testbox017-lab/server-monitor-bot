@@ -25,7 +25,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 import checks
 import backups, history, remote, report, statusfeed  # noqa: F401 — для bot.history и т.п. в тестах
-import buttons, commands, jobs, report_menu, settings_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
+import buttons, commands, jobs, report_menu, settings_menu, stock_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
 from i18n import _
 from tgcore import (  # noqa: F401
     ACT, BILL, CFG, CONFIG_PATH, HIST, INC, REP, S, STATE, STOCK, allowed, back, broadcast, edit, host, kb, local_dt,
@@ -48,10 +48,10 @@ from remote_menu import (  # noqa: F401
     rupd_kb, rupd_view, send_rlogs)
 from report_menu import (  # noqa: F401
     REPORT_ARGS, REPORT_TIMES, WAIT_TIME, WAIT_TIME_SEC, billing_kb, billing_remind_job, billing_text,
-    calendar_view, cmd_backup, cmd_billing, cmd_news, cmd_report, cmd_settings, cmd_stock, handle_billing, handle_report,
-    handle_stock, stock_kb, stock_view,
+    calendar_view, cmd_backup, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report,
     is_off, news_kb, news_text, oldest_report_day, parse_hm, quiet_at, report_daily_job, report_job, report_kb,
     report_live, report_sched_view, send_report, set_report_time, take_time_input, today_local)
+from stock_menu import cmd_stock, handle_stock, stock_kb, stock_view  # noqa: F401
 from commands import (  # noqa: F401
     MAX_MUTE_SEC, cmd_actions, cmd_alerts, cmd_chart, cmd_incidents, cmd_logs, cmd_maint, cmd_mem, cmd_mute,
     cmd_probe, cmd_procs, cmd_servers, cmd_services, cmd_speed, cmd_clean, cmd_start, cmd_status, cmd_unmute, cmd_updates, inc_kb,

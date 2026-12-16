@@ -35,8 +35,8 @@ from settings_menu import (
     set_language, set_server_title, settings_kb, WAIT_NAME, ask_name, take_name_input, smart_view, summary_view, thresholds_view, update_view, watch_view)
 from remote_menu import handle_clean, handle_remote, rask, rback, send_clean, send_speed
 from report_menu import (
-    WAIT_TIME, cmd_billing, cmd_news, cmd_stock, cmd_report, cmd_settings, handle_billing, handle_report, handle_stock, news_kb, news_text,
-    take_time_input)
+    WAIT_TIME, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report, news_kb, news_text, take_time_input)
+from stock_menu import cmd_stock, handle_stock
 from commands import (
     cmd_alerts, cmd_procs, cmd_servers, cmd_services, cmd_status, inc_kb, set_maint, set_mute, status_text)
 from jobs import reschedule, run_verify, send_weekly

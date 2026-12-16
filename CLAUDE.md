@@ -81,6 +81,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `settings_menu.py` | Меню «Настройки» (язык, имя, пороги, Docker, безопасность, обновления бота и пакетов, бэкапы, проверки), `COMMANDS` |
 | `remote_menu.py` | Другие серверы: карточка `rcard_kb`, процессы, службы, логи, обновления, действия (`handle_remote`) |
 | `report_menu.py` | «📋 Отчёт» (календарь, расписание), «💰 Оплата», «📣 Хостинги» |
+| `stock_menu.py` | «📦 Тарифы» (`stk:…`, `/stock`): список наблюдения, выбор локаций и тарифов, апгрейд, правка записей, `stock_apply`/`stock_notify` для задачи |
 | `commands.py` | Команды `/status /procs /mem /services /logs /chart /actions /updates /probe /mute /maint …` |
 | `buttons.py` | `on_button` (все inline-кнопки), `on_text`, действия с подтверждением (`handle_act`, `handle_confirm`), `/ban`, `/net` |
 | `jobs.py` | Фоновые задачи: `monitor_job` (проверка и алерты), автобан, бэкапы, проверка копий, недельный отчёт, ленты, `reschedule` |
@@ -98,7 +99,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `report.py` | Отчёт о состоянии серверов (сутки/неделя/месяц/дата): снимки состояния раз в час (`snap`), дневные итоги метрик (`daily`), текст по серверам, календарь |
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
 | `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%, выключенная защита от удаления, снимки старше 30 дн., действия с сервером в панели/API (`extra_step`); задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
-| `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `report_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
+| `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `stock_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
 | `autoupd.py` | Автообновления (unattended-upgrades) всех серверов: выключены, давно не запускались, ошибка; помощник `uu-status`, агент v13 поле `uu`; задача `autoupd` раз в час, `STATE.autoupd`, строка в недельном отчёте |
 | `silence.py` | «Бот замолчал»: контейнер/служба из `silence_alerts` работает, но N ч нет строк в логе; помощник `last-log`, journalctl, агент v13 `lastlog`; задача `silence` |
 | `statusfiles.py` | Файлы статуса чужих скриптов (копия и проверка восстановления BankInfo): список `/etc/monitor-bot/status-watch`, помощник `status-files`; ошибка в строке или файл старше N ч — алерт, задача `statusfiles` раз в час, `STATE.status_files` |
@@ -112,7 +113,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `smart.py` | Аномалии «необычно для этого часа», прогноз роста RAM и заполнения диска |
 | `network.py` | `/net`: скорость интерфейсов, трафик, соединения, io-top |
 | `speedtest.py` | Тест скорости: цели (`targets`, `speed_targets`), `parse_url` и `measure_speed` (копии в агенте — тест сравнивает исходники), `run`, текст |
-| `i18n.py`, `locales.py` | Язык: `_()`/`N_()`, переводы UK/EN по русскому ключу |
+| `i18n.py`, `locales.py`, `loc_*.py` | Язык: `_()`/`N_()`, переводы UK/EN по русскому ключу. Переводы — в `loc_*.py` по частям бота (`loc_menus`, `loc_settings`, `loc_report`, `loc_money`, `loc_servers`, `loc_checks`, `loc_actions`; какие модули в каком — в докстринге файла), `locales.py` только собирает их |
 | `deploy/monitor-bot-action` | **Root-помощник** (stdlib, `python3 -I`): проверяет каждый аргумент; команды перечислены в его docstring |
 | `deploy/monitor-agent` | **Агент второго сервера** (stdlib, root): `status`, действия, `pull-stream` |
 | `deploy/monitor-bot.service`, `deploy/sudoers-monitor-bot` | systemd-юнит и sudoers |
@@ -131,7 +132,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 515 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 516 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -139,8 +140,8 @@ python -m unittest discover tests      # сейчас 515 тестов, ~2 ми�
   зависеть от своей cgroup/юнита, от того, что он запущен из-под systemd.
 - Тесты **не читают настоящие файлы сервера** (`/run/monitor-bot-update.json`, `/run/monitor-bot-apt.json`,
   `/etc/monitor-bot/*`), **не вызывают настоящий помощник** и **не ходят в сеть** — всё мокается.
-- Новая строка интерфейса → обернуть в `_()` и добавить перевод в `locales.py` (UK и EN), иначе упадёт
-  `test_i18n`. Подстановки `{name}` должны совпадать.
+- Новая строка интерфейса → обернуть в `_()` и добавить перевод в UK и EN того `loc_*.py`, к чьей части относится модуль, иначе упадёт
+  `test_i18n`. Подстановки `{name}` должны совпадать, одна строка — только в одном `loc_*.py`, порядок строк в UK и EN одинаковый.
 
 ## Как выкладывается
 
@@ -443,6 +444,10 @@ python -m unittest discover tests      # сейчас 515 тестов, ~2 ми�
   IP, id → «…», до 60 шаблонов на цель). `_scan_logs` теперь читает логи и ночью/при /mute (раз в `log_check_min`), алерт
   по-прежнему молчит. Задача `error_digest` (настройка `error_digest`, 09:00, None — выкл): топ-5 на цель, потом сброс.
   Помощник и агент не менялись.
+- 2026-12-16 — пункт 10 плана (технический долг), без изменения поведения: переводы из `locales.py` (4,3 тыс. строк)
+  разложены по семи `loc_*.py` по частям бота, `locales.py` только собирает `UK`/`EN` (`PARTS`); `test_i18n` проверяет,
+  что все `loc_*.py` собраны, строка не повторяется в двух файлах и UK/EN совпадают. «📦 Тарифы» вынесены из
+  `report_menu.py` (985 строк) в `stock_menu.py`. Помощник и агент не менялись (помощник выкладывает все `*.py` из корня).
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`
@@ -463,10 +468,10 @@ python -m unittest discover tests      # сейчас 515 тестов, ~2 ми�
   ручная замена помощника.
 - Отчёт за дату до установки снимков (до 2026-11-29) — только метрики и журнал; входы по SSH на OVH до этой
   версии записаны в журнал без имени сервера и попадают в раздел Hetzner.
-- `locales.py` большой (~3 тыс. строк), `buttons.py` и `settings_menu.py` — по 500–650: ищите по имени
-  обработчика/строки, а не читайте целиком.
+- `checks.py` (~1,5 тыс. строк), `loc_menus.py`/`loc_money.py` (~800–900), `buttons.py`, `settings_menu.py`, `stock_menu.py` —
+  по 600–700: ищите по имени обработчика/строки, а не читайте целиком.
 - Части бота импортируют друг друга `from модуль import имя` строго по порядку `tgcore → views → settings_menu →
-  remote_menu → report_menu → commands → jobs → buttons → bot`; обратная ссылка — только импортом внутри функции
+  remote_menu → report_menu → stock_menu → commands → jobs → buttons → bot`; обратная ссылка — только импортом внутри функции
   (так `report_menu.set_report_time` берёт `jobs.reschedule`). В тестах подменять имя там, где оно используется:
   `mock.patch.object(b.jobs, "broadcast")`, а не `b.broadcast`. Новые модули — только `*.py` в корне: помощник
   выкладывает из корня лишь `*.py` и известные папки.

@@ -16,7 +16,7 @@ import i18n  # noqa: E402
 import locales  # noqa: E402
 
 CYR = re.compile(r"[А-Яа-яЁёІіЇїЄєҐґ]")
-SOURCES = sorted(p for p in ROOT.glob("*.py") if p.name != "locales.py")
+SOURCES = sorted(p for p in ROOT.glob("*.py") if p.name != "locales.py" and not p.name.startswith("loc_"))
 LOG_NAMES = {"log", "logging", "logger"}
 # Кириллица, которая нарочно не переводится: разбор ввода и проверки, а не вывод
 ALLOWED = {"ВАШ", "🌐 Язык · Мова · Language"}
@@ -90,6 +90,17 @@ class TranslationsTest(unittest.TestCase):
         keys = keys_in_code()
         for name, table in (("UK", locales.UK), ("EN", locales.EN)):
             self.assertEqual([k for k in table if k not in keys], [], f"лишние строки в {name}")
+
+    def test_parts(self):
+        """Переводы в loc_*.py: все файлы собраны в locales, у каждого одни и те же строки в UK и EN, без повторов."""
+        files = sorted(p.stem for p in ROOT.glob("loc_*.py"))
+        self.assertEqual(sorted(m.__name__ for m in locales.PARTS), files)
+        seen = {}
+        for m in locales.PARTS:
+            self.assertEqual(list(m.UK), list(m.EN), f"{m.__name__}: UK и EN — разные строки или порядок")
+            for k in m.UK:
+                self.assertNotIn(k, seen, f"{k!r} переведена и в {seen.get(k)}, и в {m.__name__}")
+                seen[k] = m.__name__
 
     def test_english_has_no_cyrillic(self):
         bad = [v for v in locales.EN.values() if CYR.search(v)]

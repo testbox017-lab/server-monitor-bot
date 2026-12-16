@@ -29,7 +29,7 @@ Commands: `/status`, `/procs`, `/mem`, `/services`, `/alerts`, `/incidents`, `/r
 
 Russian (default), Ukrainian or English: **Settings → 🌐 Язык · Мова · Language** or `/lang uk|en|ru`. Buttons, replies, alerts, summaries, the weekly report and chart labels follow the chosen language. The default is `lang:` in `config.yaml`.
 
-For developers: strings in the code are written in Russian and wrapped in `_()` (`_("Диск {path}", path=p)`); translations live in `locales.py`. `tests/test_i18n.py` fails if a string is missing `_()` or a translation.
+For developers: strings in the code are written in Russian and wrapped in `_()` (`_("Диск {path}", path=p)`); translations live in `loc_*.py`, one file per part of the bot (`locales.py` merges them). `tests/test_i18n.py` fails if a string is missing `_()` or a translation.
 
 ## History and charts
 

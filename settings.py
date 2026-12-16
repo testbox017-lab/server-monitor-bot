@@ -23,7 +23,7 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "probes", "probe_fail_count", "ssl_alerts", "ssl_warn_days",
             "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
-            "offsite_max_age_h", "verify_backups", "weekly_report", "monthly_report", "daily_report", "report_charts", "lang", "server_name", "server_titles",
+            "offsite_max_age_h", "verify_backups", "weekly_report", "monthly_report", "daily_report", "error_digest", "report_charts", "lang", "server_name", "server_titles",
             "stock_watch", "stock_ovh_subsidiary", "stock_loud_night", "billing_currency")
 
 DEFAULTS = {
@@ -41,6 +41,7 @@ DEFAULTS = {
     "weekly_report": "09:00",   # недельный отчёт по понедельникам (None = выкл)
     "monthly_report": "09:00",  # отчёт за прошлый месяц и оплата 1-го числа в это время (None = выкл)
     "daily_report": None,       # отчёт о серверах за сутки каждый день в это время, "08:30" (None = выкл)
+    "error_digest": "09:00",    # сводка ошибок ботов за сутки каждый день в это время (None = выкл)
     "report_charts": True,      # к отчёту — картинка с графиками CPU/RAM, диска и сети по каждому серверу
     "tz": "Europe/Kyiv",
     "lang": "ru",               # язык интерфейса: ru, uk, en (меняется в «Настройки → Язык» или /lang)

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import psutil
 
+import errdigest
 import smart
 from i18n import _
 
@@ -866,6 +867,7 @@ class AlertState:
     silence: dict = field(default_factory=dict)                # «бот замолчал»: «сервер:имя» → время последней строки
     status_files: dict = field(default_factory=dict)           # файлы статуса: {путь: {ключ проблемы: текст}}
     status_files_last: list = field(default_factory=list)      # последний ответ status-files (для отчёта)
+    err_digest: dict = field(default_factory=dict)             # сводка ошибок за сутки (errdigest.py)
 
     path: Path | None = field(default=None, repr=False, compare=False)
     load_error: str = field(default="", repr=False, compare=False)  # state.json был повреждён (текст для бота)
@@ -1315,13 +1317,14 @@ def _scan_logs(cfg: dict, state: AlertState, now: float, name: str, skey: str, a
     state.log_checked[skey] = int(now)
     if since is None:
         return []  # первый запуск: старые ошибки не присылаем
-    if muted or quiet or now - state.log_alert_at.get(skey, 0) < every:
-        return []
-    logs = logs_fn(name, since)
+    logs = logs_fn(name, since)  # читаем и ночью, и при /mute: строки нужны сводке ошибок за сутки
     if not logs:
         return []
     hits = [ln.strip() for ln in logs.splitlines() if any(p in ln for p in patterns)]
     if not hits:
+        return []
+    errdigest.add(state, "", name, hits, now)
+    if muted or quiet or now - state.log_alert_at.get(skey, 0) < every:
         return []
     state.log_alert_at[skey] = now
     sample = "\n".join(h[:200] for h in hits[:3])

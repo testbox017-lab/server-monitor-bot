@@ -5039,7 +5039,7 @@ class ReportBotTest(unittest.TestCase):
                 press("stk:auo:vps-x.vps.ovh.net:+")
                 self.assertEqual(b.CFG["stock_watch"][1], {"p": "ovh", "plan": "vps-2027-model3", "loc": "UK",
                                                            "for": "vps-x"})
-                self.assertEqual(b.report_menu.STOCK_EDIT, {})
+                self.assertEqual(b.stock_menu.STOCK_EDIT, {})
         finally:
             b.S.unset("stock_watch")
 
@@ -5071,7 +5071,7 @@ class ReportBotTest(unittest.TestCase):
                 q, upd = press("stk:e:2")
                 self.assertEqual(bare(q.edit_message_text.await_args.kwargs["reply_markup"]),
                                  ["stk:ep:2", "stk:d:2", "stk:ed"])
-                rid1 = b.report_menu._rid(b.CFG["stock_watch"][0])  # метка CX33, пока она первая
+                rid1 = b.stock_menu._rid(b.CFG["stock_watch"][0])  # метка CX33, пока она первая
                 q, upd = press("stk:mv:1:d")
                 self.assertEqual([w["plan"] for w in b.CFG["stock_watch"]], ["vps-2027-model1", "cx43", "cx33"])
                 self.assertIn("stk:mv:3:u", bare(q.edit_message_text.await_args.kwargs["reply_markup"]))
@@ -5103,8 +5103,8 @@ class ReportBotTest(unittest.TestCase):
                 self.assertEqual(len(b.CFG["stock_watch"]), 3)
         finally:
             b.S.unset("stock_watch")
-            b.report_menu.STOCK_EDIT.clear()
-            b.report_menu.STOCK_SEL.clear()
+            b.stock_menu.STOCK_EDIT.clear()
+            b.stock_menu.STOCK_SEL.clear()
 
     def test_stock_buttons(self):
         b = self.bot
@@ -5203,14 +5203,14 @@ class ReportBotTest(unittest.TestCase):
             q, upd = press("stk:aw:h:cx33:fsn1")
             self.assertIn("уже в списке", q.edit_message_text.await_args.args[0])
             b.STATE.stock = {"hetzner|cx33|fsn1": ["fsn1"]}  # можно заказать — на экране списка кнопка заказа
-            rows = b.report_menu.stock_kb().inline_keyboard
+            rows = b.stock_menu.stock_kb().inline_keyboard
             self.assertEqual((rows[0][0].text, rows[0][0].url), ("🛒 Hetzner CX33", "https://console.hetzner.com/projects"))
             b.STATE.stock = {"hetzner|cx33|fsn1": []}
-            self.assertIsNone(b.report_menu.stock_kb().inline_keyboard[0][0].url)
+            self.assertIsNone(b.stock_menu.stock_kb().inline_keyboard[0][0].url)
             q, upd = press("stk:r")
             self.assertTrue(b.STOCK.check.call_args.args[1])  # «Проверить сейчас» — мимо кэша
             q, upd = press("stk:del")  # кнопка старых сообщений ведёт к правке
-            rid = b.report_menu._rid(b.CFG["stock_watch"][0])
+            rid = b.stock_menu._rid(b.CFG["stock_watch"][0])
             self.assertIn(f"stk:e:1:{rid}", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
             q, upd = press(f"stk:e:1:{rid}")
             self.assertIn(f"stk:d:1:{rid}", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
@@ -5270,7 +5270,7 @@ class ReportBotTest(unittest.TestCase):
         upd = mock.MagicMock()
         upd.effective_message.text = "📦 Plans"
         self.assertIs(next(f for k, f in b.buttons.TEXT_BUTTONS.items() if upd.effective_message.text in b.buttons.i18n.variants(k)),
-                      b.report_menu.cmd_stock)
+                      b.stock_menu.cmd_stock)
         self.assertIn("stock", [c for c, __ in b.COMMANDS])
         b.S.unset("stock_watch")
 
@@ -5325,7 +5325,7 @@ class ReportBotTest(unittest.TestCase):
                                                                    "hetzner|cx43|fsn1": []}, [])), \
                  mock.patch.object(b.STATE, "save"), \
                  mock.patch.object(b.checks, "in_quiet_hours", return_value=False), \
-                 mock.patch.object(b.report_menu, "broadcast", new=mock.AsyncMock()) as bc:
+                 mock.patch.object(b.stock_menu, "broadcast", new=mock.AsyncMock()) as bc:
                 press("stk:r")
                 bc.assert_awaited_once()
                 self.assertIn("🟢 <b>Hetzner</b>: тариф CX33 можно заказать", bc.await_args.args[1])
@@ -5347,14 +5347,14 @@ class ReportBotTest(unittest.TestCase):
         b.STATE.mute_until = b.STATE.maint_until = 0.0
         try:
             with mock.patch.object(b.checks, "in_quiet_hours", return_value=True):
-                self.assertTrue(b.report_menu.stock_silent())
+                self.assertTrue(b.stock_menu.stock_silent())
                 with mock.patch.object(b.STATE, "save"), mock.patch.object(b.STOCK, "check", return_value=({}, [])):
                     q, upd = press("stk:loud")
                 self.assertTrue(b.CFG["stock_loud_night"])
                 self.assertIn("со звуком", q.edit_message_text.await_args.args[0])
-                self.assertFalse(b.report_menu.stock_silent())
+                self.assertFalse(b.stock_menu.stock_silent())
                 b.STATE.mute_until = time.time() + 60  # /mute — всё равно тихо
-                self.assertTrue(b.report_menu.stock_silent())
+                self.assertTrue(b.stock_menu.stock_silent())
         finally:
             b.STATE.mute_until = 0.0
             b.S.unset("stock_watch")

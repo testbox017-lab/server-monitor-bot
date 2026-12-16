@@ -34,8 +34,8 @@ from tgcore import (ACT, BILL, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, bro
                     local_dt, log)
 from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
 from settings_menu import report_apt, report_update, send_backups, verify_line
-from report_menu import (billing_remind_job, monthly_report_job, report_daily_job, report_job, stock_apply,
-                         stock_notify)
+from report_menu import billing_remind_job, monthly_report_job, report_daily_job, report_job
+from stock_menu import stock_apply, stock_notify
 from commands import maint_end_text
 
 

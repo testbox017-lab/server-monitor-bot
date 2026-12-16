@@ -625,15 +625,18 @@ def _log_alerts(cfg: dict, state, now: float, name: str, targets: list[str], log
     """Ошибки в строках, которые прислал агент (ctr_logs / svc_logs). Ключ алерта «имя|akind:цель»."""
     from checks import Alert, DEFAULT_LOG_PATTERNS, network_errors
     out: list = []
-    if not cfg.get("log_alerts", True) or not isinstance(logs, dict) or muted or quiet:
+    if not cfg.get("log_alerts", True) or not isinstance(logs, dict):
         return out
+    import errdigest
     patterns = list(cfg.get("log_patterns") or DEFAULT_LOG_PATTERNS)
     every = (cfg.get("log_alert_min") or 15) * 60
     for c in targets:
         lines = [str(x) for x in logs.get(c) or []]
         hits = [ln for ln in lines if any(p in ln for p in patterns)]
+        if hits:
+            errdigest.add(state, name, c, hits, now)  # сводке за сутки — и ночью, и при /mute
         skey = f"{name}{SEP}{c}"
-        if not hits or now - state.log_alert_at.get(skey, 0) < every:
+        if not hits or muted or quiet or now - state.log_alert_at.get(skey, 0) < every:
             continue
         state.log_alert_at[skey] = now
         sample = "\n".join(h[:200] for h in hits[:3])

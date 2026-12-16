@@ -16,6 +16,7 @@ import autoupd
 import backups
 import billing
 import checks
+import errdigest
 import history
 import hzwatch
 import images
@@ -468,6 +469,17 @@ async def silence_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await broadcast(ctx.bot, text, silent=silent)
 
 
+async def error_digest_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Раз в сутки: самые частые ошибки в логах ботов (контейнеры и службы всех серверов) за прошедшие сутки."""
+    now = time.time()
+    labels = {"": host()} | {s["name"]: remote.label(s["name"]) for s in remote.servers(CFG)}
+    text = errdigest.text(STATE, labels, now, lambda ts: checks.fmt_local(CFG, ts))
+    errdigest.reset(STATE, now)
+    await asyncio.to_thread(STATE.save)
+    if text:
+        await broadcast(ctx.bot, text, silent=checks.in_quiet_hours(CFG, now))
+
+
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
     await broadcast(ctx.bot, text, status_kb())
@@ -476,7 +488,7 @@ async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
 def reschedule(app: Application) -> None:
     jq = app.job_queue
     for name in ("monitor", "watchdog", "summary", "backup", "verify", "weekly", "report", "report_daily", "monthly", "billing", "status_feeds",
-                 "images", "stock", "hetzner", "autoupd", "silence", "statusfiles"):
+                 "images", "stock", "hetzner", "autoupd", "silence", "statusfiles", "error_digest"):
         for job in jq.get_jobs_by_name(name):
             job.schedule_removal()
     interval = int(CFG.get("check_interval_sec", 60))
@@ -507,6 +519,9 @@ def reschedule(app: Application) -> None:
     if CFG.get("backup_time"):
         h, m = map(int, CFG["backup_time"].split(":"))
         jq.run_daily(backup_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="backup")
+    if CFG.get("error_digest"):  # сводка ошибок ботов за сутки
+        h, m = map(int, CFG["error_digest"].split(":"))
+        jq.run_daily(error_digest_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="error_digest")
     if CFG.get("daily_report"):
         h, m = map(int, CFG["daily_report"].split(":"))
         jq.run_daily(report_daily_job, time=dt.time(h, m, tzinfo=checks.tz(CFG)), name="report_daily")

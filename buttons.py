@@ -96,6 +96,8 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             note = await handle_remote(update, parts)
         elif cmd == "cl":
             note = await handle_clean(update, parts)
+        elif cmd == "iu":
+            note = await ask_image_update(update, parts)
         elif cmd == "bill":
             await handle_billing(update, parts)
         elif cmd == "stk":
@@ -224,7 +226,10 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 answered = True
                 servers, _fresh = await asyncio.to_thread(images.check, CFG, STATE, host())
                 await asyncio.to_thread(STATE.save)
-                await send(update, images.status_text(servers), kb([Btn(_('⬅️ Назад'), callback_data="set:docker")]))
+                up = images.update_kb(images.new_items(servers)) if actions_on() else None
+                rows = list(up.inline_keyboard) if up else []
+                rows.append([Btn(_('⬅️ Назад'), callback_data="set:docker")])
+                await send(update, images.status_text(servers), InlineKeyboardMarkup(rows))
             if parts[1] != "imgnow":
                 await edit(update, *docker_view())
         elif cmd == "chart":
@@ -573,6 +578,23 @@ async def handle_pkg(update: Update, parts: list[str]) -> str | None:
                              what=pkgupdates.mode_text(mode), len=len(chosen),
                              names=html.escape(pkgupdates.names_short([p.name for p in chosen], 20))),
                    confirm_kb(token, N_('✅ Да, установить')))
+    return None
+
+
+async def ask_image_update(update: Update, parts: list[str]) -> str | None:
+    """iu:СЕРВЕР:КОНТЕЙНЕР — подтверждение «⬆️ Обновить» образ (свой сервер — «.»)."""
+    if not actions_on():
+        return _('Действия выключены в config.yaml')
+    if len(parts) != 3 or not checks.valid_container(parts[2]):
+        return _('неверная цель: {target}', target=":".join(parts[1:]))
+    sid, name = parts[1], parts[2]
+    if sid != images.LOCAL and remote.server(sid, CFG) is None:
+        return _('Сервера {name} нет в remote_servers', name=sid)
+    image = await asyncio.to_thread(images.image_of, sid, name)
+    local = sid == images.LOCAL
+    token = ACT.ask("img" if local else "rimg", name if local else f"{sid}{remote.SEP}{name}", update.effective_chat.id)
+    title = host() if local else remote.label(sid, CFG)
+    await send(update, images.confirm_text(title, name, image), confirm_kb(token, N_('⬆️ Обновить')))
     return None
 
 

@@ -149,6 +149,10 @@ UK = {
         '⏸ — apt утримує оновлення: йому потрібні нові пакети (часто так буває з ядром). Встановлюється вручну: apt full-upgrade.',
     '⏸ Отложены Ubuntu (поэтапный выпуск, придут позже): {len} ({names})':
         '⏸ Відкладені Ubuntu (поетапний випуск, прийдуть пізніше): {len} ({names})',
+    "обновление образа контейнера {arg}":
+        "оновлення образу контейнера {arg}",
+    "⬆️ Обновить":
+        "⬆️ Оновити",
 }
 
 EN = {
@@ -298,4 +302,8 @@ EN = {
         '⏸ — apt is holding this update back: it needs new packages (common with the kernel). Install manually: apt full-upgrade.',
     '⏸ Отложены Ubuntu (поэтапный выпуск, придут позже): {len} ({names})':
         '⏸ Deferred by Ubuntu (phased rollout, will come later): {len} ({names})',
+    "обновление образа контейнера {arg}":
+        "container image update {arg}",
+    "⬆️ Обновить":
+        "⬆️ Update",
 }

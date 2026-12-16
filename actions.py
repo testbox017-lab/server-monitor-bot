@@ -139,11 +139,18 @@ class Actions:
             res = self._helper("unban-ip", p.arg, timeout=30)
         elif p.kind == "apt":
             res = self._helper("apt-upgrade", p.arg, timeout=30)
+        elif p.kind == "img":  # «⬆️ Обновить» образ контейнера (помощник с image-update)
+            import images
+            ok, out = self._helper("image-update", p.arg, timeout=2500)
+            res = (images.update_ok(out), images.result_text(ok, out))
         elif p.kind == "prunebak":
             res = self._helper("prune-bak", p.arg, timeout=300)
-        elif p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean"):  # через агента
+        elif p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean", "rimg"):  # агент
             import remote
             res = remote.execute(p.kind, p.arg)
+            if p.kind == "rimg":
+                import images
+                res = (res[0], images.result_text(*res))
             if p.kind == "rclean" and not p.arg.endswith(remote.SEP + "-"):
                 import cleanup
                 res = (res[0], cleanup.result_text(*res))
@@ -197,7 +204,7 @@ class Actions:
 
 
 def describe(p: Pending) -> str:
-    if p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean"):  # «сервер|цель» → как у своего
+    if p.kind in ("rsvc", "rctr", "rban", "runban", "rreboot", "rapt", "rkill", "rclean", "rimg"):  # «сервер|цель»
         srv, __, target = p.arg.partition("|")
         if p.kind == "rkill":
             target = target.split("-")[0]  # «PID-время запуска» → PID
@@ -213,6 +220,7 @@ def describe(p: Pending) -> str:
         "reboot": _('перезагрузка сервера'),
         "update": _('обновление бота до {arg}', arg=p.arg[:7]),
         "prunebak": _('удаление старых копий кода'),
+        "img": _('обновление образа контейнера {arg}', arg=p.arg),
         "apt": _('установка обновлений пакетов: {what}', what=pkgupdates.mode_text(p.arg)),
         "ban": _('блокировка IP {arg}', arg=p.arg),
         "unban": _('разблокировка IP {arg}', arg=p.arg),

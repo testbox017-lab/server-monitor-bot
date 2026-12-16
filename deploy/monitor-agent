@@ -24,6 +24,8 @@
     speedtest [URL]       — тест скорости до speed.cloudflare.com (пинг, загрузка, отдача; до 100 + 40 МБ
                             трафика, v10) или до https-адреса тестового файла (пинг и загрузка, v11);
                             единственная команда, с которой агент сам ходит в сеть
+    image-update NAME     — обновить образ контейнера docker compose: pull, у баз данных сначала дамп
+                            в /var/backups/monitor-image-update, up -d --no-deps только этого сервиса (v15)
     logs / restart / ban / unban / reboot / kill / cleanup / clean-scan / clean (v14) — действия из бота, ровно в видах из parse_action().
                             Перезапуск служб — только из /etc/monitor-agent/allowed-services.
 
@@ -33,6 +35,7 @@ SSH_ORIGINAL_COMMAND, поэтому этим ключом ничего друг
 """
 import base64
 import fcntl
+import gzip
 import hashlib
 import http.client
 import ipaddress
@@ -46,6 +49,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -1407,6 +1411,227 @@ def apt_busy() -> bool:
 # ---------- Тест скорости (speedtest) ----------
 # parse_url и measure_speed — точные копии из speedtest.py главного бота (тест сравнивает исходники).
 
+# ---------- Обновление образа контейнера (image-update) ----------
+# Одинаковый код в помощнике и агенте (тест сравнивает AST функций и констант IMGUP_*).
+# Только контейнеры docker compose: скачать новую версию образа его сервиса, у баз данных сначала дамп,
+# затем пересоздать только этот сервис (up -d --no-deps) и дождаться, что он работает.
+
+IMGUP_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+IMGUP_LOCK = "/run/monitor-image-update.lock"
+IMGUP_DUMP_DIR = "/var/backups/monitor-image-update"
+IMGUP_DUMP_KEEP = 3          # дампов на контейнер
+IMGUP_WAIT = 180             # секунд ждать, пока новый контейнер заработает (и станет healthy)
+IMGUP_ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C",
+             "HOME": "/root"}   # ~/.docker/config.json: вход в закрытые реестры (ghcr.io)
+IMGUP_INFO_FMT = ("{{json .Config.Labels}}\t{{.Config.Image}}\t{{.Image}}\t{{.State.Status}}\t"
+                  "{{if .State.Health}}{{.State.Health.Status}}{{end}}")
+IMGUP_DB = {"postgres": "postgres", "postgis": "postgres", "timescaledb": "postgres", "timescaledb-ha": "postgres",
+            "mysql": "mysql", "mariadb": "mysql", "percona-server": "mysql", "percona": "mysql"}
+
+
+def _imgup_sh(cmd: list[str], timeout: int = 60, env: dict | None = None) -> tuple[bool, str]:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace",
+                           env=env or IMGUP_ENV)
+    except subprocess.TimeoutExpired:
+        return False, "timeout"
+    except OSError as e:
+        return False, str(e)
+    return r.returncode == 0, (r.stdout + r.stderr).strip()
+
+
+def imgup_db_kind(image: str) -> str | None:
+    """«postgres:16-alpine», «docker.io/library/mariadb:11» → postgres / mysql; другое — None."""
+    repo = image.split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0]
+    return IMGUP_DB.get(repo)
+
+
+def imgup_info(name: str) -> dict:
+    """Метки compose, образ и состояние контейнера; {"error": …} — не compose или не найден."""
+    ok, out = _imgup_sh(["docker", "inspect", "--format", IMGUP_INFO_FMT, name], 30)
+    p = out.split("\t")
+    if not ok or len(p) != 5:
+        return {"error": "container not found"}
+    try:
+        labels = json.loads(p[0]) or {}
+    except ValueError:
+        labels = {}
+    project = labels.get("com.docker.compose.project") or ""
+    service = labels.get("com.docker.compose.service") or ""
+    workdir = labels.get("com.docker.compose.project.working_dir") or ""
+    files = [f for f in (labels.get("com.docker.compose.project.config_files") or "").split(",") if f]
+    if not project or not service or not workdir or not files:
+        return {"error": "not a docker compose container"}
+    if not os.path.isabs(workdir) or not os.path.isdir(workdir):
+        return {"error": f"compose project directory is gone: {workdir}"}
+    files = [f if os.path.isabs(f) else os.path.join(workdir, f) for f in files]
+    if not all(os.path.isfile(f) for f in files):
+        return {"error": "compose file is gone"}
+    return {"project": project, "service": service, "workdir": workdir, "files": files, "image": p[1],
+            "id": p[2], "state": p[3], "health": p[4].strip()}
+
+
+def imgup_compose(info: dict) -> list[str]:
+    cmd = ["docker", "compose", "-p", info["project"], "--project-directory", info["workdir"]]
+    for f in info["files"]:
+        cmd += ["-f", f]
+    return cmd
+
+
+def imgup_env(name: str) -> dict:
+    """Переменные окружения контейнера (для пользователя и пароля базы); наружу не выдаются."""
+    ok, out = _imgup_sh(["docker", "inspect", "--format", "{{json .Config.Env}}", name], 30)
+    try:
+        items = json.loads(out) if ok else []
+    except ValueError:
+        items = []
+    env = {}
+    for it in items or []:
+        if isinstance(it, str) and "=" in it:
+            k, v = it.split("=", 1)
+            env[k] = v
+    return env
+
+
+def imgup_prune_dumps(name: str) -> None:
+    try:
+        old = sorted(f for f in os.listdir(IMGUP_DUMP_DIR) if f.startswith(name + "-") and f.endswith(".sql.gz"))
+    except OSError:
+        return
+    for f in old[:-IMGUP_DUMP_KEEP]:
+        try:
+            os.remove(os.path.join(IMGUP_DUMP_DIR, f))
+        except OSError:
+            pass
+
+
+def imgup_dump(name: str, kind: str) -> dict:
+    """Дамп всей базы из работающего контейнера в IMGUP_DUMP_DIR (gzip, только root): {"path", "size"} или
+    {"error"}. Пароль передаётся через окружение docker exec, а не в командной строке."""
+    env = imgup_env(name)
+    run_env = dict(IMGUP_ENV)
+    if kind == "postgres":
+        user = env.get("POSTGRES_USER") or "postgres"
+        run_env["PGPASSWORD"] = env.get("POSTGRES_PASSWORD") or ""
+        variants = [["docker", "exec", "-e", "PGPASSWORD", name, "pg_dumpall", "-U", user, "--clean", "--if-exists"]]
+    else:
+        pwd = env.get("MARIADB_ROOT_PASSWORD") or env.get("MYSQL_ROOT_PASSWORD")
+        if pwd is None:
+            return {"error": "no root password in the container environment, cannot dump"}
+        run_env["MYSQL_PWD"] = pwd
+        variants = [["docker", "exec", "-e", "MYSQL_PWD", name, tool, "-uroot", "--all-databases",
+                     "--single-transaction", "--routines", "--events"] for tool in ("mariadb-dump", "mysqldump")]
+    os.makedirs(IMGUP_DUMP_DIR, mode=0o700, exist_ok=True)
+    path = os.path.join(IMGUP_DUMP_DIR, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.sql.gz")
+    err = "dump failed"
+    for cmd in variants:
+        raw_size = 0
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as gz, \
+                    tempfile.TemporaryFile() as errf:
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, env=run_env)
+                with proc.stdout:
+                    for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
+                        gz.write(chunk)
+                        raw_size += len(chunk)
+                rc = proc.wait(timeout=60)
+                errf.seek(0)
+                stderr = errf.read(20000).decode("utf-8", "replace")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            rc, stderr = 1, str(e)
+        size = os.path.getsize(path) if os.path.exists(path) else 0
+        if rc == 0 and raw_size > 100:
+            imgup_prune_dumps(name)
+            return {"path": path, "size": size}
+        err = (stderr.strip().splitlines() or [f"exit {rc}"])[-1][:200]
+        if rc not in (126, 127):  # нет такой программы в образе — пробуем следующую
+            break
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return {"error": f"dump failed: {err}"}
+
+
+def imgup_wait(name: str, deadline: float) -> tuple[str, str]:
+    """Ждать, пока новый контейнер работает (и healthy, если есть healthcheck): (состояние, health)."""
+    state, health = "?", ""
+    while True:
+        ok, out = _imgup_sh(["docker", "inspect", "--format",
+                             "{{.State.Status}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}", name], 30)
+        if ok:
+            state, __, health = out.partition("\t")
+            health = health.strip()
+            if state == "running" and health in ("", "healthy"):
+                return state, health
+            if state in ("exited", "dead") or health == "unhealthy":
+                return state, health
+        if time.time() >= deadline:
+            return state, health
+        time.sleep(3)
+
+
+def image_update(name: str) -> dict:
+    """Обновить образ контейнера docker compose. Итог — JSON для бота (без паролей и окружения)."""
+    res = {"ok": False, "name": name, "steps": []}
+    if not IMGUP_NAME_RE.match(name):
+        res["error"] = "bad container name"
+        return res
+    if not shutil.which("docker"):
+        res["error"] = "docker is not installed"
+        return res
+    try:
+        lock = os.open(IMGUP_LOCK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        res["error"] = "image update is already running"
+        return res
+    try:
+        info = imgup_info(name)
+        if "error" in info:
+            res["error"] = info["error"]
+            return res
+        res.update({"project": info["project"], "service": info["service"], "image": info["image"],
+                    "old_id": info["id"]})
+        compose = imgup_compose(info)
+        ok, out = _imgup_sh(compose + ["pull", info["service"]], 1200)
+        res["steps"].append("pull: " + ("ok" if ok else (out.splitlines() or ["error"])[-1][:200]))
+        if not ok:
+            res["error"] = "pull failed"
+            return res
+        ok, new_id = _imgup_sh(["docker", "image", "inspect", "--format", "{{.Id}}", info["image"]], 30)
+        res["new_id"] = new_id if ok else ""
+        if ok and new_id == info["id"]:
+            res.update({"ok": True, "changed": False, "state": info["state"], "health": info["health"]})
+            return res
+        kind = imgup_db_kind(info["image"])
+        if kind:
+            if info["state"] != "running":
+                res["error"] = "database container is not running, cannot dump"
+                return res
+            d = imgup_dump(name, kind)
+            if "error" in d:
+                res["error"] = d["error"]
+                return res
+            res["dump"], res["dump_size"] = d["path"], d["size"]
+            res["steps"].append("dump: ok")
+        ok, out = _imgup_sh(compose + ["up", "-d", "--no-deps", info["service"]], 600)
+        res["steps"].append("up: " + ("ok" if ok else (out.splitlines() or ["error"])[-1][:200]))
+        if not ok:
+            res["error"] = "up failed"
+            return res
+        res["state"], res["health"] = imgup_wait(name, time.time() + IMGUP_WAIT)
+        ok, cur = _imgup_sh(["docker", "inspect", "--format", "{{.Image}}", name], 30)
+        res["new_id"] = cur if ok else res.get("new_id", "")
+        res["changed"] = True
+        res["ok"] = res["state"] == "running" and res["health"] in ("", "healthy")
+        if not res["ok"]:
+            res["error"] = "container did not start"
+        return res
+    finally:
+        os.close(lock)
+
 SPEED_HOST = "speed.cloudflare.com"
 SPEED_LOCK = "/run/monitor-agent-speedtest.lock"
 URL_RE = re.compile(r"^https://([A-Za-z0-9.-]{1,253})(?::(\d{1,5}))?(/[A-Za-z0-9._~/%+=&?-]{0,300})?$")
@@ -1584,6 +1809,7 @@ def parse_action(cmd: str) -> list[str] | None:
         apt-upgrade security|all — установить обновления в фоне (служба monitor-agent-apt)
         reboot                   — перезагрузка через 5 секунд
         lastlog ctr|svc NAME     — время последней строки лога контейнера или службы (unix-время в out, пусто — нет)
+        image-update NAME        — обновить образ контейнера docker compose (дамп базы, pull, up -d; JSON в out, v15)
     """
     p = cmd.split()
     if not p:
@@ -1618,10 +1844,15 @@ def parse_action(cmd: str) -> list[str] | None:
     if p[0] == "lastlog" and len(p) == 3 and p[1] in ("svc", "ctr"):
         ok = SVC_RE.match(p[2]) if p[1] == "svc" else CTR_RE.match(p[2])
         return p if ok else None
+    if p[0] == "image-update" and len(p) == 2 and IMGUP_NAME_RE.match(p[1]):
+        return p
     return None
 
 
 def action(p: list[str]) -> dict:
+    if p[0] == "image-update":
+        res = image_update(p[1])
+        return {"ok": res["ok"], "out": json.dumps(res, ensure_ascii=False)}
     if p[0] == "lastlog":
         if p[1] == "ctr" and not shutil.which("docker"):
             return {"ok": False, "out": "docker is not installed"}

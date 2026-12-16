@@ -205,8 +205,8 @@ UK = {
         ", SSL сплив",
     "🐳 <b>Новые версии образов Docker</b>":
         "🐳 <b>Нові версії образів Docker</b>",
-    "Обновить: в папке проекта <code>docker compose pull</code>, затем <code>docker compose up -d</code>.":
-        "Оновити: у теці проєкту <code>docker compose pull</code>, потім <code>docker compose up -d</code>.",
+    "Обновить — кнопкой ниже: бот скачает образ и пересоздаст контейнер, у баз данных сначала сделает дамп. Вручную: в папке проекта <code>docker compose pull</code>, затем <code>docker compose up -d</code>.":
+        "Оновити — кнопкою нижче: бот завантажить образ і перестворить контейнер, для баз даних спочатку зробить дамп. Вручну: у теці проєкту <code>docker compose pull</code>, потім <code>docker compose up -d</code>.",
     "🐳 <b>Образы Docker</b>":
         "🐳 <b>Образи Docker</b>",
     "Контейнеров нет.":
@@ -259,6 +259,48 @@ UK = {
         '✅ {name}: знову в порядку — {line}',
     '{name}: файла ещё нет (скрипт не запускался)':
         '{name}: файлу ще немає (скрипт не запускався)',
+    "⬆️ Обновить {name}":
+        "⬆️ Оновити {name}",
+    "⬆️ <b>Обновить контейнер {name}</b> на {server}?":
+        "⬆️ <b>Оновити контейнер {name}</b> на {server}?",
+    "Бот скачает новую версию образа (docker compose pull) и пересоздаст только этот сервис (docker compose up -d). Контейнер будет недоступен несколько секунд.":
+        "Бот завантажить нову версію образу (docker compose pull) і перестворить лише цей сервіс (docker compose up -d). Контейнер буде недоступний кілька секунд.",
+    "🗄 Это база данных: перед пересозданием будет дамп в /var/backups/monitor-image-update. Не удался дамп — контейнер не трогаем.":
+        "🗄 Це база даних: перед перестворенням буде дамп у /var/backups/monitor-image-update. Якщо дамп не вдався — контейнер не чіпаємо.",
+    "Если новой версии на самом деле нет, контейнер не перезапускается.":
+        "Якщо нової версії насправді немає, контейнер не перезапускається.",
+    "контейнер запущен не через docker compose, обновите его вручную":
+        "контейнер запущено не через docker compose, оновіть його вручну",
+    "уже идёт обновление другого образа, попробуйте позже":
+        "вже йде оновлення іншого образу, спробуйте пізніше",
+    "контейнер не найден":
+        "контейнер не знайдено",
+    "не удалось скачать образ":
+        "не вдалося завантажити образ",
+    "не удалось пересоздать контейнер":
+        "не вдалося перестворити контейнер",
+    "новый контейнер не заработал":
+        "новий контейнер не запрацював",
+    "база не работает, дамп сделать нельзя — не обновляю":
+        "база не працює, дамп зробити неможливо — не оновлюю",
+    "Образ: {image}":
+        "Образ: {image}",
+    "Новой версии нет: скачанный образ тот же, контейнер не перезапускался.":
+        "Нової версії немає: завантажений образ той самий, контейнер не перезапускався.",
+    "Было: {old} → стало: {new}":
+        "Було: {old} → стало: {new}",
+    "Дамп базы: {path} ({size})":
+        "Дамп бази: {path} ({size})",
+    "Контейнер: {state}":
+        "Контейнер: {state}",
+    "Ошибка: {err}":
+        "Помилка: {err}",
+    "Контейнер не трогали.":
+        "Контейнер не чіпали.",
+    "Прежний образ остался на сервере (ID {id}).":
+        "Попередній образ лишився на сервері (ID {id}).",
+    "Шаги: {steps}":
+        "Кроки: {steps}",
 }
 
 EN = {
@@ -464,8 +506,8 @@ EN = {
         ", SSL expired",
     "🐳 <b>Новые версии образов Docker</b>":
         "🐳 <b>New Docker image versions</b>",
-    "Обновить: в папке проекта <code>docker compose pull</code>, затем <code>docker compose up -d</code>.":
-        "To update: in the project folder run <code>docker compose pull</code>, then <code>docker compose up -d</code>.",
+    "Обновить — кнопкой ниже: бот скачает образ и пересоздаст контейнер, у баз данных сначала сделает дамп. Вручную: в папке проекта <code>docker compose pull</code>, затем <code>docker compose up -d</code>.":
+        "To update, use the button below: the bot pulls the image and recreates the container, dumping databases first. Manually: in the project folder run <code>docker compose pull</code>, then <code>docker compose up -d</code>.",
     "🐳 <b>Образы Docker</b>":
         "🐳 <b>Docker images</b>",
     "Контейнеров нет.":
@@ -518,4 +560,46 @@ EN = {
         '✅ {name}: back to normal — {line}',
     '{name}: файла ещё нет (скрипт не запускался)':
         '{name}: no file yet (the script has not run)',
+    "⬆️ Обновить {name}":
+        "⬆️ Update {name}",
+    "⬆️ <b>Обновить контейнер {name}</b> на {server}?":
+        "⬆️ <b>Update container {name}</b> on {server}?",
+    "Бот скачает новую версию образа (docker compose pull) и пересоздаст только этот сервис (docker compose up -d). Контейнер будет недоступен несколько секунд.":
+        "The bot will pull the new image version (docker compose pull) and recreate only this service (docker compose up -d). The container will be unavailable for a few seconds.",
+    "🗄 Это база данных: перед пересозданием будет дамп в /var/backups/monitor-image-update. Не удался дамп — контейнер не трогаем.":
+        "🗄 This is a database: it will be dumped to /var/backups/monitor-image-update before recreating. If the dump fails, the container is left alone.",
+    "Если новой версии на самом деле нет, контейнер не перезапускается.":
+        "If there is actually no new version, the container is not restarted.",
+    "контейнер запущен не через docker compose, обновите его вручную":
+        "the container was not started with docker compose, update it manually",
+    "уже идёт обновление другого образа, попробуйте позже":
+        "another image update is running, try again later",
+    "контейнер не найден":
+        "container not found",
+    "не удалось скачать образ":
+        "could not pull the image",
+    "не удалось пересоздать контейнер":
+        "could not recreate the container",
+    "новый контейнер не заработал":
+        "the new container did not start",
+    "база не работает, дамп сделать нельзя — не обновляю":
+        "the database is not running, cannot dump it — not updating",
+    "Образ: {image}":
+        "Image: {image}",
+    "Новой версии нет: скачанный образ тот же, контейнер не перезапускался.":
+        "No new version: the pulled image is the same, the container was not restarted.",
+    "Было: {old} → стало: {new}":
+        "Was: {old} → now: {new}",
+    "Дамп базы: {path} ({size})":
+        "Database dump: {path} ({size})",
+    "Контейнер: {state}":
+        "Container: {state}",
+    "Ошибка: {err}":
+        "Error: {err}",
+    "Контейнер не трогали.":
+        "The container was not touched.",
+    "Прежний образ остался на сервере (ID {id}).":
+        "The previous image is still on the server (ID {id}).",
+    "Шаги: {steps}":
+        "Steps: {steps}",
 }

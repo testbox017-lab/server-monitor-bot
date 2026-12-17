@@ -79,7 +79,7 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if STATE.maint_until and not STATE.in_maintenance(time.time()):
         STATE.maint_until = 0.0  # обслуживание кончилось по времени
         STATE.save()
-        await broadcast(ctx.bot, maint_end_text())
+        await broadcast(ctx.bot, maint_end_text(), kind="info")
     try:
         await run_autoban(ctx.bot)
     except Exception:
@@ -285,7 +285,7 @@ async def status_feed_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     now = time.time()
     silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
     for text in msgs:
-        await broadcast(ctx.bot, text, silent=silent)
+        await broadcast(ctx.bot, text, silent=silent, kind="info")
 
 
 async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -300,7 +300,7 @@ async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         now = time.time()
         silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
         markup = images.update_kb(fresh) if CFG.get("actions_enabled", True) else None
-        await broadcast(ctx.bot, images.new_text(fresh), markup, silent=silent)
+        await broadcast(ctx.bot, images.new_text(fresh), markup, silent=silent, kind="info")
 
 
 async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -478,12 +478,12 @@ async def error_digest_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     errdigest.reset(STATE, now)
     await asyncio.to_thread(STATE.save)
     if text:
-        await broadcast(ctx.bot, text, silent=checks.in_quiet_hours(CFG, now))
+        await broadcast(ctx.bot, text, silent=checks.in_quiet_hours(CFG, now), kind="info")
 
 
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
-    await broadcast(ctx.bot, text, status_kb())
+    await broadcast(ctx.bot, text, status_kb(), kind="info")
 
 
 def reschedule(app: Application) -> None:

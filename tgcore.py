@@ -123,10 +123,12 @@ def _queue(chat_id: int, text: str, markup, silent: bool, now: float) -> None:
 PUSH = None  # push.notify, если включены push-уведомления в приложение (ставит bot.py)
 
 
-async def broadcast(bot, text: str, markup=None, silent: bool = False) -> None:
+async def broadcast(bot, text: str, markup=None, silent: bool = False, kind: str = "alert") -> None:
+    """Сообщение во все разрешённые чаты и push. kind="info" — не тревога (отчёт, сводка, итог действия, новость):
+    в приложении с режимом «только тревоги» push не придёт."""
     if PUSH is not None:
         try:
-            PUSH(text, silent)
+            PUSH(text, silent, kind)
         except Exception:
             log.exception("Push: не удалось поставить в очередь")
     for chat_id in CFG["allowed_chats"]:

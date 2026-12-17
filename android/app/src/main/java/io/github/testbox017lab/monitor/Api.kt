@@ -231,11 +231,17 @@ data class PushOptions(
 )
 
 @Serializable
-data class PushInfo(val enabled: Boolean = false, val options: PushOptions = PushOptions(), val registered: Boolean = false)
+data class PushInfo(val enabled: Boolean = false, val options: PushOptions = PushOptions(), val registered: Boolean = false,
+                    val mode: String = "all")
 
 suspend fun Api.pushInfo(): PushInfo = get("/push")
 suspend fun Api.pushRegister(fcm: String) {
     bytes("/push?token=" + java.net.URLEncoder.encode(fcm, "UTF-8"), post = true)
+}
+
+/** Какие push получать: "alerts" — только тревоги, "all" — все сообщения бота. */
+suspend fun Api.pushMode(mode: String) {
+    bytes("/push?mode=$mode", post = true)
 }
 
 @Serializable

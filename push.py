@@ -45,6 +45,8 @@ class PushError(Exception):
     pass
 
 
+MODES = ("all", "alerts")
+
 def conf() -> dict | None:
     c = CFG.get("push")
     return c if isinstance(c, dict) and c.get("service_account") and c.get("google_services") else None
@@ -179,10 +181,24 @@ def targets() -> list[dict]:
     return [d for d in devices() if d.get("fcm")]
 
 
-def send_all(text: str, silent: bool, now: float | None = None) -> int:
-    """Разослать push всем устройствам с токеном FCM. Возвращает, сколько ушло. Блокирующая — из потока."""
+def mode(d: dict) -> str:
+    """Какие сообщения устройство хочет получать: all — все, alerts — только тревоги (без отчётов и сводок)."""
+    m = d.get("push_mode")
+    return m if m in MODES else "all"
+
+
+def set_mode(name: str, m: str) -> bool:
+    if m not in MODES:
+        return False
+    S.set("api_devices", [({**d, "push_mode": m} if d["name"] == name else d) for d in devices()])
+    return True
+
+
+def send_all(text: str, silent: bool, now: float | None = None, kind: str = "alert") -> int:
+    """Разослать push всем устройствам с токеном FCM. kind=info (отчёт, сводка, итог действия) не уходит
+    устройствам с режимом «только тревоги». Возвращает, сколько ушло. Блокирующая — из потока."""
     c = conf()
-    devs = targets()
+    devs = [d for d in targets() if kind != "info" or mode(d) == "all"]
     if c is None or not devs or not available():
         return 0
     now = now or time.time()
@@ -246,19 +262,19 @@ def register(name: str, fcm: str) -> bool:
     return True
 
 
-def _safe_send(text: str, silent: bool) -> None:
+def _safe_send(text: str, silent: bool, kind: str = "alert") -> None:
     try:
-        send_all(text, silent)
+        send_all(text, silent, kind=kind)
     except Exception:
         log.exception("Push: сбой отправки")
 
 
-def notify(text: str, silent: bool = False) -> None:
+def notify(text: str, silent: bool = False, kind: str = "alert") -> None:
     """Из tgcore.broadcast: отправить в фоне, Telegram не ждёт."""
     if conf() is None or not targets():
         return
     try:
-        task = asyncio.get_running_loop().create_task(asyncio.to_thread(_safe_send, text, silent))
+        task = asyncio.get_running_loop().create_task(asyncio.to_thread(_safe_send, text, silent, kind))
     except RuntimeError:
         return
     TASKS.add(task)

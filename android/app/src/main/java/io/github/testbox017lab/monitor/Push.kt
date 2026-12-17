@@ -14,10 +14,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -198,6 +201,7 @@ fun PushSection(api: Api) {
     var status by remember { mutableStateOf("Проверяю push-уведомления…") }
     var on by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var onlyAlerts by remember { mutableStateOf(false) }
 
     fun act(block: suspend () -> String) {
         busy = true
@@ -215,6 +219,7 @@ fun PushSection(api: Api) {
     LaunchedEffect(Unit) {
         val info = try { api.pushInfo() } catch (e: ApiError) { status = e.message ?: ""; return@LaunchedEffect }
         on = info.registered && Push.permitted(ctx)
+        onlyAlerts = info.mode == "alerts"
         status = when {
             !info.enabled -> "На сервере push не настроен (секция push в config.yaml бота)."
             on -> "Push-уведомления включены."
@@ -229,5 +234,20 @@ fun PushSection(api: Api) {
         else Button(onClick = {
             if (Push.permitted(ctx)) act { Push.enable(ctx, api) } else ask.launch(Manifest.permission.POST_NOTIFICATIONS)
         }, enabled = !busy) { Text("Включить") }
+        if (on) Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Только тревоги")
+                Text("Без отчётов, сводок, новостей хостингов, тарифов и итогов действий.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = onlyAlerts, enabled = !busy, onCheckedChange = { v ->
+                busy = true
+                scope.launch {
+                    try { api.pushMode(if (v) "alerts" else "all"); onlyAlerts = v }
+                    catch (e: ApiError) { status = e.message ?: "Ошибка" }
+                    busy = false
+                }
+            })
+        }
     }
 }

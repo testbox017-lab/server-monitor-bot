@@ -29,6 +29,7 @@
   POST /api/v1/alerts/ack?key=K | snooze?key=K&sec=3600 | ackall | mute?sec=N|off|morning | maint?sec=N|off
 Push-уведомления (push.py, секция push: в config.yaml):
   GET  /api/v1/push                   включены ли и настройки Firebase для приложения
+  POST /api/v1/push?mode=alerts|all  какие push получать: только тревоги или все сообщения
   POST /api/v1/push?token=FCM         токен устройства для push (пустой — выключить)
 
 HTTP разбирается вручную (asyncio, без новых зависимостей): только GET, заголовки до 16 КБ, 10 с на запрос,
@@ -428,7 +429,7 @@ async def _run(token: str, p, device: str) -> None:
     who = _('📱 Из приложения «{name}»', name=html.escape(device))
     desc = html.escape(actions.describe(p))
     if APP is not None:
-        await broadcast(APP.bot, f"{who}\n⏳ {desc}…", silent=True)
+        await broadcast(APP.bot, f"{who}\n⏳ {desc}…", silent=True, kind="info")
     try:
         ok, out = await asyncio.to_thread(ACT.execute, p)
     except Exception as e:  # noqa: BLE001
@@ -438,7 +439,7 @@ async def _run(token: str, p, device: str) -> None:
     text = f"{'✅' if ok else '❌'} {desc}\n<pre>{html.escape(out)}</pre>"
     JOBS[token] = dict(JOBS.get(token) or {}, state="done", ok=ok, html=text, ts=time.time())
     if APP is not None:
-        await broadcast(APP.bot, f"{who}\n{text}")
+        await broadcast(APP.bot, f"{who}\n{text}", kind="info")
 
 
 # ---------- HTTP ----------
@@ -514,11 +515,16 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             if method == "POST":
                 if push.conf() is None:
                     return _err(409, "push is not configured on the server")
-                if not push.register(dev["name"], query.get("token", "")):
-                    return _err(400, "bad FCM token")
-                return _json(200, {"ok": True, "registered": bool(query.get("token", "").strip())})
+                if "mode" in query and not push.set_mode(dev["name"], query["mode"]):
+                    return _err(400, "mode: " + ", ".join(push.MODES))
+                if "token" in query or "mode" not in query:
+                    if not push.register(dev["name"], query.get("token", "")):
+                        return _err(400, "bad FCM token")
+                d = find_device(dev["name"]) or {}
+                return _json(200, {"ok": True, "registered": bool(d.get("fcm")), "mode": push.mode(d)})
             opts = await asyncio.to_thread(push.options)
-            return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm"))})
+            return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm")),
+                               "mode": push.mode(dev)})
         if path == ["alerts"]:
             return _json(200, alerts_data(now))
         if path[:1] == ["alerts"] and len(path) == 2:

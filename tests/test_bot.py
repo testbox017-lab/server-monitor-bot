@@ -1677,7 +1677,7 @@ class BotButtonsTest(unittest.TestCase):
         alerts = [checks.Alert(f"🚨 проблема {i} <x>", f"svc:s{i}", "alert") for i in range(5)]
         sent = []
 
-        async def fake_broadcast(bot, text, markup=None, silent=False):
+        async def fake_broadcast(bot, text, markup=None, silent=False, kind="alert"):
             sent.append((text, markup))
         with mock.patch.object(checks, "step", return_value=alerts), \
              mock.patch.object(updater, "last_result", return_value=None), \
@@ -1787,7 +1787,7 @@ class BotButtonsTest(unittest.TestCase):
         b = self.bot
         sent = []
 
-        async def fake_broadcast(bot, text, markup=None, silent=False):
+        async def fake_broadcast(bot, text, markup=None, silent=False, kind="alert"):
             sent.append(text)
         res = {"ok": True, "sha": "b" * 40, "from": "a" * 40, "finished": 123.0, "notes": []}
         b.STATE.update_reported = None
@@ -3551,7 +3551,7 @@ class RemoteBotTest(unittest.TestCase):
             sent = []
             alert = checks.Alert("[ovh] ❌ Служба ssh не работает (failed)", "ovh|svc:ssh", "alert", server="ovh")
 
-            async def fake_broadcast(bot, text, markup=None, silent=False):
+            async def fake_broadcast(bot, text, markup=None, silent=False, kind="alert"):
                 sent.append(text)
             ctx = mock.MagicMock()
             with mock.patch.object(checks, "step", return_value=[alert]), \

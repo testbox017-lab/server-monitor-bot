@@ -220,6 +220,32 @@ class ApiActionsTest(unittest.TestCase):
     def post(self, target, token=None):
         return call(target, token or self.full, method="POST")
 
+    def test_alert_ops(self):
+        st_ = bot.STATE
+        key = "cpu"
+        with mock.patch.object(st_, "active", {key: "x"}), mock.patch.object(st_, "acked", []), \
+                mock.patch.object(st_, "snoozed", {}), mock.patch.object(st_, "save"), \
+                mock.patch.object(st_, "mute_until", 0.0), mock.patch.object(st_, "maint_until", 0.0):
+            self.assertEqual(self.post("/api/v1/alerts/ack?key=cpu", self.read)[0], 403)
+            self.assertEqual(call("/api/v1/alerts/ack?key=cpu", self.full)[0], 405)   # только POST
+            st, _c, body = self.post("/api/v1/alerts/ack?key=cpu")
+            self.assertEqual(st, 200, body)
+            self.assertEqual(st_.acked, ["cpu"])
+            self.assertEqual(self.post("/api/v1/alerts/ack?key=disk")[0], 410)
+            st, _c, _b = self.post("/api/v1/alerts/snooze?key=cpu&sec=3600")
+            self.assertEqual((st, st_.snoozed["cpu"]), (200, NOW + 3600))
+            self.assertEqual(self.post("/api/v1/alerts/snooze?key=cpu&sec=999999")[0], 400)
+            st, _c, body = self.post("/api/v1/alerts/mute?sec=3600")
+            self.assertEqual((st, st_.mute_until), (200, NOW + 3600))
+            self.assertIn("🔕", json.loads(body)["note"])
+            self.post("/api/v1/alerts/mute?sec=off")
+            self.assertEqual(st_.mute_until, 0.0)
+            self.post("/api/v1/alerts/maint?sec=1800")
+            self.assertEqual(st_.maint_until, NOW + 1800)
+            self.assertEqual(self.post("/api/v1/alerts/maint?sec=morning")[0], 400)
+            self.assertEqual(self.post("/api/v1/alerts/nope")[0], 404)
+            self.assertEqual(self.post("/api/v1/alerts/ackall")[0], 200)
+
     def test_read_token_cannot_act(self):
         st, _c, body = self.post("/api/v1/actions/prepare?server=local&kind=svc&arg=cron", self.read)
         self.assertEqual(st, 403)

@@ -114,7 +114,7 @@ val JSON = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
 private val HTTP = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
-    .readTimeout(90, TimeUnit.SECONDS)  // карточка и отчёт собираются на сервере несколько секунд
+    .readTimeout(200, TimeUnit.SECONDS)  // тест скорости через агента — до 150 с, apt update — до минуты-двух
     .build()
 
 class Api(private val conn: Connection) {
@@ -253,3 +253,28 @@ suspend fun Api.alertOp(op: String, key: String? = null, sec: String? = null): O
     val q = listOfNotNull(key?.let { "key=" + e(it) }, sec?.let { "sec=" + e(it) }).joinToString("&")
     return get("/alerts/$op" + if (q.isEmpty()) "" else "?$q", post = true)
 }
+
+@Serializable
+data class Install(val mode: String = "", val label: String = "")
+
+@Serializable
+data class Updates(val html: String = "", val install: List<Install> = emptyList())
+
+@Serializable
+data class Banned(val ips: List<String> = emptyList(), val source: String = "", val error: String? = null)
+
+@Serializable
+data class SpeedTarget(val index: Int = 0, val name: String = "")
+
+@Serializable
+data class SpeedTargets(val targets: List<SpeedTarget> = emptyList())
+
+@Serializable
+data class SpeedResult(val ok: Boolean = false, val html: String = "")
+
+private fun enc2(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+suspend fun Api.updates(id: String, refresh: Boolean = false): Updates =
+    get("/servers/${enc2(id)}/updates" + if (refresh) "?refresh=1" else "")
+suspend fun Api.banned(id: String): Banned = get("/servers/${enc2(id)}/banned")
+suspend fun Api.speedTargets(id: String): SpeedTargets = get("/servers/${enc2(id)}/speed")
+suspend fun Api.speed(id: String, target: Int): SpeedResult = get("/servers/${enc2(id)}/speed?target=$target", post = true)

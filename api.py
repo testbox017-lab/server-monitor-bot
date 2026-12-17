@@ -14,6 +14,7 @@
   GET /api/v1/servers                   сводка «🖥 Серверы»: CPU/RAM/диск, алерты, трафик
   GET /api/v1/servers/ID                карточка сервера (HTML как в Telegram); ID — local или имя другого сервера
   GET /api/v1/servers/ID/chart?period=24h   PNG-график (1h, 24h, 7d)
+  GET /api/v1/servers/ID/updates[?refresh=1]  обновления пакетов (HTML) и какие установки можно запустить
   GET /api/v1/servers/ID/procs?by=cpu    топ процессов (cpu или mem), HTML как в Telegram
   GET /api/v1/servers/ID/logs           чьи логи можно смотреть; ?name=…&tail=50 — сами строки (текст)
   GET /api/v1/alerts                    активные алерты, /mute, обслуживание, тихие часы
@@ -56,14 +57,16 @@ import checks
 import cleanup
 import history
 import images
+import pkgupdates
 import push
 import remote
 import report
 import security
+import speedtest
 import updater
 from i18n import _
 from tgcore import ACT, CFG, HIST, INC, REP, S, STATE, allowed, broadcast, host, log, send
-from views import action_services, actions_on, is_service_log, last_row, log_names, make_chart, traffic_numbers
+from views import action_services, actions_on, banned_ips, is_service_log, last_row, log_names, make_chart, traffic_numbers
 
 API_VERSION = 1
 LOCAL = "local"                 # ID своего сервера в адресах API
@@ -78,7 +81,7 @@ QR_TTL = 300                    # сообщение с QR-кодом удаля
 DEVICE_RE = re.compile(r"^[\w.\- ]{1,32}$")
 REPORT_KINDS = ("d", "w", "m", "pm")
 SCOPE_ACTIONS = "actions"       # токен, которому можно действия (/app full); обычный — только чтение
-ACTION_KINDS = ("ctr", "svc", "ban", "unban", "reboot", "clean", "img")
+ACTION_KINDS = ("ctr", "svc", "ban", "unban", "reboot", "clean", "img", "apt")
 JOB_TTL = 3600                  # итог действия хранится час
 JOBS: dict[str, dict] = {}      # token → {"state": running|done, "ok", "html", "desc", "ts", "device"}
 TASKS: set = set()              # фоновые задачи действий (ссылка, чтобы их не собрал сборщик мусора)
@@ -246,6 +249,54 @@ def logs_data(sid: str, name: str, tail: int) -> tuple[int, dict]:
     return 200, {"id": sid, "name": name, "kind": target["kind"], "tail": tail, "text": out}
 
 
+APT_RE = re.compile(r"(?:^pkg:go:|:do:apt:)(security|all)$")
+
+
+def updates_data(sid: str, refresh: bool) -> dict:
+    """Окно «📦 Обновления пакетов» — тот же текст, что в Telegram, и какие установки сейчас можно запустить
+    (по кнопкам того же окна: нет кнопки — идёт установка, нечего ставить или действия выключены). Блокирующая."""
+    if sid == LOCAL:
+        from settings_menu import pkg_view
+        if refresh:
+            ACT._helper("apt-refresh", timeout=600)
+        text, markup = pkg_view()
+    else:
+        from remote_menu import rupd_view
+        text, markup = rupd_view(sid, refresh)
+    install = []
+    for row in markup.inline_keyboard:
+        for b in row:
+            m = APT_RE.search(b.callback_data or "")
+            if m:
+                install.append({"mode": m.group(1), "label": b.text})
+    return {"id": sid, "html": text, "install": install}
+
+
+def banned_data(sid: str) -> dict:
+    """«🚫 Заблокированные IP»: у своего сервера — правила ufw бота (помощник), у другого — fail2ban агента.
+    error — помощник не ответил. Блокирующая."""
+    if sid == LOCAL:
+        ips = banned_ips()
+        if ips is None:
+            return {"id": sid, "ips": [], "source": "ufw", "error": _('Не удалось получить список')}
+        return {"id": sid, "ips": [str(i) for i in ips], "source": "ufw"}
+    return {"id": sid, "ips": remote.banned_ips(sid), "source": "fail2ban"}
+
+
+def speed_targets() -> dict:
+    return {"targets": [{"index": i, "name": t["name"]} for i, t in enumerate(speedtest.targets(CFG))]}
+
+
+def speed_run(sid: str, idx: int) -> tuple[int, dict]:
+    """Тест скорости, как «🚀 Тест скорости»: ~30 с, текст итога. Один тест на сервер за раз."""
+    lst = speedtest.targets(CFG)
+    if not 0 <= idx < len(lst):
+        return 400, {"error": f"target: 0..{len(lst) - 1}"}
+    t = lst[idx]
+    res, err = speedtest.run("" if sid == LOCAL else sid, t["url"])
+    return 200, {"ok": res is not None, "html": speedtest.result_text(server_title(sid), res, err, t["name"])}
+
+
 def alerts_data(now: float | None = None) -> dict:
     now = now or time.time()
     items = []
@@ -362,13 +413,30 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
     title = server_title(sid)
     head = f"🖥 <b>{html.escape(title)}</b>\n"
     ctrs, svcs = action_targets(sid)
-    warn = ""
+    warn = text = ""
     if kind in ("ctr", "img") and arg not in ctrs:
         return 400, {"error": _('Контейнера {name} нет среди отслеживаемых', name=arg)}
     if kind == "svc" and arg not in svcs:
         return 400, {"error": _('Службу {name} перезапускать нельзя: её нет в списке разрешённых', name=arg)}
     if kind in ("ban", "unban") and not security.public_ip(arg):
         return 400, {"error": _('Это не публичный IP-адрес: {ip}', ip=arg)}
+    if kind == "apt":
+        if arg not in pkgupdates.MODES:
+            return 400, {"error": "arg: " + ", ".join(pkgupdates.MODES)}
+        if sid == LOCAL:
+            if pkgupdates.running():
+                return 409, {"error": _('установка обновлений уже идёт')}
+            chosen = pkgupdates.installable(pkgupdates.upgradable() or [], arg)
+            if not chosen:
+                return 400, {"error": _('Нечего устанавливать')}
+            text = head + _('📦 Установить {what}: {len} пак.?', what=pkgupdates.mode_text(arg), len=len(chosen)) \
+                + f"\n<code>{html.escape(pkgupdates.names_short([p.name for p in chosen], 20))}</code>"
+        elif remote.last_data(sid).get("apt_running"):
+            return 409, {"error": _('установка обновлений уже идёт')}
+        warn = _('Установка идёт в фоне, обычно 1–5 минут; итог придёт отдельным сообщением. Сервер сам не '
+                 'перезагружается.')
+        if text:
+            text += "\n\n" + html.escape(warn)
     if kind == "reboot":
         arg = "" if sid == LOCAL else "-"
         warn = _('Сервер и все контейнеры будут недоступны 1–2 минуты.')
@@ -376,7 +444,6 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
         warn = _('Бот внутри будет недоступен несколько секунд.')
     if kind == "ban" and arg in STATE.known_ips and sid == LOCAL:
         warn = _('⚠️ С этого IP раньше был успешный вход по SSH. Если это вы, не блокируйте.')
-    text = ""
     if kind == "clean":
         data, err, old = cleanup.scan("" if sid == LOCAL else sid, ACT._helper)
         if old:
@@ -435,6 +502,10 @@ async def _run(token: str, p, device: str) -> None:
     except Exception as e:  # noqa: BLE001
         log.exception("API: действие %s", p.kind)
         ok, out = False, str(e)
+    if ok and p.kind == "rapt":
+        remote.updates_started(p.arg.split(remote.SEP, 1)[0])
+    if ok and p.kind in ("apt", "rapt"):
+        out = _('Установка запущена, итог придёт отдельным сообщением (обычно через 1–5 минут).')
     out = out.strip()[-1500:] or (_('готово') if ok else _('ошибка без вывода'))
     text = f"{'✅' if ok else '❌'} {desc}\n<pre>{html.escape(out)}</pre>"
     JOBS[token] = dict(JOBS.get(token) or {}, state="done", ok=ok, html=text, ts=time.time())
@@ -475,7 +546,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     await _seen(dev["name"], ip)
     path = path[2:]
     post_only = (path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
-    if path != ["push"] and (method == "POST") != post_only:
+    both = path == ["push"] or (len(path) == 3 and path[0] == "servers" and path[2] == "speed")
+    if not both and (method == "POST") != post_only:
         return _err(405, "POST only for actions, alert operations and push")
     try:
         if path == ["ping"]:
@@ -491,6 +563,18 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 return _json(200, await asyncio.to_thread(card_data, sid))
             if path[2] == "actions":
                 return _json(200, actions_data(sid, dev))
+            if path[2] == "banned":
+                return _json(200, await asyncio.to_thread(banned_data, sid))
+            if path[2] == "speed":
+                if method == "GET":
+                    return _json(200, speed_targets())
+                try:
+                    idx = int(query.get("target", "0"))
+                except ValueError:
+                    return _err(400, "target: number")
+                return _json(*await asyncio.to_thread(speed_run, sid, idx))
+            if path[2] == "updates":
+                return _json(200, await asyncio.to_thread(updates_data, sid, query.get("refresh") == "1"))
             if path[2] == "procs":
                 by = query.get("by", "cpu")
                 if by not in ("cpu", "mem"):

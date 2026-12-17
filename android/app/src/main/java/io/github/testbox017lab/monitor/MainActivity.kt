@@ -327,8 +327,10 @@ fun ServerRow(s: ServerItem, onClick: () -> Unit) {
 fun ServerScreen(api: Api, s: ServerItem) {
     var view by remember(s.id) { mutableStateOf("card") }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("card" to "🖥 Карточка", "procs" to "🔝 Процессы", "logs" to "📜 Логи").forEach { (v, name) ->
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("card" to "🖥 Карточка", "procs" to "🔝 Процессы", "logs" to "📜 Логи", "updates" to "📦 Обновления",
+                "banned" to "🚫 IP", "speed" to "🚀 Скорость").forEach { (v, name) ->
                 FilterChip(selected = view == v, onClick = { view = v }, label = { Text(name) })
             }
         }
@@ -336,6 +338,9 @@ fun ServerScreen(api: Api, s: ServerItem) {
             when (view) {
                 "procs" -> ProcsView(api, s.id)
                 "logs" -> LogsView(api, s.id)
+                "updates" -> UpdatesView(api, s.id)
+                "banned" -> BannedView(api, s.id)
+                "speed" -> SpeedView(api, s.id)
                 else -> CardView(api, s)
             }
         }

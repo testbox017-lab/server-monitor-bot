@@ -154,6 +154,7 @@ class PushService : FirebaseMessagingService() {
         val d = message.data
         val title = d["title"] ?: return
         Push.show(this, title, d["body"] ?: "", d["silent"] == "1")
+        ServersWidget.refresh(this)
     }
 
     override fun onNewToken(token: String) {
@@ -172,6 +173,7 @@ fun PushAuto(api: Api) {
         if (granted) scope.launch { try { Push.enable(ctx, api) } catch (e: Exception) { } }
     }
     LaunchedEffect(Unit) {
+        ServersWidget.refresh(ctx)   // открыли приложение — виджет тоже свежий
         if (!Push.wanted(ctx)) return@LaunchedEffect
         val info = try { api.pushInfo() } catch (e: Exception) { return@LaunchedEffect }
         if (!info.enabled) return@LaunchedEffect

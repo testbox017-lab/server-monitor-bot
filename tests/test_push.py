@@ -176,6 +176,20 @@ class PushTest(unittest.TestCase):
             with mock.patch.object(push, "conf", return_value=None):
                 self.assertEqual(push.send_all("<b>x</b>", False, now=NOW), 0)
 
+    def test_app_test_command(self):
+        with mock.patch.object(push, "send_all", return_value=1) as sa:
+            self.assertIn("Ни одно устройство", asyncio.run(api.push_test()))
+            sa.assert_not_called()
+            push.register("Телефон", FCM)
+            text = asyncio.run(api.push_test())
+            self.assertIn("1 из 1", text)
+            self.assertIn("Проверка push", sa.call_args[0][0])
+            self.assertFalse(sa.call_args[0][1])   # со звуком
+        with mock.patch.object(push, "send_all", return_value=0):
+            self.assertIn("❌", asyncio.run(api.push_test()))
+        with mock.patch.object(push, "conf", return_value=None):
+            self.assertIn("выключены", asyncio.run(api.push_test()))
+
     def test_broadcast_calls_hook(self):
         hook = mock.Mock()
         bot_ = mock.Mock(send_message=mock.AsyncMock())

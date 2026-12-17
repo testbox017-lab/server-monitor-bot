@@ -501,6 +501,16 @@ UK = {
         'Push-сповіщення: увімкнені.',
     'Push-уведомления: выключены (секция push в config.yaml, см. README).':
         'Push-сповіщення: вимкнені (секція push у config.yaml, див. README).',
+    'Ни одно устройство ещё не включило push: откройте приложение на телефоне.':
+        'Жоден пристрій ще не увімкнув push: відкрийте застосунок на телефоні.',
+    '<b>🔔 Проверка push</b>\nУведомления с «{host}» доходят.':
+        '<b>🔔 Перевірка push</b>\nСповіщення з «{host}» доходять.',
+    '🔔 Пробный push отправлен: {n} из {total} ({names}).':
+        '🔔 Пробний push надіслано: {n} з {total} ({names}).',
+    '❌ Push не ушёл ни на одно устройство, подробности — в журнале бота (journalctl -u monitor-bot).':
+        '❌ Push не пішов на жоден пристрій, подробиці — у журналі бота (journalctl -u monitor-bot).',
+    '/app test — пробный push на телефоны.':
+        '/app test — пробний push на телефони.',
 }
 
 EN = {
@@ -1002,4 +1012,14 @@ EN = {
         'Push notifications: on.',
     'Push-уведомления: выключены (секция push в config.yaml, см. README).':
         'Push notifications: off (push section in config.yaml, see README).',
+    'Ни одно устройство ещё не включило push: откройте приложение на телефоне.':
+        'No device has enabled push yet: open the app on the phone.',
+    '<b>🔔 Проверка push</b>\nУведомления с «{host}» доходят.':
+        '<b>🔔 Push test</b>\nNotifications from "{host}" are getting through.',
+    '🔔 Пробный push отправлен: {n} из {total} ({names}).':
+        '🔔 Test push sent: {n} of {total} ({names}).',
+    '❌ Push не ушёл ни на одно устройство, подробности — в журнале бота (journalctl -u monitor-bot).':
+        '❌ Push reached no device, see the bot log (journalctl -u monitor-bot).',
+    '/app test — пробный push на телефоны.':
+        '/app test — send a test push to phones.',
 }

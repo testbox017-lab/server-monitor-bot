@@ -120,6 +120,35 @@ class ApiTest(unittest.TestCase):
         with mock.patch.object(api, "report_data", side_effect=RuntimeError("boom")):
             self.assertEqual(call("/api/v1/report?period=d", self.token)[0], 500)
 
+    def test_procs_and_logs(self):
+        self.assertEqual(call("/api/v1/servers/local/procs?by=io", self.token)[0], 400)
+        with mock.patch.object(api.checks, "top_processes", return_value="<b>top</b>") as top:
+            st, _c, body = call("/api/v1/servers/local/procs?by=mem", self.token)
+        self.assertEqual((st, json.loads(body)["html"]), (200, "<b>top</b>"))
+        top.assert_called_once_with(api.PROCS_N, "mem")
+        with mock.patch.object(api, "log_names", return_value=["web", "cron"]), \
+                mock.patch.object(api, "is_service_log", side_effect=lambda n: n == "cron"):
+            st, _c, body = call("/api/v1/servers/local/logs", self.token)
+            self.assertEqual(json.loads(body)["targets"], [{"name": "web", "kind": "ctr"}, {"name": "cron", "kind": "svc"}])
+            self.assertEqual(call("/api/v1/servers/local/logs?name=evil", self.token)[0], 404)
+            self.assertEqual(call("/api/v1/servers/local/logs?name=web&tail=x", self.token)[0], 400)
+            with mock.patch.object(api.checks, "container_logs", return_value="line1\nline2\n") as cl:
+                st, _c, body = call("/api/v1/servers/local/logs?name=web&tail=999", self.token)
+            self.assertEqual((st, json.loads(body)["text"]), (200, "line1\nline2"))
+            cl.assert_called_once_with("web", 300)
+            with mock.patch.object(api.checks, "service_logs", return_value=None):
+                self.assertEqual(call("/api/v1/servers/local/logs?name=cron", self.token)[0], 502)
+        with mock.patch.object(api.remote, "servers", return_value=[{"name": "ovh"}]), \
+                mock.patch.object(api.remote, "server", return_value={"name": "ovh"}), \
+                mock.patch.object(api.remote, "last_data", return_value={"services": {"docker": "active"}}), \
+                mock.patch.object(api.remote, "watched_containers", return_value=["bot-1"]), \
+                mock.patch.object(api.remote, "logs", return_value="x" * (api.LOGS_MAX + 10)) as rl:
+            st, _c, body = call("/api/v1/servers/ovh/logs", self.token)
+            self.assertEqual(json.loads(body)["targets"], [{"name": "docker", "kind": "svc"}, {"name": "bot-1", "kind": "ctr"}])
+            st, _c, body = call("/api/v1/servers/ovh/logs?name=bot-1&tail=20", self.token)
+            self.assertEqual(len(json.loads(body)["text"]), api.LOGS_MAX + 1)
+            rl.assert_called_once_with("ovh", "ctr", "bot-1", 20)
+
     def test_parse_head(self):
         self.assertEqual(api.parse_head(b"GET /api/v1/ping HTTP/1.1\r\nAuthorization: Bearer x\r\nHost: a"),
                          ("GET", "/api/v1/ping", {"authorization": "Bearer x", "host": "a"}))

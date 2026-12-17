@@ -56,9 +56,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
@@ -171,7 +173,7 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
             Button(
                 onClick = {
                     scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("QR-код из бота").setBeepEnabled(false).setOrientationLocked(false))
+                        .setPrompt("QR-код из бота").setBeepEnabled(false).setOrientationLocked(true))
                 },
                 enabled = !busy, modifier = Modifier.fillMaxWidth()
             ) { Text("📷 Сканировать QR-код") }
@@ -323,6 +325,25 @@ fun ServerRow(s: ServerItem, onClick: () -> Unit) {
 
 @Composable
 fun ServerScreen(api: Api, s: ServerItem) {
+    var view by remember(s.id) { mutableStateOf("card") }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("card" to "🖥 Карточка", "procs" to "🔝 Процессы", "logs" to "📜 Логи").forEach { (v, name) ->
+                FilterChip(selected = view == v, onClick = { view = v }, label = { Text(name) })
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            when (view) {
+                "procs" -> ProcsView(api, s.id)
+                "logs" -> LogsView(api, s.id)
+                else -> CardView(api, s)
+            }
+        }
+    }
+}
+
+@Composable
+fun CardView(api: Api, s: ServerItem) {
     var period by remember { mutableStateOf("24h") }
     Loader(s.id, { api.card(s.id) }) { card ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -334,6 +355,58 @@ fun ServerScreen(api: Api, s: ServerItem) {
             Chart(api, s.id, period)
             SelectionContainer { Text(tgHtml(card.html)) }
             ActionsSection(api, s.id)
+        }
+    }
+}
+
+/** Топ процессов: тот же текст, что «🔝 Процессы» в Telegram. Потянуть вниз — обновить. */
+@Composable
+fun ProcsView(api: Api, id: String) {
+    var by by remember(id) { mutableStateOf("cpu") }
+    Loader(id to by, { api.procs(id, by) }) { p ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = by == "cpu", onClick = { by = "cpu" }, label = { Text("По CPU") })
+                FilterChip(selected = by == "mem", onClick = { by = "mem" }, label = { Text("По памяти") })
+            }
+            SelectionContainer { Text(tgHtml(p.html)) }
+        }
+    }
+}
+
+/** Логи контейнеров и служб: сначала список, затем последние строки выбранного. */
+@Composable
+fun LogsView(api: Api, id: String) {
+    var name by remember(id) { mutableStateOf<String?>(null) }
+    var tail by remember(id) { mutableStateOf(50) }
+    BackHandler(enabled = name != null) { name = null }
+    val n = name
+    if (n == null) {
+        Loader(id, { api.logTargets(id) }) { r ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (r.targets.isEmpty()) Text("Логов для просмотра нет: бот не следит ни за одним контейнером или службой.")
+                r.targets.forEach { t ->
+                    OutlinedButton(onClick = { name = t.name }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (t.kind == "svc") "⚙️ " else "🐳 ") + t.name)
+                    }
+                }
+            }
+        }
+    } else {
+        Loader(Triple(id, n, tail), { api.logs(id, n, tail) }) { r ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { name = null }) { Text("← Все логи") }
+                    listOf(50, 200).forEach { t ->
+                        FilterChip(selected = tail == t, onClick = { tail = t }, label = { Text("$t строк") })
+                    }
+                }
+                Text("📜 $n", fontWeight = FontWeight.Bold)
+                SelectionContainer {
+                    Text(r.text.ifEmpty { "(пусто)" }, Modifier.horizontalScroll(rememberScrollState()),
+                        fontFamily = FontFamily.Monospace, fontSize = 11.sp, softWrap = false)
+                }
+            }
         }
     }
 }

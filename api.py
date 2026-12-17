@@ -14,6 +14,8 @@
   GET /api/v1/servers                   сводка «🖥 Серверы»: CPU/RAM/диск, алерты, трафик
   GET /api/v1/servers/ID                карточка сервера (HTML как в Telegram); ID — local или имя другого сервера
   GET /api/v1/servers/ID/chart?period=24h   PNG-график (1h, 24h, 7d)
+  GET /api/v1/servers/ID/procs?by=cpu    топ процессов (cpu или mem), HTML как в Telegram
+  GET /api/v1/servers/ID/logs           чьи логи можно смотреть; ?name=…&tail=50 — сами строки (текст)
   GET /api/v1/alerts                    активные алерты, /mute, обслуживание, тихие часы
   GET /api/v1/incidents?n=30            журнал инцидентов
   GET /api/v1/report?period=d           отчёт (d, w, m, pm) — список HTML-сообщений
@@ -60,7 +62,7 @@ import security
 import updater
 from i18n import _
 from tgcore import ACT, CFG, HIST, INC, REP, S, STATE, allowed, broadcast, host, log, send
-from views import action_services, actions_on, last_row, make_chart, traffic_numbers
+from views import action_services, actions_on, is_service_log, last_row, log_names, make_chart, traffic_numbers
 
 API_VERSION = 1
 LOCAL = "local"                 # ID своего сервера в адресах API
@@ -169,6 +171,10 @@ def note_fail(ip: str, now: float) -> None:
 
 # ---------- данные ----------
 
+PROCS_N = 15      # строк в списке процессов
+LOGS_MAX = 20000  # символов лога в ответе
+
+
 def server_ids() -> list[str]:
     return [LOCAL] + [s["name"] for s in remote.servers(CFG)]
 
@@ -200,6 +206,43 @@ def card_data(sid: str) -> dict:
         from commands import status_text
         return {"id": LOCAL, "title": host(), "html": status_text()}
     return {"id": sid, "title": remote.label(sid), "html": remote.server_text(remote.server(sid, CFG), CFG, None, STATE)}
+
+
+def procs_data(sid: str, by: str) -> dict:
+    """Топ процессов по CPU или RAM — тот же текст, что «🔝 Процессы» в Telegram. Блокирующая."""
+    if sid == LOCAL:
+        return {"id": LOCAL, "by": by, "html": checks.top_processes(PROCS_N, by)}
+    return {"id": sid, "by": by, "html": remote.procs_text(sid, by, PROCS_N)}
+
+
+def log_targets(sid: str) -> list[dict]:
+    """Чьи логи можно смотреть: те же контейнеры и службы, что у кнопок «📜» в Telegram."""
+    if sid == LOCAL:
+        return [{"name": n, "kind": "svc" if is_service_log(n) else "ctr"} for n in log_names()]
+    data = remote.last_data(sid)
+    srv = remote.server(sid, CFG) or {}
+    out = [{"name": x, "kind": "svc"} for x in (data.get("services") or {})]
+    return out + [{"name": c, "kind": "ctr"} for c in remote.watched_containers(srv, data) if c not in
+                  (data.get("services") or {})]
+
+
+def logs_data(sid: str, name: str, tail: int) -> tuple[int, dict]:
+    """Последние строки лога контейнера или службы (простым текстом). Блокирующая."""
+    if not name:
+        return 200, {"id": sid, "targets": log_targets(sid)}
+    target = next((t for t in log_targets(sid) if t["name"] == name), None)
+    if target is None:
+        return 404, {"error": "no such log target"}
+    if sid == LOCAL:
+        out = (checks.service_logs(name, tail) if target["kind"] == "svc" else checks.container_logs(name, tail))
+        if out is None:
+            return 502, {"error": "cannot read logs (no container or no access)"}
+    else:
+        out = remote.logs(sid, target["kind"], name, tail)
+    out = out.strip()
+    if len(out) > LOGS_MAX:
+        out = "…" + out[-LOGS_MAX:]
+    return 200, {"id": sid, "name": name, "kind": target["kind"], "tail": tail, "text": out}
 
 
 def alerts_data(now: float | None = None) -> dict:
@@ -447,6 +490,17 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 return _json(200, await asyncio.to_thread(card_data, sid))
             if path[2] == "actions":
                 return _json(200, actions_data(sid, dev))
+            if path[2] == "procs":
+                by = query.get("by", "cpu")
+                if by not in ("cpu", "mem"):
+                    return _err(400, "by: cpu, mem")
+                return _json(200, await asyncio.to_thread(procs_data, sid, by))
+            if path[2] == "logs":
+                try:
+                    tail = max(1, min(int(query.get("tail", "50")), 300))
+                except ValueError:
+                    return _err(400, "tail: number")
+                return _json(*await asyncio.to_thread(logs_data, sid, query.get("name", ""), tail))
             if path[2] != "chart":
                 return _err(404, "not found")
             period = query.get("period", "24h")

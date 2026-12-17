@@ -44,6 +44,15 @@ data class ServersResp(val servers: List<ServerItem> = emptyList())
 data class Card(val id: String, val title: String, val html: String)
 
 @Serializable
+data class Procs(val html: String = "")
+
+@Serializable
+data class LogTarget(val name: String, val kind: String = "ctr")
+
+@Serializable
+data class Logs(val targets: List<LogTarget> = emptyList(), val name: String = "", val text: String = "")
+
+@Serializable
 data class AlertItem(
     val key: String,
     val server: String,
@@ -141,6 +150,9 @@ class Api(private val conn: Connection) {
     suspend fun servers(): ServersResp = get("/servers")
     suspend fun card(id: String): Card = get("/servers/${enc(id)}")
     suspend fun chart(id: String, period: String): ByteArray = bytes("/servers/${enc(id)}/chart?period=$period")
+    suspend fun procs(id: String, by: String): Procs = get("/servers/${enc(id)}/procs?by=$by")
+    suspend fun logTargets(id: String): Logs = get("/servers/${enc(id)}/logs")
+    suspend fun logs(id: String, name: String, tail: Int): Logs = get("/servers/${enc(id)}/logs?name=${enc(name)}&tail=$tail")
     suspend fun alerts(): AlertsResp = get("/alerts")
     suspend fun incidents(n: Int = 50): IncidentsResp = get("/incidents?n=$n")
     suspend fun report(period: String): ReportResp = get("/report?period=$period")

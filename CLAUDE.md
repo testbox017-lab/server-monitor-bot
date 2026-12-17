@@ -134,7 +134,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 572 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 573 теста, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -513,6 +513,11 @@ python -m unittest discover tests      # сейчас 572 теста, ~2 мин 
 - 2026-12-17 — отпечаток перед действиями в приложении (`Lock.kt`, androidx.biometric, BIOMETRIC_STRONG|DEVICE_CREDENTIAL;
   `MainActivity` — FragmentActivity): перед первым подтверждением действия, выключается в «Ещё». Бот не менялся.
   Выпуски: app-v0.3.0 (алерты), app-v0.3.1 (виджет). Номер выпуска — всегда больше прежнего (versionCode из X.Y.Z).
+- 2026-12-17 — процессы и логи в приложении: `GET /api/v1/servers/ID/procs?by=cpu|mem` (`api.procs_data`, тот же HTML,
+  что «🔝 Процессы», 15 строк) и `GET /servers/ID/logs` (`log_targets` — те же цели, что кнопки «📜»; с `?name=&tail=` —
+  текст, до 300 строк и 20 000 символов). В приложении у сервера вкладки «🖥 Карточка / 🔝 Процессы / 📜 Логи».
+  Push открывает само сообщение (окно с кнопкой «🚨 Алерты»); «Проверить обновления» пишет «ещё собирается», пока у
+  выпуска нет APK; сканер QR (zxing `CaptureActivity`) закреплён в портретной ориентации в манифесте (`tools:replace`).
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

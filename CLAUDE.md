@@ -132,7 +132,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 538 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 539 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -469,6 +469,12 @@ python -m unittest discover tests      # сейчас 538 тестов, ~2 ми�
   `up -d --no-deps --force-recreate`, не помогло — ошибка `container was not recreated`. Бот (`images.stale`) и со старым
   помощником/агентом в таком случае пишет «⚠️ контейнер не пересоздан», а не успех. Агент v16. **Помощник и агент
   ставятся вручную.**
+- 2026-12-17 — после того `pull` тег указывал на новый образ, а у прежнего (на нём контейнер) не осталось RepoDigests —
+  проверка писала «🛠 собран на сервере» без кнопки. `image_list` (помощник `docker-images`, агент v17 `images`, `images.py`)
+  отдаёт `tag_id` — ID образа, на который тег сейчас указывает (`image inspect … RepoTags`); `classify` при `tag_id` ≠ `id`
+  ставит `stale` «⚠️ новый образ скачан, контейнер на старом» (реестр не спрашивает), `new_items` даёт ему кнопку
+  «⬆️ Обновить» на экране «🔎 Проверить образы сейчас»; отдельного уведомления нет. Без `tag_id` (старые) — как раньше.
+  **Помощник и агент ставятся вручную.**
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

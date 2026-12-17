@@ -21,6 +21,7 @@ D1 = "sha256:" + "1" * 64
 D2 = "sha256:" + "2" * 64
 ID1 = "sha256:" + "a" * 64
 ID2 = "sha256:" + "b" * 64
+ID3 = "sha256:" + "c" * 64
 
 
 def load(name: str, mod: str):
@@ -38,6 +39,8 @@ def fake_docker(calls: list):
             out = "db\napp\nbad name\n"
         elif args[0] == "inspect":
             out = f"/db\tpostgres:16-alpine\t{ID1}\n/app\tapp-bot\t{ID2}\n"
+        elif "{{json .RepoTags}}" in args[3]:   # куда указывает тег: у db уже скачан новый образ
+            out = f'{ID3}\t["postgres:16-alpine"]\n{ID2}\t["app-bot:latest"]\n'
         else:
             out = f'{ID1}\t["postgres@{D1}"]\n{ID2}\t[]\n'
         return subprocess.CompletedProcess(args, 0, out, "")
@@ -105,8 +108,10 @@ class ImagesTest(unittest.TestCase):
     def test_image_list(self):
         calls = []
         out = images.image_list(fake_docker(calls))
-        self.assertEqual(out, [{"name": "db", "image": "postgres:16-alpine", "id": ID1, "digests": [f"postgres@{D1}"]},
-                               {"name": "app", "image": "app-bot", "id": ID2, "digests": []}])
+        self.assertEqual(out, [{"name": "db", "image": "postgres:16-alpine", "id": ID1, "digests": [f"postgres@{D1}"],
+                                "tag_id": ID3},
+                               {"name": "app", "image": "app-bot", "id": ID2, "digests": [], "tag_id": ID2}])
+        self.assertEqual(calls[3][4:], ["app-bot", "postgres:16-alpine"])
         self.assertEqual(calls[1][3:], ["db", "app"])     # имя с пробелом отброшено
         self.assertEqual(calls[2][4:], [ID1, ID2])
 
@@ -117,6 +122,22 @@ class ImagesTest(unittest.TestCase):
                     {"name": "pin", "image": f"redis@{D1}", "id": ID2, "digests": [f"redis@{D1}"]}]},
                 {"id": "ovh", "name": "ovh", "error": None, "items": [
                     {"name": "db2", "image": "postgres:16-alpine", "id": ID1, "digests": [f"postgres@{D1}"]}]}]
+
+    def test_stale_container_gets_update_button(self):
+        # pull прошёл, контейнер не пересоздан: у прежнего образа нет RepoDigests, но тег указывает на новый
+        servers = [{"id": ".", "name": "Hetzner", "error": None, "items": [
+            {"name": "db", "image": "postgres:16-alpine", "id": ID1, "digests": [], "tag_id": ID3},
+            {"name": "app", "image": "app-bot", "id": ID2, "digests": [], "tag_id": ID2}]}]
+        images.classify(servers, digest=lambda *ref: self.fail("реестр не нужен"))
+        self.assertEqual([c["status"] for c in servers[0]["items"]], ["stale", "local"])
+        self.assertEqual([c["name"] for _s, c in images.new_items(servers)], ["db"])
+        self.assertEqual(images.update_kb(images.new_items(servers)).inline_keyboard[0][0].callback_data, "iu:.:db")
+        self.assertIn("⚠️ db", images.status_text(servers))
+        self.assertIn("контейнер на старом", images.status_text(servers))
+        st = State()
+        with mock.patch.object(images, "gather", return_value=servers):
+            _servers, fresh = images.check({}, st, "Hetzner", digest=lambda *ref: D1)
+        self.assertEqual(fresh, [])   # отдельного уведомления нет, только кнопка на экране проверки
 
     def test_check_notifies_once_and_forgets_after_update(self):
         st, digests = State(), []

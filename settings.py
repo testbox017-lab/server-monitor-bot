@@ -24,7 +24,8 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "anomaly_alerts", "ram_trend_alerts", "disk_forecast_days", "group_alerts",
             "backup_time", "backup_keep", "backup_send_daily", "backup_alerts",
             "offsite_max_age_h", "verify_backups", "weekly_report", "monthly_report", "daily_report", "error_digest", "report_charts", "lang", "server_name", "server_titles",
-            "stock_watch", "stock_ovh_subsidiary", "stock_loud_night", "billing_currency")
+            "stock_watch", "stock_ovh_subsidiary", "stock_loud_night", "billing_currency",
+            "api_devices")
 
 DEFAULTS = {
     "check_interval_sec": 60,

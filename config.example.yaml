@@ -241,3 +241,11 @@ action_services: []
 
 # Куда писать settings.json и state.json. Пусто = $STATE_DIRECTORY (systemd) или папка с config.yaml
 data_dir: null
+
+# API для приложения на телефоне (только чтение): сводка, карточки, графики, алерты, журнал, отчёт.
+# Слушает адрес приватной сети Tailscale — наружу ничего не открывается (README, «Приложение для телефона»).
+# Телефон подключается так: /app add Телефон в Telegram → QR-код с адресом и токеном.
+# api:
+#   listen: 100.101.102.103        # tailscale ip -4 на сервере
+#   port: 8787
+#   # url: http://my-server.tail1234.ts.net:8787   # если телефону удобнее имя MagicDNS

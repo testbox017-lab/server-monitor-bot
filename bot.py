@@ -25,7 +25,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 import checks
 import backups, history, remote, report, statusfeed  # noqa: F401 — для bot.history и т.п. в тестах
-import buttons, commands, jobs, report_menu, settings_menu, stock_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
+import api, buttons, commands, jobs, report_menu, settings_menu, stock_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
 from i18n import _
 from tgcore import (  # noqa: F401
     ACT, BILL, CFG, CONFIG_PATH, HIST, INC, REP, S, STATE, STOCK, allowed, back, broadcast, edit, host, kb, local_dt,
@@ -67,6 +67,7 @@ from buttons import (  # noqa: F401
 
 async def on_startup(app: Application) -> None:
     await register_commands(app.bot)
+    await api.start(app)  # API для приложения на телефоне; без секции api: в config.yaml не запускается
     reboot_msg = checks.check_reboot(STATE)
     parts = []
     if CFG.get("notify_on_start", True):
@@ -105,12 +106,12 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 def build_app() -> Application:
     # concurrent_updates: долгое действие (очистка места, проверка копий) не задерживает ответы на другие кнопки
-    app = Application.builder().token(CFG["token"]).post_init(on_startup).concurrent_updates(8).build()
+    app = Application.builder().token(CFG["token"]).post_init(on_startup).post_shutdown(api.stop).concurrent_updates(8).build()
     for name, fn in [("start", cmd_start), ("help", cmd_start), ("menu", cmd_start), ("status", cmd_status),
                      ("procs", cmd_procs), ("mem", cmd_mem), ("services", cmd_services), ("servers", cmd_servers),
                      ("alerts", cmd_alerts), ("settings", cmd_settings), ("mute", cmd_mute), ("logs", cmd_logs), ("chart", cmd_chart), ("actions", cmd_actions),
                      ("probe", cmd_probe), ("backup", cmd_backup), ("updates", cmd_updates), ("incidents", cmd_incidents), ("report", cmd_report), ("billing", cmd_billing), ("stock", cmd_stock), ("hosting", cmd_news), ("net", cmd_net), ("speed", cmd_speed), ("clean", cmd_clean), ("ban", cmd_ban),
-                     ("unmute", cmd_unmute), ("maint", cmd_maint), ("lang", cmd_lang), ("name", cmd_name)]:
+                     ("unmute", cmd_unmute), ("maint", cmd_maint), ("lang", cmd_lang), ("name", cmd_name), ("app", api.cmd_app)]:
         app.add_handler(CommandHandler(name, fn))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))

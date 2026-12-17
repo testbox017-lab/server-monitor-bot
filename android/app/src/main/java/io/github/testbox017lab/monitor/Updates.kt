@@ -45,6 +45,9 @@ fun UpdateSection() {
             status = when {
                 r == null -> "Выпусков на GitHub пока нет (или нет связи)."
                 release != null -> "Есть новая версия ${r.version}."
+                // Выпуск только что создан, APK ещё собирается (3–5 минут) — не «последняя версия».
+                versionNewer(r.version, BuildConfig.VERSION_NAME) ->
+                    "Версия ${r.version} ещё собирается на GitHub. Проверьте снова через 3–5 минут."
                 else -> "У вас последняя версия."
             }
             checking = false

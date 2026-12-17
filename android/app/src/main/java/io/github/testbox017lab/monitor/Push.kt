@@ -51,6 +51,8 @@ object Push {
     const val CH_LOUD = "alerts"
     const val CH_QUIET = "quiet"
     private const val PREFS = "push"
+    const val EXTRA_TITLE = "push_title"
+    const val EXTRA_BODY = "push_body"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -119,8 +121,11 @@ object Push {
     @SuppressLint("MissingPermission")  // разрешение проверено в permitted()
     fun show(ctx: Context, title: String, body: String, silent: Boolean) {
         if (!permitted(ctx)) return
-        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java)
-            .putExtra("tab", "alerts")
+        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+        // Нажатие открывает само сообщение (не вкладку «Алерты»: push приходит на любое сообщение бота —
+        // отчёт, итог действия, «снова работает»). Свой requestCode — у каждого уведомления свой текст.
+        val open = PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_BODY, body)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(ctx, if (silent) CH_QUIET else CH_LOUD)
@@ -133,7 +138,7 @@ object Push {
             .setAutoCancel(true)
             .build()
         try {
-            NotificationManagerCompat.from(ctx).notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), n)
+            NotificationManagerCompat.from(ctx).notify(id, n)
         } catch (e: SecurityException) { }
     }
 }

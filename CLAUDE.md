@@ -510,6 +510,9 @@ python -m unittest discover tests      # сейчас 572 теста, ~2 мин 
 - 2026-12-17 — `/app test` (`api.push_test`: пробный push через `push.send_all`, без копии в Telegram) и виджет
   «🖥 Серверы» в приложении (`Widget.kt`, `ServersWidget`: `GET /servers`, строка на сервер, обновление раз в 30 мин,
   при push и при открытии приложения).
+- 2026-12-17 — отпечаток перед действиями в приложении (`Lock.kt`, androidx.biometric, BIOMETRIC_STRONG|DEVICE_CREDENTIAL;
+  `MainActivity` — FragmentActivity): перед первым подтверждением действия, выключается в «Ещё». Бот не менялся.
+  Выпуски: app-v0.3.0 (алерты), app-v0.3.1 (виджет). Номер выпуска — всегда больше прежнего (versionCode из X.Y.Z).
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

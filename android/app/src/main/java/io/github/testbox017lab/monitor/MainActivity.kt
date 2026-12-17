@@ -300,6 +300,7 @@ fun ServerScreen(api: Api, s: ServerItem) {
             }
             Chart(api, s.id, period)
             SelectionContainer { Text(tgHtml(card.html)) }
+            ActionsSection(api, s.id)
         }
     }
 }

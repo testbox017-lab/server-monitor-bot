@@ -38,7 +38,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: убирает неиспользуемый код Compose/Kotlin и ресурсы — APK в несколько раз меньше debug
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreFile != null) signingConfig = signingConfigs.getByName("release")
         }
     }

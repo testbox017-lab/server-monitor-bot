@@ -25,9 +25,11 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v5
-      - name: Тесты и debug-APK
+      - name: Тесты, debug-APK и проверка релизной сборки (R8, без подписи)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+          ls -l app/build/outputs/apk/*/*.apk
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:

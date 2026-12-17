@@ -25,7 +25,8 @@
                             трафика, v10) или до https-адреса тестового файла (пинг и загрузка, v11);
                             единственная команда, с которой агент сам ходит в сеть
     image-update NAME     — обновить образ контейнера docker compose: pull, у баз данных сначала дамп
-                            в /var/backups/monitor-image-update, up -d --no-deps только этого сервиса (v15)
+                            в /var/backups/monitor-image-update, up -d --no-deps только этого сервиса (v15),
+                            контейнер остался на старом образе — повтор с --force-recreate (v16)
     logs / restart / ban / unban / reboot / kill / cleanup / clean-scan / clean (v14) — действия из бота, ровно в видах из parse_action().
                             Перезапуск служб — только из /etc/monitor-agent/allowed-services.
 
@@ -706,7 +707,7 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         net = None
     ctrs = containers()
     return {
-        "v": 14,
+        "v": 16,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),
@@ -1616,15 +1617,25 @@ def image_update(name: str) -> dict:
                 return res
             res["dump"], res["dump_size"] = d["path"], d["size"]
             res["steps"].append("dump: ok")
-        ok, out = _imgup_sh(compose + ["up", "-d", "--no-deps", info["service"]], 600)
-        res["steps"].append("up: " + ("ok" if ok else (out.splitlines() or ["error"])[-1][:200]))
-        if not ok:
-            res["error"] = "up failed"
-            return res
-        res["state"], res["health"] = imgup_wait(name, time.time() + IMGUP_WAIT)
-        ok, cur = _imgup_sh(["docker", "inspect", "--format", "{{.Image}}", name], 30)
-        res["new_id"] = cur if ok else res.get("new_id", "")
+        cur = ""
+        # Compose решает, пересоздавать ли контейнер, по своей метке образа и иногда не видит новую версию
+        # под тем же тегом: тогда «up» молча ничего не делает. Проверяем ID образа и повторяем с --force-recreate.
+        for step, extra in (("up", []), ("recreate", ["--force-recreate"])):
+            ok, out = _imgup_sh(compose + ["up", "-d", "--no-deps", *extra, info["service"]], 600)
+            res["steps"].append(step + ": " + ("ok" if ok else (out.splitlines() or ["error"])[-1][:200]))
+            if not ok:
+                res["error"] = "up failed"
+                return res
+            res["state"], res["health"] = imgup_wait(name, time.time() + IMGUP_WAIT)
+            ok, cur = _imgup_sh(["docker", "inspect", "--format", "{{.Image}}", name], 30)
+            cur = cur if ok else ""
+            if cur and cur != info["id"]:
+                break
+        res["new_id"] = cur or res.get("new_id", "")
         res["changed"] = True
+        if cur == info["id"]:
+            res["error"] = "container was not recreated"
+            return res
         res["ok"] = res["state"] == "running" and res["health"] in ("", "healthy")
         if not res["ok"]:
             res["error"] = "container did not start"

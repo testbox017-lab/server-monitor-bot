@@ -74,6 +74,7 @@ class HelperFlowTest(unittest.TestCase):
                        "com.docker.compose.project.working_dir": str(self.d / "proj"),
                        "com.docker.compose.project.config_files": str(self.d / "proj" / "docker-compose.yml")}
         self.pull_ok = True
+        self.ctr_ids = []   # что отдаст docker inspect {{.Image}} после каждого up (пусто — новый образ)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -85,7 +86,7 @@ class HelperFlowTest(unittest.TestCase):
         if cmd[:3] == ["docker", "image", "inspect"]:
             return True, self.image_ids[1]
         if cmd[:3] == ["docker", "inspect", "--format"] and cmd[3] == "{{.Image}}":
-            return True, self.image_ids[1]
+            return True, self.ctr_ids.pop(0) if self.ctr_ids else self.image_ids[1]
         if "pull" in cmd:
             return self.pull_ok, "pulled" if self.pull_ok else "Error: manifest unknown"
         if "up" in cmd:
@@ -114,6 +115,34 @@ class HelperFlowTest(unittest.TestCase):
         self.assertIn("--project-directory", ups[0])
         self.assertEqual(self.calls.index(ups[0]) > self.calls.index([c for c in self.calls if "pull" in c][0]), True)
         self.assertNotIn("PASSWORD", json.dumps(res))
+
+    def test_not_recreated_retries_with_force(self):
+        # compose v5 не увидел новый образ под тем же тегом: «up» ничего не сделал — повтор с --force-recreate
+        self.ctr_ids = [ID1, ID2]
+        res, dm, wt = self.run_update()
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["new_id"], ID2)
+        ups = [c for c in self.calls if "up" in c]
+        self.assertEqual(len(ups), 2)
+        self.assertNotIn("--force-recreate", ups[0])
+        self.assertEqual(ups[1][-5:], ["up", "-d", "--no-deps", "--force-recreate", "db"])
+        self.assertEqual(res["steps"][-2:], ["up: ok", "recreate: ok"])
+
+    def test_still_old_image_is_an_error(self):
+        self.ctr_ids = [ID1, ID1]
+        res, dm, wt = self.run_update()
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["error"], "container was not recreated")
+        self.assertEqual(res["new_id"], ID1)
+        self.assertTrue(images.stale(res))
+        t = images.result_text(False, json.dumps(res))
+        self.assertIn("не пересоздан", t)
+        self.assertNotIn("Прежний образ", t)
+        self.assertNotIn("→ стало", t)
+
+    def test_one_up_when_recreated(self):
+        res, dm, wt = self.run_update()
+        self.assertEqual(len([c for c in self.calls if "up" in c]), 1)
 
     def test_same_image_not_restarted(self):
         self.image_ids = [ID1, ID1]
@@ -251,6 +280,12 @@ class BotTest(unittest.TestCase):
         self.assertTrue(images.update_ok(json.dumps(ok)))
         self.assertFalse(images.update_ok(json.dumps(bad)))
         self.assertFalse(images.update_ok("oops"))
+        # помощник до v16: «ok», хотя контейнер остался на прежнем образе
+        old = dict(ok, new_id=ID1)
+        self.assertFalse(images.update_ok(json.dumps(old)))
+        t = images.result_text(True, json.dumps(old))
+        self.assertIn("⚠️", t)
+        self.assertNotIn("→ стало", t)
 
     def test_execute_local_and_remote(self):
         with tempfile.TemporaryDirectory() as d:

@@ -295,7 +295,8 @@ class BotCleanTest(unittest.TestCase):
         with mock.patch.object(b.ACT, "_helper", return_value=(True, res)) as h:
             upd = self.press(yes)
         self.assertEqual(h.call_args.args, ("clean", "apt,logs,baks,pkgs"))
-        out = upd.callback_query.edit_message_text.await_args.args[0]
+        self.assertIn("следующим сообщением", upd.callback_query.edit_message_text.await_args.args[0])
+        out = upd.effective_message.reply_text.await_args.args[0]   # итог — новым сообщением (с уведомлением)
         self.assertIn("Освобождено: 3.0 МБ", out)
         self.assertIn("✅ старые копии", out)
         self.assertIn("очистка: кэш apt, старые логи, старые копии, ненужные пакеты", out)
@@ -336,7 +337,7 @@ class BotCleanTest(unittest.TestCase):
                 upd = self.press(yes)
             self.assertEqual(ra.call_args.args[1], ["clean", "docker,apt,logs,baks"])
             self.assertEqual(ra.call_args.kwargs["timeout"], 1200)
-            out = upd.callback_query.edit_message_text.await_args.args[0]
+            out = upd.effective_message.reply_text.await_args.args[0]
             self.assertIn("❌ Docker: permission denied", out)
             self.assertIn("· ovh", out)
 

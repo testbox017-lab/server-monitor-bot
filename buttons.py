@@ -657,6 +657,9 @@ def net_kb() -> InlineKeyboardMarkup:
     return kb([Btn(_('🔄 Обновить'), callback_data="net:r"), Btn(_('📈 График'), callback_data="chart:24h")])
 
 
+LONG_ACTIONS = ("img", "rimg", "clean", "rclean")  # итог приходит новым сообщением (с уведомлением)
+
+
 async def handle_confirm(update: Update, cmd: str, token: str, step: str = "") -> str | None:
     chat_id = update.effective_chat.id
     p = ACT.take(token, chat_id)
@@ -699,5 +702,12 @@ async def handle_confirm(update: Update, cmd: str, token: str, step: str = "") -
         return None
     out = out.strip()[-1500:] or (_('готово') if ok else _('ошибка без вывода'))
     icon = "✅" if ok else "❌"
-    await edit(update, f"{icon} {html.escape(actions.describe(p))}\n<pre>{html.escape(out)}</pre>")
+    text = f"{icon} {html.escape(actions.describe(p))}\n<pre>{html.escape(out)}</pre>"
+    if p.kind in LONG_ACTIONS:
+        # долгое действие: правка сообщения приходит без уведомления — итог отдельным сообщением
+        await edit(update, _('{icon} {describe}: итог — следующим сообщением.',
+                             icon=icon, describe=html.escape(actions.describe(p))))
+        await send(update, text)
+    else:
+        await edit(update, text)
     return None

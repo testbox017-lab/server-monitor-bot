@@ -715,15 +715,25 @@ def image_update(name: str) -> dict:
                 return res
             res["dump"], res["dump_size"] = d["path"], d["size"]
             res["steps"].append("dump: ok")
-        ok, out = _imgup_sh(compose + ["up", "-d", "--no-deps", info["service"]], 600)
-        res["steps"].append("up: " + ("ok" if ok else (out.splitlines() or ["error"])[-1][:200]))
-        if not ok:
-            res["error"] = "up failed"
-            return res
-        res["state"], res["health"] = imgup_wait(name, time.time() + IMGUP_WAIT)
-        ok, cur = _imgup_sh(["docker", "inspect", "--format", "{{.Image}}", name], 30)
-        res["new_id"] = cur if ok else res.get("new_id", "")
+        cur = ""
+        # Compose решает, пересоздавать ли контейнер, по своей метке образа и иногда не видит новую версию
+        # под тем же тегом: тогда «up» молча ничего не делает. Проверяем ID образа и повторяем с --force-recreate.
+        for step, extra in (("up", []), ("recreate", ["--force-recreate"])):
+            ok, out = _imgup_sh(compose + ["up", "-d", "--no-deps", *extra, info["service"]], 600)
+            res["steps"].append(step + ": " + ("ok" if ok else (out.splitlines() or ["error"])[-1][:200]))
+            if not ok:
+                res["error"] = "up failed"
+                return res
+            res["state"], res["health"] = imgup_wait(name, time.time() + IMGUP_WAIT)
+            ok, cur = _imgup_sh(["docker", "inspect", "--format", "{{.Image}}", name], 30)
+            cur = cur if ok else ""
+            if cur and cur != info["id"]:
+                break
+        res["new_id"] = cur or res.get("new_id", "")
         res["changed"] = True
+        if cur == info["id"]:
+            res["error"] = "container was not recreated"
+            return res
         res["ok"] = res["state"] == "running" and res["health"] in ("", "healthy")
         if not res["ok"]:
             res["error"] = "container did not start"

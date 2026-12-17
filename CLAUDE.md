@@ -132,7 +132,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 534 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 538 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -461,6 +461,14 @@ python -m unittest discover tests      # сейчас 534 теста, ~2 мин 
   (`/run/monitor-image-update.lock`), `HOME=/root` для входа в закрытые реестры. Отката нет: прежний образ остаётся на
   сервере, его ID в итоге. `images.DB_REPOS` = ключи `IMGUP_DB` (тест). **Помощник и агент ставятся вручную**; со старыми
   кнопка отвечает «помощник/агент на сервере не обновлён».
+- 2026-12-17 — первое «⬆️ Обновить» (postgres BankInfo) показало две ошибки. Итог правил сообщение подтверждения —
+  уведомления нет, казалось, что ответа нет: у долгих действий (`LONG_ACTIONS`: img, rimg, clean, rclean) итог теперь
+  отдельным сообщением, а подтверждение меняется на «…: итог — следующим сообщением». Docker Compose v5 после `pull`
+  не пересоздал контейнер (`up -d` молча ничего не сделал, контейнер остался на старом ID образа), а помощник писал успех
+  «Было X → стало X». Теперь `image_update` сверяет ID образа контейнера после `up`, при старом повторяет
+  `up -d --no-deps --force-recreate`, не помогло — ошибка `container was not recreated`. Бот (`images.stale`) и со старым
+  помощником/агентом в таком случае пишет «⚠️ контейнер не пересоздан», а не успех. Агент v16. **Помощник и агент
+  ставятся вручную.**
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

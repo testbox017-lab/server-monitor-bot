@@ -324,6 +324,7 @@ IMGUP_ERRORS = {
     "pull failed": N_('не удалось скачать образ'),
     "up failed": N_('не удалось пересоздать контейнер'),
     "container did not start": N_('новый контейнер не заработал'),
+    "container was not recreated": N_('контейнер не пересоздан и работает на прежнем образе'),
     "database container is not running, cannot dump": N_('база не работает, дамп сделать нельзя — не обновляю'),
 }
 
@@ -333,7 +334,13 @@ def update_ok(out: str) -> bool:
         r = json.loads(out)
     except ValueError:
         return False
-    return isinstance(r, dict) and r.get("ok") is True
+    return isinstance(r, dict) and r.get("ok") is True and not stale(r)
+
+
+def stale(r: dict) -> bool:
+    """Помощник/агент до v16 считали обновление удачным, даже если docker compose не пересоздал контейнер:
+    после «up» он остался на прежнем образе (ID до и после одинаковые)."""
+    return bool(r.get("changed") and r.get("old_id") and r.get("old_id") == r.get("new_id"))
 
 
 def result_text(ok: bool, out: str) -> str:
@@ -350,7 +357,10 @@ def result_text(ok: bool, out: str) -> str:
         lines.append(_('Образ: {image}', image=r["image"]))
     if r.get("ok") and not r.get("changed"):
         lines.append(_('Новой версии нет: скачанный образ тот же, контейнер не перезапускался.'))
-    elif r.get("changed"):
+    elif stale(r) and not r.get("error"):
+        lines.append(_('⚠️ Новый образ скачан, но контейнер не пересоздан: он работает на прежнем образе ({id}).',
+                       id=short(r.get("old_id"))))
+    elif r.get("changed") and not stale(r):
         lines.append(_('Было: {old} → стало: {new}', old=short(r.get("old_id")), new=short(r.get("new_id"))))
     if r.get("dump"):
         lines.append(_('Дамп базы: {path} ({size})', path=r["dump"], size=checks.fmt_bytes(r.get("dump_size") or 0)))
@@ -363,7 +373,7 @@ def result_text(ok: bool, out: str) -> str:
         lines.append(_('Ошибка: {err}', err=_(IMGUP_ERRORS[err]) if err in IMGUP_ERRORS else err))
         if err.startswith("dump failed") or err == "pull failed":
             lines.append(_('Контейнер не трогали.'))
-        if r.get("changed") and r.get("old_id"):
+        if r.get("changed") and r.get("old_id") and not stale(r):
             lines.append(_('Прежний образ остался на сервере (ID {id}).', id=short(r.get("old_id"))))
     steps = r.get("steps") or []
     if steps and not r.get("ok"):

@@ -150,7 +150,7 @@ class Actions:
             res = remote.execute(p.kind, p.arg)
             if p.kind == "rimg":
                 import images
-                res = (res[0], images.result_text(*res))
+                res = (res[0] and images.update_ok(res[1]), images.result_text(*res))
             if p.kind == "rclean" and not p.arg.endswith(remote.SEP + "-"):
                 import cleanup
                 res = (res[0], cleanup.result_text(*res))

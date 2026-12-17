@@ -1499,6 +1499,15 @@ class BotButtonsTest(unittest.TestCase):
         markup = upd.effective_message.reply_text.await_args.kwargs["reply_markup"]
         return markup.inline_keyboard[0][0].callback_data.split(":")[1]
 
+    def test_long_action_result_is_a_new_message(self):
+        # правка сообщения приходит без уведомления: итог долгого действия — отдельным сообщением
+        b = self.bot
+        token = b.ACT.ask("img", "bankinfo_bot-db-1", 42)
+        with mock.patch.object(b.ACT, "execute", return_value=(True, "Образ: postgres:16-alpine")):
+            q, upd = self.press(f"do:{token}")
+        self.assertIn("следующим сообщением", q.edit_message_text.await_args.args[0])
+        self.assertIn("postgres:16-alpine", upd.effective_message.reply_text.await_args.args[0])
+
     def test_action_restart_container_flow(self):
         b = self.bot
         q, upd = self.press("act:ctr:weather-bot")

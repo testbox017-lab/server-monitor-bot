@@ -42,7 +42,9 @@ keytool -genkeypair -v -keystore monitor-release.jks -alias monitor -keyalg RSA 
 `ANDROID_KEY_PASSWORD`. Файл `monitor-release.jks` сохраните в надёжном месте: без него обновления не встанут
 поверх установленной версии.
 
-Выпуск версии: `git tag app-v0.1.0 && git push origin app-v0.1.0`.
+Выпуск версии: `git tag app-v0.1.0 && git push origin app-v0.1.0` — или на GitHub: Releases → Draft a new release →
+Choose a tag → ввести `app-v0.1.0` (Create new tag, ветка main) → Publish release. Сборка сама добавит APK
+`monitor-0.1.0.apk` к этому выпуску через 5–7 минут.
 
 ## Локально
 

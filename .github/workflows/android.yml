@@ -76,5 +76,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME#app-v}"
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/monitor-$VERSION.apk" \
-            --title "Приложение $VERSION" --notes "APK для установки вручную. Обновление ставится поверх прежней версии."
+          # Выпуск мог создать сам пользователь на странице Releases (тег оттуда же) — тогда только добавляем APK.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP/monitor-$VERSION.apk" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/monitor-$VERSION.apk" \
+              --title "Приложение $VERSION" --notes "APK для установки вручную. Обновление ставится поверх прежней версии."
+          fi

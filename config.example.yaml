@@ -249,3 +249,8 @@ data_dir: null
 #   listen: 100.101.102.103        # tailscale ip -4 на сервере
 #   port: 8787
 #   # url: http://my-server.tail1234.ts.net:8787   # если телефону удобнее имя MagicDNS
+
+# Push-уведомления в приложение через Firebase (см. README): оба файла — из консоли Firebase, кладутся на сервер вручную.
+# push:
+#   service_account: /var/lib/monitor_bot/firebase-service-account.json   # ключ сервисного аккаунта — секрет
+#   google_services: /var/lib/monitor_bot/google-services.json

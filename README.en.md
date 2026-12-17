@@ -269,6 +269,22 @@ confirmation text, `POST /api/v1/actions/confirm`; reboot needs two confirmation
 10 wrong tokens from one IP within 10 minutes block that IP for 10 minutes. When a device shows up from a new address,
 the bot reports it in Telegram.
 
+**Push notifications** (`push.py`): everything the bot sends to Telegram also reaches the app through Firebase Cloud
+Messaging (messages that are silent in Telegram go to a quiet notification channel). One-time setup:
+1. In the [Firebase console](https://console.firebase.google.com) create a project (no Google Analytics needed), add an
+   Android app with package name `io.github.testbox017lab.monitor` and download `google-services.json` (skip the SDK steps).
+2. "Project settings → Service accounts → Generate new private key" gives the service account key. It is a secret:
+   keep it out of the repository and chats.
+3. Put both files on the server, e.g. in `/var/lib/monitor_bot/` (owner `monitor`, mode 600), and in `config.yaml`:
+   ```yaml
+   push:
+     service_account: /var/lib/monitor_bot/firebase-service-account.json
+     google_services: /var/lib/monitor_bot/google-services.json
+   ```
+   then restart the bot. The app gets the Firebase settings from the bot (`GET /api/v1/push`), so the APK is the same
+   for everyone and has no `google-services.json` inside. The phone turns push on by itself at start (asking for the
+   notification permission); turn it off in "More → 🔔 Push notifications". Requires `cryptography` (in `requirements.txt`).
+
 ## Installation
 
 1. Create a bot with @BotFather and get the token.

@@ -23,6 +23,9 @@
   POST /api/v1/actions/confirm?token=…[&step=2]   выполнить (перезагрузка — второе подтверждение с step=2)
   POST /api/v1/actions/cancel?token=…
   GET  /api/v1/actions/job?id=…                    ход и итог (действие идёт в фоне, итог приходит и в Telegram)
+Push-уведомления (push.py, секция push: в config.yaml):
+  GET  /api/v1/push                   включены ли и настройки Firebase для приложения
+  POST /api/v1/push?token=FCM         токен устройства для push (пустой — выключить)
 
 HTTP разбирается вручную (asyncio, без новых зависимостей): только GET, заголовки до 16 КБ, 10 с на запрос,
 соединение закрывается после ответа. 10 неверных токенов с одного IP за 10 мин — IP получает 429 на 10 мин."""
@@ -48,6 +51,7 @@ import checks
 import cleanup
 import history
 import images
+import push
 import remote
 import report
 import security
@@ -371,8 +375,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     FAILS.pop(ip, None)
     await _seen(dev["name"], ip)
     path = path[2:]
-    if (method == "POST") != (path[:1] == ["actions"] and path[1:2] != ["job"]):
-        return _err(405, "POST only for actions")
+    if path != ["push"] and (method == "POST") != (path[:1] == ["actions"] and path[1:2] != ["job"]):
+        return _err(405, "POST only for actions and push")
     try:
         if path == ["ping"]:
             return _json(200, {"ok": True, "api": API_VERSION, "server": host(), "device": dev["name"],
@@ -396,6 +400,15 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             if png is None:
                 return _err(404, "no history yet")
             return 200, "image/png", png
+        if path == ["push"]:
+            if method == "POST":
+                if push.conf() is None:
+                    return _err(409, "push is not configured on the server")
+                if not push.register(dev["name"], query.get("token", "")):
+                    return _err(400, "bad FCM token")
+                return _json(200, {"ok": True, "registered": bool(query.get("token", "").strip())})
+            opts = await asyncio.to_thread(push.options)
+            return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm"))})
         if path == ["alerts"]:
             return _json(200, alerts_data(now))
         if path == ["incidents"]:
@@ -567,13 +580,16 @@ def devices_text() -> str:
                        'и перезапустите бота.'))
     else:
         lines.append(_('Адрес API: <code>{url}</code>', url=html.escape(base_url(c))))
+        lines.append(_('Push-уведомления: включены.') if push.conf() is not None else
+                     _('Push-уведомления: выключены (секция push в config.yaml, см. README).'))
     devs = devices()
     if devs:
         lines.append(_('Устройства:'))
         for d in devs:
             ip = SEEN.get(d["name"]) or d.get("ip")
             lines.append(f"• {html.escape(d['name'])}" + (f" · {html.escape(ip)}" if ip else "")
-                         + (" · " + _('🔓 с действиями') if can_act(d) else ""))
+                         + (" · " + _('🔓 с действиями') if can_act(d) else "")
+                         + (" · " + _('🔔 push') if d.get("fcm") else ""))
     else:
         lines.append(_('Устройств пока нет.'))
     lines.append(_('/app add Имя — подключить телефон (QR-код), /app revoke Имя — отозвать доступ.'))

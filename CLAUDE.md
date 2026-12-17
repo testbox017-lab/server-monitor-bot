@@ -108,6 +108,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `cleanup.py` | «🧹 Очистка» (`cl:СЕРВЕР:…`, `/clean`): разбор `clean-scan`, выбор категорий (`SEL`), подтверждение, итог; экраны — в `remote_menu.py` (`send_clean`, `handle_clean`) |
 | `api.py` | API для приложения на телефоне (только чтение, JSON по HTTP на адресе Tailscale из `api:` в config.yaml; HTTP разбирается вручную на asyncio): токены устройств (`/app add|revoke`, QR-код, в `settings.json` → `api_devices` только SHA-256), бан IP после 10 неверных токенов, сообщение о новом IP устройства |
+| `push.py` | Push в приложение через FCM HTTP v1: секция `push:` (ключ сервисного аккаунта, `google-services.json`), JWT для OAuth2 (`cryptography`), копия каждого `broadcast` (хук `tgcore.PUSH`), токены устройств в `api_devices[].fcm` |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30; кнопка «⬆️ Обновить» (`iu:СЕРВЕР:КОНТЕЙНЕР`), текст подтверждения и итога `image-update` |
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
@@ -123,7 +124,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/pull-copies` | Забрать копии с другого сервера (rsync по ключу с `rrsync -ro`, шаблон имён, проверка .tar.gz/.gz/.db, `--keep`, `--max-age`); на Hetzner для weather-bot с OVH; ставится вручную в `/usr/local/bin` |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -133,7 +134,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 561 тест, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 570 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -492,6 +493,17 @@ python -m unittest discover tests      # сейчас 561 тест, ~2 мин н
   (`watched_containers`/`action_services`, у другого сервера — `allowed_services` агента), создаёт `ACT.ask` с chat_id
   `app:Имя`; подтверждение (перезагрузка — `step=2`) запускает `ACT.execute` фоновой задачей, итог — в `api.JOBS` (час)
   и в Telegram. Очистка берёт категории по умолчанию из `clean-scan` (без `pkgs`). Помощник и агент не менялись.
+  Release-APK сжат R8 (~3 МБ), «🔄 Проверить обновления» ставит APK выпуска `app-v*` поверх. Тег из сессии Claude
+  запушить нельзя (403): выпуск создаёт пользователь на странице Releases, workflow тогда добавляет APK (`gh release upload`).
+- 2026-12-17 — Android-приложение, этап 4: push через FCM HTTP v1 (`push.py`). `tgcore.broadcast` зовёт хук `tgcore.PUSH`
+  (ставит `bot.on_startup` = `push.notify`): каждое сообщение бота уходит и push-ом всем устройствам с `api_devices[].fcm`,
+  в фоне (`asyncio.to_thread`), `silent` → тихий канал и priority normal. Только data-сообщения (title — первая строка,
+  body — остальное без HTML). OAuth2: JWT RS256 библиотекой `cryptography` (новая зависимость; без неё push молча выключен,
+  тесты пропускаются), access token кэшируется. Мёртвый токен (404/UNREGISTERED) забывается. Секция `push:` в config.yaml —
+  пути к ключу сервисного аккаунта и `google-services.json` (кладутся на сервер вручную). Приложение берёт FirebaseOptions
+  с сервера (`GET /api/v1/push`), без плагина google-services; токен — `POST /api/v1/push?token=` (пустой — выключить).
+  В приложении `MonitorApp` поднимает Firebase из сохранённых настроек, `PushService`, `PushAuto` (включает при запуске),
+  раздел «🔔 Push-уведомления» в «Ещё». Помощник и агент не менялись.
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

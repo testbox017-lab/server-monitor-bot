@@ -1,0 +1,192 @@
+"""Push-уведомления (push.py) и /api/v1/push. Без сети: push.http подменяется, ключ сервисного аккаунта —
+временный, создаётся в тесте."""
+import asyncio
+import base64
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_bot  # noqa: E402
+
+sys.argv = ["bot.py", str(test_bot.CONF)]
+import bot  # noqa: E402,F401
+import api  # noqa: E402
+import i18n  # noqa: E402
+import push  # noqa: E402
+import tgcore  # noqa: E402
+from tgcore import S  # noqa: E402
+
+NOW = 1_800_000_000.0
+FCM = "fcm-token_" + "a" * 140
+
+GS = {"project_info": {"project_number": "123456789", "project_id": "monitor-test"},
+      "client": [{"client_info": {"mobilesdk_app_id": "1:123456789:android:other",
+                                  "android_client_info": {"package_name": "com.example.other"}},
+                  "api_key": [{"current_key": "KEY-OTHER"}]},
+                 {"client_info": {"mobilesdk_app_id": "1:123456789:android:abc",
+                                  "android_client_info": {"package_name": push.PACKAGE}},
+                  "api_key": [{"current_key": "KEY-APP"}]}]}
+
+
+def b64d(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+class PushTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = test_bot.TMP / "push"
+        cls.dir.mkdir(exist_ok=True)
+        (cls.dir / "gs.json").write_text(json.dumps(GS), encoding="utf-8")
+        cls.has_crypto = push.available()
+        if cls.has_crypto:
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import rsa
+            cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            pem = cls.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption()).decode()
+            sa = {"type": "service_account", "project_id": "monitor-test", "private_key_id": "kid1",
+                  "private_key": pem, "client_email": "push@monitor-test.iam.gserviceaccount.com",
+                  "token_uri": "https://oauth2.googleapis.com/token"}
+            (cls.dir / "sa.json").write_text(json.dumps(sa), encoding="utf-8")
+
+    def setUp(self):
+        i18n.set_lang("ru")
+        S.unset("api_devices")
+        api.SEEN.clear()
+        push._TOKEN.clear()
+        self.token = api.add_device("Телефон", now=NOW)
+        # CFG не подменяем: S.set пересобирает его на месте и убрал бы секцию push
+        self.conf = mock.patch.object(push, "conf", return_value={"service_account": str(self.dir / "sa.json"),
+                                                                  "google_services": str(self.dir / "gs.json")})
+        self.conf.start()
+
+    def tearDown(self):
+        self.conf.stop()
+        S.unset("api_devices")
+
+    def call(self, target, method="GET"):
+        with mock.patch.object(api, "broadcast", mock.AsyncMock()):
+            return asyncio.run(api.route(method, target, {"authorization": f"Bearer {self.token}"},
+                                         "100.64.0.2", now=NOW))
+
+    def test_app_options_pick_our_package(self):
+        self.assertEqual(push.app_options(GS), {"project_id": "monitor-test", "sender_id": "123456789",
+                                                "app_id": "1:123456789:android:abc", "api_key": "KEY-APP"})
+        with self.assertRaises(push.PushError):
+            push.app_options(GS, "com.example.none")
+
+    def test_plain_strips_html(self):
+        title, body = push.plain("<b>ubuntu-cx33</b>\n🔴 CPU 95% &gt; 90%\n<code>top</code>")
+        self.assertEqual(title, "ubuntu-cx33")
+        self.assertEqual(body, "🔴 CPU 95% > 90%\ntop")
+        _t, long_body = push.plain("t\n" + "x" * 5000)
+        self.assertEqual(len(long_body), push.BODY_MAX)
+        self.assertEqual(push.plain("  \n "), ("", ""))
+
+    def test_register_and_unregister(self):
+        status, _ct, body = self.call("/api/v1/push?token=" + FCM, "POST")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(api.find_device("Телефон")["fcm"], FCM)
+        self.assertIn("🔔 push", api.devices_text())
+        # тот же токен у другого устройства снимается
+        api.add_device("Планшет", now=NOW)
+        push.register("Планшет", FCM)
+        self.assertNotIn("fcm", api.find_device("Телефон"))
+        self.assertEqual(api.find_device("Планшет")["fcm"], FCM)
+        status, _ct, _b = self.call("/api/v1/push?token=", "POST")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.call("/api/v1/push?token=bad%20token", "POST")[0], 400)
+
+    def test_register_needs_config(self):
+        with mock.patch.object(push, "conf", return_value=None):
+            self.assertEqual(self.call("/api/v1/push?token=" + FCM, "POST")[0], 409)
+            status, _ct, body = self.call("/api/v1/push")
+            self.assertEqual(json.loads(body)["enabled"], False)
+            with mock.patch.object(api, "conf", return_value={"listen": "100.64.0.1"}):
+                self.assertIn("Push-уведомления: выключены", api.devices_text())
+
+    def test_get_options(self):
+        if not self.has_crypto:
+            self.skipTest("cryptography не установлена")
+        status, _ct, body = self.call("/api/v1/push")
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["enabled"])
+        self.assertEqual(data["options"]["api_key"], "KEY-APP")
+        self.assertFalse(data["registered"])
+        self.assertEqual(self.call("/api/v1/push", "PUT")[0], 405)
+
+    def test_send_all(self):
+        if not self.has_crypto:
+            self.skipTest("cryptography не установлена")
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+        push.register("Телефон", FCM)
+        api.add_device("Старый", now=NOW)
+        push.register("Старый", "old-token_" + "b" * 140)
+        calls = []
+
+        def fake_http(method, url, headers, body):
+            calls.append((url, headers, body))
+            if "oauth2" in url:
+                form = dict(p.split("=", 1) for p in body.decode().split("&"))
+                head, claims, sig = form["assertion"].split(".")
+                self.key.public_key().verify(b64d(sig), f"{head}.{claims}".encode(), padding.PKCS1v15(),
+                                             hashes.SHA256())  # подпись верна
+                c = json.loads(b64d(claims))
+                self.assertEqual(c["scope"], push.SCOPE)
+                self.assertEqual(c["exp"] - c["iat"], 3600)
+                return 200, {"access_token": "ya29.test", "expires_in": 3599}
+            msg = json.loads(body)["message"]
+            if msg["token"].startswith("old-token"):
+                return 404, {"error": {"status": "NOT_FOUND", "details": [{"errorCode": "UNREGISTERED"}]}}
+            self.assertEqual(headers["Authorization"], "Bearer ya29.test")
+            self.assertEqual(msg["data"]["title"], "ubuntu-cx33")
+            self.assertEqual(msg["data"]["silent"], "1")
+            self.assertEqual(msg["android"]["priority"], "normal")
+            return 200, {"name": "projects/monitor-test/messages/1"}
+
+        with mock.patch.object(push, "http", fake_http):
+            self.assertEqual(push.send_all("<b>ubuntu-cx33</b>\nтест", True, now=NOW), 1)
+            self.assertNotIn("fcm", api.find_device("Старый"))   # мёртвый токен забыт
+            self.assertIn("projects/monitor-test/messages:send", calls[1][0])
+            n = len(calls)
+            self.assertEqual(push.send_all("<b>ubuntu-cx33</b>\nещё", True, now=NOW + 60), 1)
+            self.assertEqual(len(calls), n + 1)   # access token из кэша
+
+    def test_send_all_oauth_error(self):
+        if not self.has_crypto:
+            self.skipTest("cryptography не установлена")
+        push.register("Телефон", FCM)
+        with mock.patch.object(push, "http", return_value=(400, {"error": "invalid_grant"})), \
+                self.assertLogs(tgcore.log, "ERROR"):
+            self.assertEqual(push.send_all("<b>x</b>", False, now=NOW), 0)
+
+    def test_nothing_without_devices_or_config(self):
+        with mock.patch.object(push, "http", side_effect=AssertionError("no network")):
+            self.assertEqual(push.send_all("<b>x</b>", False, now=NOW), 0)   # нет токенов
+            push.register("Телефон", FCM)
+            with mock.patch.object(push, "conf", return_value=None):
+                self.assertEqual(push.send_all("<b>x</b>", False, now=NOW), 0)
+
+    def test_broadcast_calls_hook(self):
+        hook = mock.Mock()
+        bot_ = mock.Mock(send_message=mock.AsyncMock())
+        with mock.patch.object(tgcore, "PUSH", hook):
+            asyncio.run(tgcore.broadcast(bot_, "<b>x</b>\ny", silent=True))
+        hook.assert_called_once_with("<b>x</b>\ny", True)
+        with mock.patch.object(tgcore, "PUSH", mock.Mock(side_effect=RuntimeError)), \
+                self.assertLogs(tgcore.log, "ERROR"):
+            asyncio.run(tgcore.broadcast(bot_, "z"))   # сбой push не мешает Telegram
+        self.assertTrue(bot_.send_message.await_count >= 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

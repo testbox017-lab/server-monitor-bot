@@ -249,6 +249,49 @@ class ApiActionsTest(unittest.TestCase):
     def post(self, target, token=None):
         return call(target, token or self.full, method="POST")
 
+    def test_banned_and_speed(self):
+        with mock.patch.object(api, "banned_ips", return_value=["203.0.113.5"]):
+            st, _c, body = call("/api/v1/servers/local/banned", self.read)
+        self.assertEqual((st, json.loads(body)["ips"]), (200, ["203.0.113.5"]))
+        with mock.patch.object(api, "banned_ips", return_value=None):
+            self.assertIn("error", json.loads(call("/api/v1/servers/local/banned", self.read)[2]))
+        st, _c, body = call("/api/v1/servers/local/speed", self.read)
+        self.assertEqual(json.loads(body)["targets"][0]["name"], "Cloudflare")
+        res = {"host": "speed.cloudflare.com", "ping_ms": 3, "down_bps": 9e8, "up_bps": 5e8}
+        with mock.patch.object(api.speedtest, "run", return_value=(res, "")) as run:
+            st, _c, body = call("/api/v1/servers/local/speed?target=0", self.read, method="POST")
+            self.assertEqual(call("/api/v1/servers/local/speed?target=99", self.read, method="POST")[0], 400)
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(body)["ok"])
+        run.assert_called_once_with("", None)
+
+    def test_package_updates(self):
+        from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup
+        markup = InlineKeyboardMarkup([[Btn("🔍", callback_data="pkg:refresh")],
+                                       [Btn("🛡 Установить обновления безопасности (2)", callback_data="pkg:go:security")],
+                                       [Btn("⬆️ Установить все (5)", callback_data="pkg:go:all")]])
+        with mock.patch("settings_menu.pkg_view", return_value=("<b>📦</b>", markup)), \
+                mock.patch.object(api.ACT, "_helper", return_value=(True, "")) as helper:
+            st, _c, body = call("/api/v1/servers/local/updates?refresh=1", self.read)
+        data = json.loads(body)
+        self.assertEqual((st, data["html"]), (200, "<b>📦</b>"))
+        self.assertEqual([i["mode"] for i in data["install"]], ["security", "all"])
+        helper.assert_called_once_with("apt-refresh", timeout=600)
+        pkg = api.pkgupdates.Pkg("openssl", "3.1", "3.0", "noble-security")
+        with mock.patch.object(api.pkgupdates, "running", return_value=False), \
+                mock.patch.object(api.pkgupdates, "upgradable", return_value=[pkg]):
+            self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=apt&arg=x")[0], 400)
+            st, _c, body = self.post("/api/v1/actions/prepare?server=local&kind=apt&arg=security")
+        data = json.loads(body)
+        self.assertEqual(st, 200)
+        self.assertIn("openssl", data["html"])
+        self.assertTrue(data["token"])
+        with mock.patch.object(api.pkgupdates, "running", return_value=True):
+            self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=apt&arg=all")[0], 409)
+        with mock.patch.object(api.pkgupdates, "running", return_value=False), \
+                mock.patch.object(api.pkgupdates, "upgradable", return_value=[]):
+            self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=apt&arg=all")[0], 400)
+
     def test_alert_ops(self):
         st_ = bot.STATE
         key = "cpu"

@@ -134,7 +134,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 574 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 576 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -526,6 +526,11 @@ python -m unittest discover tests      # сейчас 574 теста, ~2 мин 
   (`git diff before..sha`), номер = последний тег `app-v*` с patch+1, `gh release create --target SHA` (тег от GITHUB_TOKEN
   другие workflow не запускает — сборка и выпуск в одном job, `concurrency: android-release`). У коммита уже есть тег
   `app-v*` — пропуск. Ручной выпуск тегом/на странице Releases работает как раньше.
+- 2026-12-17 — в приложении у сервера вкладки «📦 Обновления», «🚫 IP», «🚀 Скорость». API: `GET /servers/ID/updates[?refresh=1]`
+  (`api.updates_data`: текст `pkg_view`/`rupd_view` и `install` по кнопкам `pkg:go:` / `rs:…:do:apt:`), установка — действие `apt`
+  (`prepare`/`confirm`, как в «🧰 Действиях»), `GET /servers/ID/banned` (`banned_data`: ufw бота или fail2ban агента; снять — действие
+  `unban`), `GET /servers/ID/speed` (цели) и `POST /servers/ID/speed?target=N` (`speed_run`, ~30 с). В приложении ход действия —
+  общий `ActionFlow`/`ActionDialogs` (Actions.kt), новые экраны — Extra.kt; таймаут чтения 200 с. Помощник и агент не менялись.
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

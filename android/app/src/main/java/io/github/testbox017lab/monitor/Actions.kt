@@ -29,11 +29,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Что сейчас на экране в ходе действия. */
-private sealed class Step {
+sealed class Step {
     data object Idle : Step()
     data class Busy(val text: String) : Step()
     data class Ask(val token: String, val html: String, val stage2: Boolean) : Step()
@@ -43,19 +44,11 @@ private sealed class Step {
     data object BanInput : Step()
 }
 
-/** «🧰 Действия» в карточке сервера: каждое — подготовка на сервере, подтверждение здесь, итог (и в Telegram). */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ActionsSection(api: Api, serverId: String) {
-    var info by remember(serverId) { mutableStateOf<ActionsInfo?>(null) }
-    var loadError by remember(serverId) { mutableStateOf<String?>(null) }
-    var step by remember(serverId) { mutableStateOf<Step>(Step.Idle) }
-    val scope = rememberCoroutineScope()
-    val ctx = LocalContext.current
-
-    LaunchedEffect(serverId) {
-        try { info = api.actions(serverId) } catch (e: ApiError) { loadError = e.message }
-    }
+/** Ход одного действия: подготовка на сервере → подтверждение здесь (отпечаток/PIN) → итог. Общий для «🧰 Действий»,
+ *  «📦 Обновлений» и «🚫 IP». onDone — после закрытия итога (обновить список на экране). */
+class ActionFlow(private val api: Api, private val serverId: String, private val scope: CoroutineScope) {
+    var step by mutableStateOf<Step>(Step.Idle)
+    var onDone: () -> Unit = {}
 
     fun start(kind: String, arg: String = "") {
         step = Step.Busy("Готовлю…")
@@ -67,10 +60,9 @@ fun ActionsSection(api: Api, serverId: String) {
         }
     }
 
-    fun confirm(s: Step.Ask) {
+    fun confirm(s: Step.Ask, activity: FragmentActivity?) {
         scope.launch {
             // отпечаток или PIN телефона перед выполнением (у перезагрузки — перед первым подтверждением)
-            val activity = ctx as? FragmentActivity
             if (!s.stage2 && activity != null && !Lock.confirm(activity, "Действие на сервере")) {
                 step = Step.Error("Действие отменено: не подтверждено отпечатком или PIN.")
                 return@launch
@@ -99,6 +91,69 @@ fun ActionsSection(api: Api, serverId: String) {
         }
     }
 
+    fun cancel(s: Step.Ask) {
+        step = Step.Idle
+        scope.launch { try { api.cancel(s.token) } catch (e: ApiError) {} }
+    }
+
+    fun close() {
+        val done = step is Step.Result
+        step = Step.Idle
+        if (done) onDone()
+    }
+}
+
+@Composable
+fun rememberActionFlow(api: Api, serverId: String, onDone: () -> Unit = {}): ActionFlow {
+    val scope = rememberCoroutineScope()
+    val flow = remember(serverId) { ActionFlow(api, serverId, scope) }
+    flow.onDone = onDone
+    return flow
+}
+
+/** Окна хода действия (подготовка, подтверждение, ожидание, итог). */
+@Composable
+fun ActionDialogs(flow: ActionFlow) {
+    val activity = LocalContext.current as? FragmentActivity
+    when (val s = flow.step) {
+        Step.Idle -> {}
+        is Step.Busy -> ProgressDialog(s.text)
+        is Step.Running -> ProgressDialog("⏳ ${s.desc}…")
+        is Step.Ask -> AlertDialog(
+            onDismissRequest = {},
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tgHtml(s.html)) } },
+            confirmButton = {
+                TextButton(onClick = { flow.confirm(s, activity) }) { Text(if (s.stage2) "Перезагрузить сейчас" else "Да, выполнить") }
+            },
+            dismissButton = { TextButton(onClick = { flow.cancel(s) }) { Text("Отмена") } },
+        )
+        is Step.Result -> AlertDialog(
+            onDismissRequest = { flow.close() },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tgHtml(s.html)) } },
+            confirmButton = { TextButton(onClick = { flow.close() }) { Text("OK") } },
+        )
+        is Step.Error -> AlertDialog(
+            onDismissRequest = { flow.close() },
+            text = { Text(s.text, color = MaterialTheme.colorScheme.error) },
+            confirmButton = { TextButton(onClick = { flow.close() }) { Text("OK") } },
+        )
+        Step.BanInput -> BanDialog(onDismiss = { flow.close() }) { ip, ban -> flow.start(if (ban) "ban" else "unban", ip) }
+    }
+}
+
+/** «🧰 Действия» в карточке сервера: каждое — подготовка на сервере, подтверждение здесь, итог (и в Telegram). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActionsSection(api: Api, serverId: String) {
+    var info by remember(serverId) { mutableStateOf<ActionsInfo?>(null) }
+    var loadError by remember(serverId) { mutableStateOf<String?>(null) }
+    val flow = rememberActionFlow(api, serverId)
+    fun start(kind: String, arg: String = "") = flow.start(kind, arg)
+
+    LaunchedEffect(serverId) {
+        try { info = api.actions(serverId) } catch (e: ApiError) { loadError = e.message }
+    }
+
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("🧰 Действия", style = MaterialTheme.typography.titleMedium)
@@ -124,7 +179,7 @@ fun ActionsSection(api: Api, serverId: String) {
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { start("clean") }) { Text("🧹 Очистка") }
-                        OutlinedButton(onClick = { step = Step.BanInput }) { Text("🚫 IP") }
+                        OutlinedButton(onClick = { flow.step = Step.BanInput }) { Text("🚫 IP") }
                         OutlinedButton(onClick = { start("reboot") }) { Text("🔄 Перезагрузка") }
                     }
                     Text("♻️ — перезапуск, ⬆️ — обновить образ. Каждое действие нужно подтвердить, итог приходит и в Telegram.",
@@ -134,34 +189,7 @@ fun ActionsSection(api: Api, serverId: String) {
         }
     }
 
-    when (val s = step) {
-        Step.Idle -> {}
-        is Step.Busy -> ProgressDialog(s.text)
-        is Step.Running -> ProgressDialog("⏳ ${s.desc}…")
-        is Step.Ask -> AlertDialog(
-            onDismissRequest = {},
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tgHtml(s.html)) } },
-            confirmButton = {
-                TextButton(onClick = { confirm(s) }) { Text(if (s.stage2) "Перезагрузить сейчас" else "Да, выполнить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { step = Step.Idle; scope.launch { try { api.cancel(s.token) } catch (e: ApiError) {} } }) {
-                    Text("Отмена")
-                }
-            },
-        )
-        is Step.Result -> AlertDialog(
-            onDismissRequest = { step = Step.Idle },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(tgHtml(s.html)) } },
-            confirmButton = { TextButton(onClick = { step = Step.Idle }) { Text("OK") } },
-        )
-        is Step.Error -> AlertDialog(
-            onDismissRequest = { step = Step.Idle },
-            text = { Text(s.text, color = MaterialTheme.colorScheme.error) },
-            confirmButton = { TextButton(onClick = { step = Step.Idle }) { Text("OK") } },
-        )
-        Step.BanInput -> BanDialog(onDismiss = { step = Step.Idle }) { ip, ban -> start(if (ban) "ban" else "unban", ip) }
-    }
+    ActionDialogs(flow)
 }
 
 @Composable

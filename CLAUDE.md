@@ -522,6 +522,10 @@ python -m unittest discover tests      # сейчас 574 теста, ~2 мин 
   сводка ошибок, сводка, оплата, итоги обновления бота/пакетов, тарифы, действия из приложения); по умолчанию `kind="alert"`
   — новый `broadcast` без `kind` считается тревогой. `api_devices[].push_mode` (`all`/`alerts`, `push.set_mode`,
   `POST /api/v1/push?mode=`), `send_all(..., kind)` пропускает info для `alerts`. В приложении — переключатель «Только тревоги».
+- 2026-12-17 — выпуск приложения сам: job `release` в `android.yml` и на push в `main` — если в `android/` есть изменения
+  (`git diff before..sha`), номер = последний тег `app-v*` с patch+1, `gh release create --target SHA` (тег от GITHUB_TOKEN
+  другие workflow не запускает — сборка и выпуск в одном job, `concurrency: android-release`). У коммита уже есть тег
+  `app-v*` — пропуск. Ручной выпуск тегом/на странице Releases работает как раньше.
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

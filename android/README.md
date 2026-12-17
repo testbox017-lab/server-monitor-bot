@@ -42,7 +42,11 @@ keytool -genkeypair -v -keystore monitor-release.jks -alias monitor -keyalg RSA 
 `ANDROID_KEY_PASSWORD`. Файл `monitor-release.jks` сохраните в надёжном месте: без него обновления не встанут
 поверх установленной версии.
 
-Выпуск версии: `git tag app-v0.1.0 && git push origin app-v0.1.0` — или на GitHub: Releases → Draft a new release →
+**Выпуск сам:** после мержа в `main`, где менялась папка `android/`, сборка берёт следующий номер (последний тег
+`app-vX.Y.Z` → `Z+1`), создаёт тег и выпуск и прикладывает APK — через 5–7 минут «🔄 Проверить обновления» в приложении
+его увидит. Номер с новым X или Y (например `app-v0.4.0`) — вручную, как ниже.
+
+Выпуск вручную: `git tag app-v0.1.0 && git push origin app-v0.1.0` — или на GitHub: Releases → Draft a new release →
 Choose a tag → ввести `app-v0.1.0` (Create new tag, ветка main) → Publish release. Сборка сама добавит APK
 `monitor-0.1.0.apk` к этому выпуску через 5–7 минут.
 

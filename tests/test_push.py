@@ -190,12 +190,29 @@ class PushTest(unittest.TestCase):
         with mock.patch.object(push, "conf", return_value=None):
             self.assertIn("выключены", asyncio.run(api.push_test()))
 
+    def test_push_mode(self):
+        push.register("Телефон", FCM)
+        status, _c, body = self.call("/api/v1/push?mode=alerts", "POST")
+        data = json.loads(body)
+        self.assertEqual((status, data["mode"], data["registered"]), (200, "alerts", True))  # токен не тронут
+        self.assertEqual(json.loads(self.call("/api/v1/push")[2])["mode"], "alerts")
+        self.assertEqual(self.call("/api/v1/push?mode=x", "POST")[0], 400)
+        with mock.patch.object(push, "available", return_value=True), \
+                mock.patch.object(push, "_load", return_value={"project_id": "p"}), \
+                mock.patch.object(push, "access_token", return_value="t"), \
+                mock.patch.object(push, "http", return_value=(200, {})) as http:
+            self.assertEqual(push.send_all("<b>Отчёт</b>\nx", False, now=NOW, kind="info"), 0)
+            http.assert_not_called()
+            self.assertEqual(push.send_all("<b>Алерт</b>\nx", False, now=NOW), 1)
+            self.assertEqual(json.loads(self.call("/api/v1/push?mode=all", "POST")[2])["mode"], "all")
+            self.assertEqual(push.send_all("<b>Отчёт</b>\nx", False, now=NOW, kind="info"), 1)
+
     def test_broadcast_calls_hook(self):
         hook = mock.Mock()
         bot_ = mock.Mock(send_message=mock.AsyncMock())
         with mock.patch.object(tgcore, "PUSH", hook):
             asyncio.run(tgcore.broadcast(bot_, "<b>x</b>\ny", silent=True))
-        hook.assert_called_once_with("<b>x</b>\ny", True)
+        hook.assert_called_once_with("<b>x</b>\ny", True, "alert")
         with mock.patch.object(tgcore, "PUSH", mock.Mock(side_effect=RuntimeError)), \
                 self.assertLogs(tgcore.log, "ERROR"):
             asyncio.run(tgcore.broadcast(bot_, "z"))   # сбой push не мешает Telegram

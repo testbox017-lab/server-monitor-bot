@@ -267,7 +267,7 @@ device connected with `/app full Phone`. Each takes two steps, like the bot's bu
 confirmation text, `POST /api/v1/actions/confirm`; reboot needs two confirmations), runs in the background
 (`GET /api/v1/actions/job`), and its start and result are also posted to Telegram. The action log marks them `app:Name`.
 The same device can use the alert buttons: "✔️ Got it", "💤 1 h", "Ack all", 🔕 mute and 🔧 maintenance
-(`POST /api/v1/alerts/ack|snooze|ackall|mute|maint`). Tapping a push opens the message itself (push comes for every bot message, not only alerts), with a button to the Alerts tab. A server screen has “Processes” (by CPU or memory) and “Logs” (containers and services, 50 or 200 lines) tabs.
+(`POST /api/v1/alerts/ack|snooze|ackall|mute|maint`). Tapping a push opens the message itself (push comes for every bot message, not only alerts), with a button to the Alerts tab. A server screen has “Processes” (by CPU or memory) and “Logs” (containers and services, 50 or 200 lines) tabs. “More → Push notifications” has an “Alerts only” switch: reports, summaries, hosting news, plan stock and action results then go to Telegram only.
 `/app test` sends a test push to every phone with notifications on. The "🖥 Servers" home screen widget shows a line
 per server (CPU/RAM/disk, alert count) and refreshes every 30 min, on every push and when the app opens.
 Before running an action the app asks for a fingerprint (or the phone PIN); turn it off in "More → 🔒 Fingerprint before actions".

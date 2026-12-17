@@ -506,7 +506,7 @@ python -m unittest discover tests      # сейчас 572 теста, ~2 мин 
   раздел «🔔 Push-уведомления» в «Ещё». Помощник и агент не менялись.
 - 2026-12-17 — алерты из приложения: `POST /api/v1/alerts/ack|snooze|ackall|mute|maint` (`api.alert_op`, только токен
   «с действиями», те же `STATE.acked`/`snoozed`, `commands.set_mute`/`set_maint`); во вкладке «Алерты» кнопки ✔️/💤/🔕/🔧,
-  нажатие на push открывает её (extra `tab=alerts`). Выпуски приложения: app-v0.1.0, app-v0.2.0 (push).
+  нажатие на push открывает само сообщение (extras `push_title`/`push_body`, окно в `MainScreen`, кнопка «🚨 Алерты»); `tab=alerts` — только у виджета, когда есть алерты. Выпуски приложения: app-v0.1.0, app-v0.2.0 (push).
 - 2026-12-17 — `/app test` (`api.push_test`: пробный push через `push.send_all`, без копии в Telegram) и виджет
   «🖥 Серверы» в приложении (`Widget.kt`, `ServersWidget`: `GET /servers`, строка на сервер, обновление раз в 30 мин,
   при push и при открытии приложения).

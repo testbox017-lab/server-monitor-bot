@@ -66,6 +66,14 @@ import kotlinx.coroutines.launch
 /** Вкладка, которую надо открыть (нажатие на push-уведомление). */
 var requestedTab by mutableStateOf<Tab?>(null)
 
+/** Сообщение бота из нажатого push-уведомления: заголовок и текст. */
+var pushMessage by mutableStateOf<Pair<String, String>?>(null)
+
+private fun takePush(intent: Intent?) {
+    val title = intent?.getStringExtra(Push.EXTRA_TITLE) ?: return
+    pushMessage = title to (intent.getStringExtra(Push.EXTRA_BODY) ?: "")
+}
+
 class MainActivity : FragmentActivity() {  // FragmentActivity — для окна отпечатка (Lock.kt)
     /** Ссылка monitorbot://connect из QR-кода, открытая системной камерой. */
     private var pendingLink by mutableStateOf<String?>(null)
@@ -75,6 +83,7 @@ class MainActivity : FragmentActivity() {  // FragmentActivity — для окн
         enableEdgeToEdge()
         pendingLink = intent?.dataString
         if (intent?.getStringExtra("tab") == "alerts") requestedTab = Tab.ALERTS
+        takePush(intent)
         val store = Store(this)
         setContent {
             val ctx = LocalContext.current
@@ -89,6 +98,7 @@ class MainActivity : FragmentActivity() {  // FragmentActivity — для окн
         super.onNewIntent(intent)
         pendingLink = intent.dataString
         if (intent.getStringExtra("tab") == "alerts") requestedTab = Tab.ALERTS
+        takePush(intent)
     }
 }
 
@@ -200,6 +210,21 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
     }
     BackHandler(enabled = open != null) { open = null }
     BackHandler(enabled = open == null && tab != Tab.SERVERS) { tab = Tab.SERVERS }
+    pushMessage?.let { (title, body) ->
+        AlertDialog(
+            onDismissRequest = { pushMessage = null },
+            title = { Text(title) },
+            text = {
+                SelectionContainer {
+                    Text(body.ifEmpty { title }, Modifier.verticalScroll(rememberScrollState()))
+                }
+            },
+            confirmButton = { TextButton(onClick = { pushMessage = null }) { Text("Закрыть") } },
+            dismissButton = {
+                TextButton(onClick = { pushMessage = null; tab = Tab.ALERTS; open = null }) { Text("🚨 Алерты") }
+            },
+        )
+    }
 
     Scaffold(
         topBar = {

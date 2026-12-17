@@ -133,7 +133,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 552 теста, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 561 тест, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -484,6 +484,14 @@ python -m unittest discover tests      # сейчас 552 теста, ~2 мин 
   поднялся) — повтор раз в минуту (`api-bind`). Новая зависимость `qrcode` (wheel); тесты при обновлении идут до
   `pip install`, поэтому без `qrcode` токен уходит текстом и тесты это учитывают. Помощник, агент и юнит не менялись.
   **Tailscale на Hetzner и секция `api:` в config.yaml — вручную по фразе пользователя.**
+- 2026-12-17 — Android-приложение, этап 2 (PR #126): папка `android/` (Kotlin, Compose, minSdk 31), вкладки Серверы/Алерты/
+  Журнал/Отчёт/Ещё, подключение по QR (`monitorbot://connect`), токен в Android Keystore; `.github/workflows/android.yml` —
+  debug-APK на PR/main, release по тегу `app-vX.Y.Z` с ключом из секретов `ANDROID_KEYSTORE_*`/`ANDROID_KEY_*`.
+  Этап 3 — действия из приложения: токен `scope: actions` (`/app full Имя`), `GET /servers/ID/actions`,
+  `POST /actions/prepare|confirm|cancel`, `GET /actions/job`. Подготовка проверяет цель теми же списками, что «🧰 Действия»
+  (`watched_containers`/`action_services`, у другого сервера — `allowed_services` агента), создаёт `ACT.ask` с chat_id
+  `app:Имя`; подтверждение (перезагрузка — `step=2`) запускает `ACT.execute` фоновой задачей, итог — в `api.JOBS` (час)
+  и в Telegram. Очистка берёт категории по умолчанию из `clean-scan` (без `pkgs`). Помощник и агент не менялись.
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

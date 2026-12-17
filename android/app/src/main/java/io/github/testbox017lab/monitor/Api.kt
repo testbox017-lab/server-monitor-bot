@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -71,11 +72,31 @@ data class IncidentsResp(val incidents: List<Incident> = emptyList())
 data class ReportResp(val period: String = "", val html: List<String> = emptyList())
 
 @Serializable
+data class ActionsInfo(val id: String = "", val enabled: Boolean = false, val allowed: Boolean = false,
+                       val containers: List<String> = emptyList(), val services: List<String> = emptyList())
+
+@Serializable
+data class Prepared(val token: String? = null, val html: String = "", @SerialName("two_step") val twoStep: Boolean = false)
+
+@Serializable
+data class Confirmed(val stage: Int? = null, val html: String = "", val job: String? = null, val desc: String = "")
+
+@Serializable
+data class Job(val state: String = "", val ok: Boolean? = null, val html: String = "", val desc: String = "")
+
+@Serializable
 private data class ErrorResp(val error: String = "")
 
 @Serializable
+data class GhAsset(val name: String = "", @SerialName("browser_download_url") val url: String = "", val size: Long = 0)
+
+@Serializable
 data class GhRelease(@SerialName("tag_name") val tag: String = "", @SerialName("html_url") val url: String = "",
-                     val draft: Boolean = false, val prerelease: Boolean = false)
+                     val draft: Boolean = false, val prerelease: Boolean = false,
+                     val assets: List<GhAsset> = emptyList()) {
+    val version: String get() = tag.removePrefix("app-v")
+    val apk: GhAsset? get() = assets.firstOrNull { it.name.endsWith(".apk") }
+}
 
 /** Ошибка, понятная человеку. */
 class ApiError(message: String, val code: Int = 0) : Exception(message)
@@ -89,9 +110,10 @@ private val HTTP = OkHttpClient.Builder()
 
 class Api(private val conn: Connection) {
 
-    suspend fun bytes(path: String): ByteArray = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(conn.url + "/api/v1" + path)
-            .header("Authorization", "Bearer " + conn.token).build()
+    suspend fun bytes(path: String, post: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
+        val b = Request.Builder().url(conn.url + "/api/v1" + path).header("Authorization", "Bearer " + conn.token)
+        if (post) b.post(ByteArray(0).toRequestBody(null))
+        val req = b.build()
         try {
             HTTP.newCall(req).execute().use { r ->
                 val body = r.body?.bytes() ?: ByteArray(0)
@@ -106,8 +128,8 @@ class Api(private val conn: Connection) {
         }
     }
 
-    suspend inline fun <reified T> get(path: String): T {
-        val b = bytes(path)
+    suspend inline fun <reified T> get(path: String, post: Boolean = false): T {
+        val b = bytes(path, post)
         return try {
             JSON.decodeFromString<T>(b.decodeToString())
         } catch (e: Exception) {
@@ -122,11 +144,22 @@ class Api(private val conn: Connection) {
     suspend fun alerts(): AlertsResp = get("/alerts")
     suspend fun incidents(n: Int = 50): IncidentsResp = get("/incidents?n=$n")
     suspend fun report(period: String): ReportResp = get("/report?period=$period")
+    suspend fun actions(id: String): ActionsInfo = get("/servers/${enc(id)}/actions")
+    suspend fun prepare(id: String, kind: String, arg: String = ""): Prepared =
+        get("/actions/prepare?server=${enc(id)}&kind=$kind&arg=${enc(arg)}", post = true)
+    suspend fun confirm(token: String, step2: Boolean = false): Confirmed =
+        get("/actions/confirm?token=${enc(token)}" + if (step2) "&step=2" else "", post = true)
+    suspend fun cancel(token: String) { bytes("/actions/cancel?token=${enc(token)}", post = true) }
+    suspend fun job(id: String): Job = get("/actions/job?id=${enc(id)}")
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private fun explain(code: Int, msg: String): String = when (code) {
         401 -> "Сервер не принял токен: подключите телефон заново (/app add в боте)."
+        403 -> if (msg.contains("read-only")) "Этот токен только для просмотра. Для действий подключите телефон командой /app full Имя."
+               else if (msg.contains("disabled")) "Действия выключены в config.yaml бота (actions_enabled)."
+               else "Запрещено: $msg"
+        400, 409, 410, 502 -> msg.ifEmpty { "Ошибка $code" }
         429 -> "Слишком много неверных попыток с этого адреса, подождите 10 минут."
         404 -> if (msg == "no history yet") "Истории для графика пока нет." else "Не найдено ($msg)."
         else -> "Ошибка сервера $code${if (msg.isNotEmpty()) ": $msg" else ""}"
@@ -147,6 +180,33 @@ suspend fun latestRelease(): GhRelease? = withContext(Dispatchers.IO) {
         }
     } catch (e: Exception) {
         null
+    }
+}
+
+/** Скачать APK выпуска в файл; onProgress — доля 0..1. */
+suspend fun downloadApk(asset: GhAsset, file: java.io.File, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(asset.url).build()
+    try {
+        HTTP.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw ApiError("GitHub ответил ${r.code}")
+            val body = r.body ?: throw ApiError("Пустой ответ GitHub")
+            val total = body.contentLength().takeIf { it > 0 } ?: asset.size
+            file.parentFile?.mkdirs()
+            file.outputStream().use { out ->
+                val inp = body.byteStream()
+                val buf = ByteArray(64 * 1024)
+                var done = 0L
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    done += n
+                    if (total > 0) onProgress(done.toFloat() / total)
+                }
+            }
+        }
+    } catch (e: IOException) {
+        throw ApiError("Не удалось скачать обновление: ${e.message}")
     }
 }
 

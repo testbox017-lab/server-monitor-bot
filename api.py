@@ -17,6 +17,12 @@
   GET /api/v1/alerts                    активные алерты, /mute, обслуживание, тихие часы
   GET /api/v1/incidents?n=30            журнал инцидентов
   GET /api/v1/report?period=d           отчёт (d, w, m, pm) — список HTML-сообщений
+  GET /api/v1/servers/ID/actions        что можно сделать на сервере (контейнеры, службы)
+Действия — только с токеном «с действиями» (/app full Имя), всегда в два шага, как кнопки бота:
+  POST /api/v1/actions/prepare?server=ID&kind=ctr|svc|ban|unban|reboot|clean|img&arg=…  → token и текст подтверждения
+  POST /api/v1/actions/confirm?token=…[&step=2]   выполнить (перезагрузка — второе подтверждение с step=2)
+  POST /api/v1/actions/cancel?token=…
+  GET  /api/v1/actions/job?id=…                    ход и итог (действие идёт в фоне, итог приходит и в Telegram)
 
 HTTP разбирается вручную (asyncio, без новых зависимостей): только GET, заголовки до 16 КБ, 10 с на запрос,
 соединение закрывается после ответа. 10 неверных токенов с одного IP за 10 мин — IP получает 429 на 10 мин."""
@@ -37,14 +43,18 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
+import actions
 import checks
+import cleanup
 import history
+import images
 import remote
 import report
+import security
 import updater
 from i18n import _
-from tgcore import CFG, HIST, INC, REP, S, STATE, allowed, broadcast, host, log, send
-from views import last_row, make_chart, traffic_numbers
+from tgcore import ACT, CFG, HIST, INC, REP, S, STATE, allowed, broadcast, host, log, send
+from views import action_services, actions_on, last_row, make_chart, traffic_numbers
 
 API_VERSION = 1
 LOCAL = "local"                 # ID своего сервера в адресах API
@@ -58,6 +68,11 @@ RETRY_SEC = 60                  # не удалось занять адрес �
 QR_TTL = 300                    # сообщение с QR-кодом удаляется через 5 мин
 DEVICE_RE = re.compile(r"^[\w.\- ]{1,32}$")
 REPORT_KINDS = ("d", "w", "m", "pm")
+SCOPE_ACTIONS = "actions"       # токен, которому можно действия (/app full); обычный — только чтение
+ACTION_KINDS = ("ctr", "svc", "ban", "unban", "reboot", "clean", "img")
+JOB_TTL = 3600                  # итог действия хранится час
+JOBS: dict[str, dict] = {}      # token → {"state": running|done, "ok", "html", "desc", "ts", "device"}
+TASKS: set = set()              # фоновые задачи действий (ссылка, чтобы их не собрал сборщик мусора)
 SERVER: asyncio.base_events.Server | None = None
 FAILS: dict[str, list[float]] = {}   # IP → время неверных попыток
 BANNED: dict[str, float] = {}        # IP → до какого времени 429
@@ -96,11 +111,12 @@ def find_device(name: str) -> dict | None:
     return next((d for d in devices() if d["name"].lower() == low), None)
 
 
-def add_device(name: str, now: float | None = None) -> str:
-    """Новое устройство (старое с тем же именем заменяется). Возвращает токен — он больше нигде не хранится."""
+def add_device(name: str, now: float | None = None, scope: str = "read") -> str:
+    """Новое устройство (старое с тем же именем заменяется). Возвращает токен — он больше нигде не хранится.
+    scope: read — только смотреть, actions — ещё и действия с подтверждением."""
     token = "mb_" + secrets.token_urlsafe(32)
     rest = [d for d in devices() if d["name"].lower() != name.lower()]
-    S.set("api_devices", rest + [{"name": name, "hash": token_hash(token), "scope": "read",
+    S.set("api_devices", rest + [{"name": name, "hash": token_hash(token), "scope": scope,
                                   "created": int(now or time.time())}])
     return token
 
@@ -206,6 +222,123 @@ def report_data(kind: str) -> dict:
     return {"period": kind, "html": report.build(CFG, STATE, INC, HIST, REP, kind, None, None, S.dir, report_live)}
 
 
+# ---------- действия ----------
+
+def can_act(dev: dict) -> bool:
+    return dev.get("scope") == SCOPE_ACTIONS
+
+
+def device_chat(dev: dict) -> str:
+    """Кто подтверждает: в журнале действий вместо chat_id — «app:Имя»."""
+    return f"app:{dev['name']}"
+
+
+def server_title(sid: str) -> str:
+    return host() if sid == LOCAL else remote.label(sid)
+
+
+def action_targets(sid: str) -> tuple[list[str], list[str]]:
+    """(контейнеры, службы), которые можно перезапускать на сервере — те же, что в «🧰 Действиях» бота."""
+    if sid == LOCAL:
+        return checks.watched_containers(CFG, STATE), action_services()
+    data = remote.last_data(sid)
+    srv = remote.server(sid, CFG) or {}
+    return remote.watched_containers(srv, data), [str(x) for x in data.get("allowed_services") or []]
+
+
+def actions_data(sid: str, dev: dict) -> dict:
+    ctrs, svcs = action_targets(sid)
+    return {"id": sid, "enabled": actions_on(), "allowed": can_act(dev), "containers": ctrs, "services": svcs,
+            "kinds": list(ACTION_KINDS)}
+
+
+def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
+    """Проверить действие и выдать подтверждение. Блокирующая (очистка сначала считает мусор)."""
+    if kind not in ACTION_KINDS:
+        return 400, {"error": "kind: " + ", ".join(ACTION_KINDS)}
+    title = server_title(sid)
+    head = f"🖥 <b>{html.escape(title)}</b>\n"
+    ctrs, svcs = action_targets(sid)
+    warn = ""
+    if kind in ("ctr", "img") and arg not in ctrs:
+        return 400, {"error": _('Контейнера {name} нет среди отслеживаемых', name=arg)}
+    if kind == "svc" and arg not in svcs:
+        return 400, {"error": _('Службу {name} перезапускать нельзя: её нет в списке разрешённых', name=arg)}
+    if kind in ("ban", "unban") and not security.public_ip(arg):
+        return 400, {"error": _('Это не публичный IP-адрес: {ip}', ip=arg)}
+    if kind == "reboot":
+        arg = "" if sid == LOCAL else "-"
+        warn = _('Сервер и все контейнеры будут недоступны 1–2 минуты.')
+    if kind == "ctr":
+        warn = _('Бот внутри будет недоступен несколько секунд.')
+    if kind == "ban" and arg in STATE.known_ips and sid == LOCAL:
+        warn = _('⚠️ С этого IP раньше был успешный вход по SSH. Если это вы, не блокируйте.')
+    text = ""
+    if kind == "clean":
+        data, err, old = cleanup.scan("" if sid == LOCAL else sid, ACT._helper)
+        if old:
+            return 409, {"error": _('помощник на сервере не обновлён (нет такой команды)')}
+        if data is None:
+            return 502, {"error": _('🧹 Не удалось посчитать мусор: {err}', err=err)}
+        sel = {c for c, v in data.items() if c not in cleanup.DEFAULT_OFF and cleanup.has(v)}
+        if not sel:
+            return 200, {"token": None, "html": head + _('🧹 Мусора нет, чистить нечего.')}
+        s = {"scan": data, "sel": sel}
+        arg = ",".join(cleanup.chosen(s))
+        text = cleanup.confirm_text(s, title)
+    if kind == "img":
+        text = images.confirm_text(title, arg, images.image_of(images.LOCAL if sid == LOCAL else sid, arg))
+    full_kind, full_arg = (kind, arg) if sid == LOCAL else ("r" + kind, f"{sid}{remote.SEP}{arg}")
+    pending = actions.Pending(full_kind, full_arg, device_chat(dev))
+    token = ACT.ask(full_kind, full_arg, device_chat(dev))
+    if not text:
+        desc = html.escape(actions.describe(pending))
+        text = head + desc[:1].upper() + desc[1:] + "?" + (f"\n{html.escape(warn)}" if warn else "")
+    return 200, {"token": token, "html": text, "two_step": kind == "reboot"}
+
+
+async def confirm(token: str, step: str, dev: dict) -> tuple[int, dict]:
+    p = ACT.take(token, device_chat(dev))
+    if p is None:
+        return 410, {"error": _('⌛ Подтверждение устарело, начните заново')}
+    if p.kind in ("reboot", "rreboot"):
+        if p.stage == 1:
+            p.stage = 2
+            p.expires = time.time() + 60
+            return 200, {"stage": 2, "html": _('⚠️ <b>Точно перезагрузить сервер?</b> Это второе и последнее '
+                                                'подтверждение.')}
+        if step != "2":
+            return 400, {"error": "step=2"}
+    ACT.drop(token)
+    desc = actions.describe(p)
+    now = time.time()
+    for k in [k for k, j in JOBS.items() if now - j["ts"] > JOB_TTL]:
+        JOBS.pop(k, None)
+    JOBS[token] = {"state": "running", "ok": None, "html": "", "desc": desc, "ts": now, "device": dev["name"]}
+    task = asyncio.create_task(_run(token, p, dev["name"]))
+    TASKS.add(task)
+    task.add_done_callback(TASKS.discard)
+    return 200, {"job": token, "state": "running", "desc": desc}
+
+
+async def _run(token: str, p, device: str) -> None:
+    """Действие в фоне: итог — в JOBS (приложение спрашивает /actions/job) и в Telegram."""
+    who = _('📱 Из приложения «{name}»', name=html.escape(device))
+    desc = html.escape(actions.describe(p))
+    if APP is not None:
+        await broadcast(APP.bot, f"{who}\n⏳ {desc}…", silent=True)
+    try:
+        ok, out = await asyncio.to_thread(ACT.execute, p)
+    except Exception as e:  # noqa: BLE001
+        log.exception("API: действие %s", p.kind)
+        ok, out = False, str(e)
+    out = out.strip()[-1500:] or (_('готово') if ok else _('ошибка без вывода'))
+    text = f"{'✅' if ok else '❌'} {desc}\n<pre>{html.escape(out)}</pre>"
+    JOBS[token] = dict(JOBS.get(token) or {}, state="done", ok=ok, html=text, ts=time.time())
+    if APP is not None:
+        await broadcast(APP.bot, f"{who}\n{text}")
+
+
 # ---------- HTTP ----------
 
 def _json(status: int, data: dict) -> tuple[int, str, bytes]:
@@ -222,8 +355,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     now = now or time.time()
     if banned(ip, now):
         return _err(429, "too many attempts")
-    if method != "GET":
-        return _err(405, "only GET")
+    if method not in ("GET", "POST"):
+        return _err(405, "only GET and POST")
     parts = urlsplit(target)
     path = [unquote(p) for p in parts.path.split("/") if p]
     query = {k: v[-1] for k, v in parse_qs(parts.query).items()}
@@ -238,6 +371,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     FAILS.pop(ip, None)
     await _seen(dev["name"], ip)
     path = path[2:]
+    if (method == "POST") != (path[:1] == ["actions"] and path[1:2] != ["job"]):
+        return _err(405, "POST only for actions")
     try:
         if path == ["ping"]:
             return _json(200, {"ok": True, "api": API_VERSION, "server": host(), "device": dev["name"],
@@ -250,6 +385,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 return _err(404, "no such server")
             if len(path) == 2:
                 return _json(200, await asyncio.to_thread(card_data, sid))
+            if path[2] == "actions":
+                return _json(200, actions_data(sid, dev))
             if path[2] != "chart":
                 return _err(404, "not found")
             period = query.get("period", "24h")
@@ -267,6 +404,27 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             except ValueError:
                 return _err(400, "n: number")
             return _json(200, await asyncio.to_thread(incidents_data, n))
+        if path[:1] == ["actions"] and len(path) == 2:
+            if not can_act(dev):
+                return _err(403, "this token is read-only: /app full NAME")
+            if not actions_on():
+                return _err(403, "actions are disabled in config.yaml")
+            if path[1] == "prepare":
+                sid = query.get("server", "")
+                if sid not in server_ids():
+                    return _err(404, "no such server")
+                return _json(*await asyncio.to_thread(prepare, sid, query.get("kind", ""), query.get("arg", ""), dev))
+            if path[1] == "confirm":
+                return _json(*await confirm(query.get("token", ""), query.get("step", ""), dev))
+            if path[1] == "cancel":
+                if ACT.take(query.get("token", ""), device_chat(dev)):
+                    ACT.drop(query.get("token", ""))
+                return _json(200, {"ok": True})
+            if path[1] == "job":
+                job = JOBS.get(query.get("id", ""))
+                if job is None or job.get("device") != dev["name"]:
+                    return _err(404, "no such job")
+                return _json(200, {k: v for k, v in job.items() if k != "device"})
         if path == ["report"]:
             kind = query.get("period", "d")
             if kind not in REPORT_KINDS:
@@ -295,8 +453,9 @@ async def _seen(name: str, ip: str) -> None:
                                    ip=html.escape(ip)), silent=True)
 
 
-STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found", 405: "Method Not Allowed",
-               429: "Too Many Requests", 500: "Internal Server Error"}
+STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+               405: "Method Not Allowed", 409: "Conflict", 410: "Gone", 429: "Too Many Requests",
+               500: "Internal Server Error", 502: "Bad Gateway"}
 
 
 def parse_head(raw: bytes) -> tuple[str, str, dict[str, str]] | None:
@@ -413,10 +572,13 @@ def devices_text() -> str:
         lines.append(_('Устройства:'))
         for d in devs:
             ip = SEEN.get(d["name"]) or d.get("ip")
-            lines.append(f"• {html.escape(d['name'])}" + (f" · {html.escape(ip)}" if ip else ""))
+            lines.append(f"• {html.escape(d['name'])}" + (f" · {html.escape(ip)}" if ip else "")
+                         + (" · " + _('🔓 с действиями') if can_act(d) else ""))
     else:
         lines.append(_('Устройств пока нет.'))
     lines.append(_('/app add Имя — подключить телефон (QR-код), /app revoke Имя — отозвать доступ.'))
+    lines.append(_('/app full Имя — подключить с правом действий (перезапуск, бан, очистка, перезагрузка; '
+                   'каждое — с подтверждением в приложении, итог приходит и сюда).'))
     return "\n".join(lines)
 
 
@@ -434,7 +596,7 @@ async def cmd_app(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     args = list(ctx.args or [])
     sub = args[0].lower() if args else ""
     name = " ".join(args[1:]).strip()
-    if sub == "add":
+    if sub in ("add", "full"):
         c = conf()
         if c is None:
             await send(update, devices_text())
@@ -445,7 +607,7 @@ async def cmd_app(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not DEVICE_RE.match(name or ""):
             await send(update, _('Имя устройства: буквы, цифры, пробел, . _ - (до 32 знаков). Пример: /app add Телефон'))
             return
-        token = add_device(name)
+        token = add_device(name, scope=SCOPE_ACTIONS if sub == "full" else "read")
         uri = connect_uri(base_url(c), token)
         caption = _('📱 Отсканируйте QR-код в приложении. Или введите вручную:\nадрес <code>{url}</code>\n'
                     'токен <tg-spoiler><code>{token}</code></tg-spoiler>\nСообщение удалится через 5 мин.',

@@ -27,6 +27,11 @@ except ImportError:
     HAS_QR = False
 
 
+async def acall(target, token=None, ip="100.64.0.2", method="GET"):
+    headers = {"authorization": f"Bearer {token}"} if token else {}
+    return await api.route(method, target, headers, ip, now=NOW)
+
+
 def call(target, token=None, ip="100.64.0.2", method="GET"):
     headers = {"authorization": f"Bearer {token}"} if token else {}
     with mock.patch.object(api, "broadcast", mock.AsyncMock()):
@@ -190,6 +195,143 @@ class ApiTest(unittest.TestCase):
             ctx.args = ["revoke", "Планшет"]
             asyncio.run(api.cmd_app(upd, ctx))
         self.assertIsNone(api.find_device("Планшет"))
+
+
+class ApiActionsTest(unittest.TestCase):
+    def setUp(self):
+        i18n.set_lang("ru")
+        S.unset("api_devices")
+        api.FAILS.clear()
+        api.BANNED.clear()
+        api.SEEN.clear()
+        api.JOBS.clear()
+        self.read = api.add_device("Смотрит", now=NOW)
+        self.full = api.add_device("Телефон", now=NOW, scope="actions")
+        self.bc = mock.patch.object(api, "broadcast", mock.AsyncMock())
+        self.bc.start()
+        self.svcs = mock.patch.object(api, "action_services", return_value=["cron"])
+        self.svcs.start()
+
+    def tearDown(self):
+        self.bc.stop()
+        self.svcs.stop()
+        S.unset("api_devices")
+
+    def post(self, target, token=None):
+        return call(target, token or self.full, method="POST")
+
+    def test_read_token_cannot_act(self):
+        st, _c, body = self.post("/api/v1/actions/prepare?server=local&kind=svc&arg=cron", self.read)
+        self.assertEqual(st, 403)
+        self.assertIn("read-only", json.loads(body)["error"])
+        # а список действий смотреть можно
+        st, _c, body = call("/api/v1/servers/local/actions", self.read)
+        self.assertEqual((st, json.loads(body)["allowed"]), (200, False))
+        self.assertEqual(json.loads(body)["services"], ["cron"])
+
+    def test_methods(self):
+        self.assertEqual(call("/api/v1/actions/prepare?server=local&kind=svc&arg=cron", self.full)[0], 405)
+        self.assertEqual(self.post("/api/v1/servers")[0], 405)
+        self.assertEqual(self.post("/api/v1/actions/job?id=x")[0], 405)
+
+    def test_validation(self):
+        self.assertEqual(self.post("/api/v1/actions/prepare?server=nope&kind=svc&arg=cron")[0], 404)
+        self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=rm&arg=x")[0], 400)
+        self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=svc&arg=ssh")[0], 400)
+        self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=ctr&arg=nope")[0], 400)
+        self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=ban&arg=192.168.1.5")[0], 400)
+        with mock.patch.dict(api.CFG, {"actions_enabled": False}):
+            self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=svc&arg=cron")[0], 403)
+
+    def test_prepare_confirm_run(self):
+        st, _c, body = self.post("/api/v1/actions/prepare?server=local&kind=svc&arg=cron")
+        self.assertEqual(st, 200)
+        prep = json.loads(body)
+        self.assertIn("Перезапуск службы cron?", prep["html"])
+        self.assertFalse(prep["two_step"])
+        # чужим токеном подтвердить нельзя
+        other = api.add_device("Планшет", now=NOW, scope="actions")
+        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}", other)[0], 410)
+
+        async def go():
+            with mock.patch.object(api.ACT, "execute", return_value=(True, "done")) as ex:
+                st, _c, body = await acall(f"/api/v1/actions/confirm?token={prep['token']}", self.full, method="POST")
+                self.assertEqual(st, 200)
+                job = json.loads(body)["job"]
+                await asyncio.gather(*list(api.TASKS))
+                ex.assert_called_once()
+                self.assertEqual(ex.call_args.args[0].chat_id, "app:Телефон")
+            return job
+        with mock.patch.object(api, "APP", mock.MagicMock()):
+            job = asyncio.run(go())
+        st, _c, body = call(f"/api/v1/actions/job?id={job}", self.full)
+        res = json.loads(body)
+        self.assertEqual((st, res["state"], res["ok"]), (200, "done", True))
+        self.assertIn("done", res["html"])
+        self.assertEqual(call(f"/api/v1/actions/job?id={job}", other)[0], 404)  # чужой итог не виден
+        texts = [c.args[1] for c in api.broadcast.await_args_list]
+        self.assertTrue(any("Из приложения «Телефон»" in t and "⏳" in t for t in texts))
+        self.assertTrue(any("✅" in t for t in texts))
+        # повторно тем же токеном — уже нельзя
+        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}")[0], 410)
+
+    def test_reboot_two_steps(self):
+        prep = json.loads(self.post("/api/v1/actions/prepare?server=local&kind=reboot")[2])
+        self.assertTrue(prep["two_step"])
+        st, _c, body = self.post(f"/api/v1/actions/confirm?token={prep['token']}")
+        self.assertEqual((st, json.loads(body)["stage"]), (200, 2))
+        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}")[0], 400)  # без step=2
+        with mock.patch.object(api.ACT, "execute", return_value=(True, "")) as ex:
+            async def go():
+                r = await acall(f"/api/v1/actions/confirm?token={prep['token']}&step=2", self.full, method="POST")
+                await asyncio.gather(*list(api.TASKS))
+                return r
+            self.assertEqual(asyncio.run(go())[0], 200)
+        self.assertEqual(ex.call_args.args[0].kind, "reboot")
+
+    def test_cancel(self):
+        prep = json.loads(self.post("/api/v1/actions/prepare?server=local&kind=ban&arg=1.2.3.4")[2])
+        self.assertEqual(self.post(f"/api/v1/actions/cancel?token={prep['token']}")[0], 200)
+        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}")[0], 410)
+
+    def test_clean_uses_scan_defaults(self):
+        data = {"docker": {"bytes": 10_000_000, "count": 2, "items": []},
+                "pkgs": {"bytes": 5_000_000, "count": 3, "items": []},
+                "apt": {"bytes": 0, "count": 0, "items": []}}
+        with mock.patch.object(api.cleanup, "scan", return_value=(data, "", False)):
+            prep = json.loads(self.post("/api/v1/actions/prepare?server=local&kind=clean")[2])
+        p = api.ACT.take(prep["token"], "app:Телефон")
+        self.assertEqual((p.kind, p.arg), ("clean", "docker"))  # pkgs по умолчанию выключено, apt пустой
+        with mock.patch.object(api.cleanup, "scan", return_value=({"apt": {"bytes": 0, "count": 0, "items": []}}, "", False)):
+            prep = json.loads(self.post("/api/v1/actions/prepare?server=local&kind=clean")[2])
+        self.assertIsNone(prep["token"])
+        with mock.patch.object(api.cleanup, "scan", return_value=(None, "", True)):
+            self.assertEqual(self.post("/api/v1/actions/prepare?server=local&kind=clean")[0], 409)
+
+    def test_remote_args(self):
+        with mock.patch.object(api.remote, "servers", return_value=[{"name": "ovh", "host": "x"}]), \
+                mock.patch.object(api.remote, "server", return_value={"name": "ovh", "host": "x"}), \
+                mock.patch.object(api.remote, "last_data", return_value={"allowed_services": ["docker"]}):
+            prep = json.loads(self.post("/api/v1/actions/prepare?server=ovh&kind=svc&arg=docker")[2])
+            p = api.ACT.take(prep["token"], "app:Телефон")
+            self.assertEqual((p.kind, p.arg), ("rsvc", "ovh|docker"))
+            prep = json.loads(self.post("/api/v1/actions/prepare?server=ovh&kind=reboot")[2])
+            p = api.ACT.take(prep["token"], "app:Телефон")
+            self.assertEqual((p.kind, p.arg), ("rreboot", "ovh|-"))
+
+    def test_app_full_command(self):
+        upd = mock.MagicMock()
+        upd.effective_chat.id = 42
+        upd.effective_chat.type = "private"
+        upd.effective_message.reply_text = mock.AsyncMock()
+        upd.effective_message.reply_photo = mock.AsyncMock()
+        ctx = mock.MagicMock()
+        ctx.args = ["full", "Ноут"]
+        with mock.patch.dict(api.CFG, {"api": {"listen": "100.64.0.1"}}):
+            asyncio.run(api.cmd_app(upd, ctx))
+            # проверяем внутри: patch.dict на выходе вернёт прежний CFG вместе с прежним списком устройств
+            self.assertEqual(api.find_device("Ноут")["scope"], "actions")
+            self.assertIn("с действиями", api.devices_text())
 
 
 if __name__ == "__main__":

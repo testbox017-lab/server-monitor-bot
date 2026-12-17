@@ -225,3 +225,13 @@ suspend fun Api.pushInfo(): PushInfo = get("/push")
 suspend fun Api.pushRegister(fcm: String) {
     bytes("/push?token=" + java.net.URLEncoder.encode(fcm, "UTF-8"), post = true)
 }
+
+@Serializable
+data class OpResult(val ok: Boolean = false, val note: String = "")
+
+/** «✔️ Принял», «Отложить», /mute, /maint — POST /alerts/OP (токен «с действиями»). */
+suspend fun Api.alertOp(op: String, key: String? = null, sec: String? = null): OpResult {
+    fun e(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    val q = listOfNotNull(key?.let { "key=" + e(it) }, sec?.let { "sec=" + e(it) }).joinToString("&")
+    return get("/alerts/$op" + if (q.isEmpty()) "" else "?$q", post = true)
+}

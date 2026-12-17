@@ -266,6 +266,8 @@ Actions (restart a container or service, update an image, cleanup, ban/unban an 
 device connected with `/app full Phone`. Each takes two steps, like the bot's buttons (`POST /api/v1/actions/prepare` →
 confirmation text, `POST /api/v1/actions/confirm`; reboot needs two confirmations), runs in the background
 (`GET /api/v1/actions/job`), and its start and result are also posted to Telegram. The action log marks them `app:Name`.
+The same device can use the alert buttons: "✔️ Got it", "💤 1 h", "Ack all", 🔕 mute and 🔧 maintenance
+(`POST /api/v1/alerts/ack|snooze|ackall|mute|maint`). Tapping a push opens the Alerts tab.
 10 wrong tokens from one IP within 10 minutes block that IP for 10 minutes. When a device shows up from a new address,
 the bot reports it in Telegram.
 

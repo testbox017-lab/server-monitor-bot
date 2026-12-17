@@ -134,7 +134,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 570 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 571 тест, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -504,6 +504,9 @@ python -m unittest discover tests      # сейчас 570 тестов, ~2 ми�
   с сервера (`GET /api/v1/push`), без плагина google-services; токен — `POST /api/v1/push?token=` (пустой — выключить).
   В приложении `MonitorApp` поднимает Firebase из сохранённых настроек, `PushService`, `PushAuto` (включает при запуске),
   раздел «🔔 Push-уведомления» в «Ещё». Помощник и агент не менялись.
+- 2026-12-17 — алерты из приложения: `POST /api/v1/alerts/ack|snooze|ackall|mute|maint` (`api.alert_op`, только токен
+  «с действиями», те же `STATE.acked`/`snoozed`, `commands.set_mute`/`set_maint`); во вкладке «Алерты» кнопки ✔️/💤/🔕/🔧,
+  нажатие на push открывает её (extra `tab=alerts`). Выпуски приложения: app-v0.1.0, app-v0.2.0 (push).
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

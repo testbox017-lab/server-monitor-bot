@@ -120,7 +120,9 @@ object Push {
     fun show(ctx: Context, title: String, body: String, silent: Boolean) {
         if (!permitted(ctx)) return
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
+            .putExtra("tab", "alerts")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(ctx, if (silent) CH_QUIET else CH_LOUD)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title)

@@ -63,6 +63,9 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
+/** Вкладка, которую надо открыть (нажатие на push-уведомление). */
+var requestedTab by mutableStateOf<Tab?>(null)
+
 class MainActivity : ComponentActivity() {
     /** Ссылка monitorbot://connect из QR-кода, открытая системной камерой. */
     private var pendingLink by mutableStateOf<String?>(null)
@@ -71,6 +74,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingLink = intent?.dataString
+        if (intent?.getStringExtra("tab") == "alerts") requestedTab = Tab.ALERTS
         val store = Store(this)
         setContent {
             val ctx = LocalContext.current
@@ -84,6 +88,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pendingLink = intent.dataString
+        if (intent.getStringExtra("tab") == "alerts") requestedTab = Tab.ALERTS
     }
 }
 
@@ -190,6 +195,9 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.SERVERS) }
     var open by remember { mutableStateOf<ServerItem?>(null) }
     PushAuto(api)
+    LaunchedEffect(requestedTab) {
+        requestedTab?.let { tab = it; open = null; requestedTab = null }
+    }
     BackHandler(enabled = open != null) { open = null }
     BackHandler(enabled = open == null && tab != Tab.SERVERS) { tab = Tab.SERVERS }
 
@@ -327,12 +335,33 @@ fun Chart(api: Api, id: String, period: String) {
 
 @Composable
 fun AlertsScreen(api: Api) {
-    Loader(Unit, { api.alerts() }) { r ->
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableStateOf(0) }
+    var note by remember { mutableStateOf<String?>(null) }
+    fun op(name: String, key: String? = null, sec: String? = null) {
+        scope.launch {
+            note = try { api.alertOp(name, key, sec).note } catch (e: ApiError) { e.message }
+            version++
+        }
+    }
+    Loader(version, { api.alerts() }) { r ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             r.mutedUntil?.let { Text("🔕 Уведомления выключены до ${fmtTime(it)}") }
             r.maintUntil?.let { Text("🔧 Обслуживание до ${fmtTime(it)}") }
             if (r.quietHours) Text("🌙 Тихие часы: приходят только критичные алерты")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (r.mutedUntil != null) OutlinedButton(onClick = { op("mute", sec = "off") }) { Text("🔔 Включить") }
+                else {
+                    OutlinedButton(onClick = { op("mute", sec = "3600") }) { Text("🔕 1 ч") }
+                    OutlinedButton(onClick = { op("mute", sec = "10800") }) { Text("🔕 3 ч") }
+                    OutlinedButton(onClick = { op("mute", sec = "morning") }) { Text("🌙 До утра") }
+                }
+                if (r.maintUntil != null) OutlinedButton(onClick = { op("maint", sec = "off") }) { Text("✅ Закончить обслуживание") }
+                else OutlinedButton(onClick = { op("maint", sec = "1800") }) { Text("🔧 Обслуживание 30 мин") }
+            }
             if (r.alerts.isEmpty()) Text("✅ Активных алертов нет", style = MaterialTheme.typography.titleMedium)
+            else if (r.alerts.any { !it.acked }) TextButton(onClick = { op("ackall") }) { Text("✔️ Принять все") }
             r.alerts.forEach { a ->
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Column(Modifier.padding(12.dp)) {
@@ -342,6 +371,10 @@ fun AlertsScreen(api: Api) {
                             if (a.acked) "✔️ принято" else null,
                             a.snoozedUntil?.let { "💤 до ${fmtTime(it)}" })
                         if (marks.isNotEmpty()) Text(marks.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!a.acked) TextButton(onClick = { op("ack", a.key) }) { Text("✔️ Принял") }
+                            if (a.snoozedUntil == null) TextButton(onClick = { op("snooze", a.key, "3600") }) { Text("💤 На 1 ч") }
+                        }
                     }
                 }
             }

@@ -23,6 +23,8 @@
   POST /api/v1/actions/confirm?token=…[&step=2]   выполнить (перезагрузка — второе подтверждение с step=2)
   POST /api/v1/actions/cancel?token=…
   GET  /api/v1/actions/job?id=…                    ход и итог (действие идёт в фоне, итог приходит и в Telegram)
+Алерты (токен «с действиями»), как кнопки бота:
+  POST /api/v1/alerts/ack?key=K | snooze?key=K&sec=3600 | ackall | mute?sec=N|off|morning | maint?sec=N|off
 Push-уведомления (push.py, секция push: в config.yaml):
   GET  /api/v1/push                   включены ли и настройки Firebase для приложения
   POST /api/v1/push?token=FCM         токен устройства для push (пустой — выключить)
@@ -215,6 +217,59 @@ def alerts_data(now: float | None = None) -> dict:
             "quiet_hours": checks.in_quiet_hours(CFG, now), "ts": now}
 
 
+ALERT_OPS = ("ack", "snooze", "ackall", "mute", "maint")
+SNOOZE_MAX = 86400
+MUTE_MAX = 86400
+
+
+def alert_op(op: str, query: dict, now: float) -> tuple[int, dict]:
+    """«✔️ Принял», «Отложить», «Принять все», /mute и /maint из приложения — то же, что кнопки бота."""
+    from commands import set_maint, set_mute
+    if op not in ALERT_OPS:
+        return 404, {"error": "op: " + ", ".join(ALERT_OPS)}
+    if op in ("ack", "snooze"):
+        key = query.get("key", "")
+        if key not in STATE.active:
+            return 410, {"error": _('Эта проблема уже решена')}
+        if op == "ack":
+            if key not in STATE.acked:
+                STATE.acked.append(key)
+            STATE.save()
+            return 200, {"ok": True, "note": _('Принято: напоминаний не будет, пока проблема не исчезнет')}
+        sec = _seconds(query.get("sec", "3600"), SNOOZE_MAX)
+        if sec is None:
+            return 400, {"error": f"sec: 1..{SNOOZE_MAX}"}
+        STATE.snoozed[key] = now + sec
+        STATE.save()
+        return 200, {"ok": True, "note": _('Об этой проблеме молчу до {fmt_local}',
+                                           fmt_local=checks.fmt_local(CFG, STATE.snoozed[key]))}
+    if op == "ackall":
+        STATE.acked.extend(k for k in list(STATE.active) if k not in STATE.acked)
+        STATE.save()
+        return 200, {"ok": True, "note": _('Принято: {len}', len=len(STATE.acked)) if STATE.acked
+                     else _('Активных алертов нет')}
+    arg = query.get("sec", "")
+    if arg == "off":
+        until = 0.0
+    elif arg == "morning" and op == "mute":
+        until = checks.next_morning(CFG, now)
+    else:
+        sec = _seconds(arg, MUTE_MAX)
+        if sec is None:
+            return 400, {"error": f"sec: 1..{MUTE_MAX}, off" + (", morning" if op == "mute" else "")}
+        until = now + sec
+    note = set_mute(until) if op == "mute" else set_maint(until)
+    return 200, {"ok": True, "note": note}
+
+
+def _seconds(v: str, top: int) -> int | None:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if 0 < n <= top else None
+
+
 def incidents_data(n: int) -> dict:
     rows = INC.recent(n)
     return {"incidents": [{"key": k, "server": (remote.split_key(k)[0] if k else None) or LOCAL, "text": t,
@@ -375,8 +430,9 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     FAILS.pop(ip, None)
     await _seen(dev["name"], ip)
     path = path[2:]
-    if path != ["push"] and (method == "POST") != (path[:1] == ["actions"] and path[1:2] != ["job"]):
-        return _err(405, "POST only for actions and push")
+    post_only = (path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
+    if path != ["push"] and (method == "POST") != post_only:
+        return _err(405, "POST only for actions, alert operations and push")
     try:
         if path == ["ping"]:
             return _json(200, {"ok": True, "api": API_VERSION, "server": host(), "device": dev["name"],
@@ -411,6 +467,10 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm"))})
         if path == ["alerts"]:
             return _json(200, alerts_data(now))
+        if path[:1] == ["alerts"] and len(path) == 2:
+            if not can_act(dev):
+                return _err(403, "this token is read-only: /app full NAME")
+            return _json(*alert_op(path[1], query, now))
         if path == ["incidents"]:
             try:
                 n = max(1, min(int(query.get("n", "30")), 200))

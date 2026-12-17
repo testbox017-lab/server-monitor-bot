@@ -653,6 +653,7 @@ def devices_text() -> str:
     else:
         lines.append(_('Устройств пока нет.'))
     lines.append(_('/app add Имя — подключить телефон (QR-код), /app revoke Имя — отозвать доступ.'))
+    lines.append(_('/app test — пробный push на телефоны.'))
     lines.append(_('/app full Имя — подключить с правом действий (перезапуск, бан, очистка, перезагрузка; '
                    'каждое — с подтверждением в приложении, итог приходит и сюда).'))
     return "\n".join(lines)
@@ -664,6 +665,21 @@ async def _delete_later(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await ctx.bot.delete_message(chat_id, msg_id)
     except Exception:
         log.warning("Не удалось удалить сообщение с QR-кодом %s", msg_id)
+
+
+async def push_test() -> str:
+    """/app test: пробный push на все устройства с включёнными уведомлениями (в Telegram не дублируется)."""
+    if push.conf() is None:
+        return _('Push-уведомления: выключены (секция push в config.yaml, см. README).')
+    names = [d["name"] for d in push.targets()]
+    if not names:
+        return _('Ни одно устройство ещё не включило push: откройте приложение на телефоне.')
+    text = _('<b>🔔 Проверка push</b>\nУведомления с «{host}» доходят.', host=html.escape(host()))
+    sent = await asyncio.to_thread(push.send_all, text, False)
+    if sent:
+        return _('🔔 Пробный push отправлен: {n} из {total} ({names}).', n=sent, total=len(names),
+                 names=html.escape(", ".join(names)))
+    return _('❌ Push не ушёл ни на одно устройство, подробности — в журнале бота (journalctl -u monitor-bot).')
 
 
 async def cmd_app(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -695,6 +711,9 @@ async def cmd_app(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             msg = await update.effective_message.reply_text(caption, parse_mode=ParseMode.HTML)
         if ctx.job_queue is not None:
             ctx.job_queue.run_once(_delete_later, QR_TTL, data=(msg.chat_id, msg.message_id))
+        return
+    if sub == "test":
+        await send(update, await push_test())
         return
     if sub == "revoke":
         if revoke_device(name):

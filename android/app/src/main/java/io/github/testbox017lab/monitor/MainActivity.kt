@@ -2,7 +2,6 @@ package io.github.testbox017lab.monitor
 
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -384,29 +383,14 @@ fun ReportScreen(api: Api) {
 
 @Composable
 fun MoreScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
-    val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
-    var update by remember { mutableStateOf<GhRelease?>(null) }
-    var updateChecked by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        update = latestRelease()?.takeIf { versionNewer(it.tag.removePrefix("app-v"), BuildConfig.VERSION_NAME) }
-        updateChecked = true
-    }
     Loader(Unit, { api.ping() }) { p ->
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Сервер: ${p.server}")
             Text("Устройство: ${p.device}")
             Text("Адрес: ${conn.url}")
             Text("Версия бота: ${p.version?.take(7) ?: "неизвестна"}")
-            Text("Версия приложения: ${BuildConfig.VERSION_NAME}")
-            val u = update
-            if (u != null) {
-                Button(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.url))) }) {
-                    Text("⬆️ Скачать ${u.tag.removePrefix("app-v")}")
-                }
-            } else if (updateChecked) {
-                Text("Обновлений приложения нет", style = MaterialTheme.typography.bodySmall)
-            }
+            UpdateSection()
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = { confirm = true }) { Text("Отключить телефон") }
         }

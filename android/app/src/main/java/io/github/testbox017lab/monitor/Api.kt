@@ -88,8 +88,15 @@ data class Job(val state: String = "", val ok: Boolean? = null, val html: String
 private data class ErrorResp(val error: String = "")
 
 @Serializable
+data class GhAsset(val name: String = "", @SerialName("browser_download_url") val url: String = "", val size: Long = 0)
+
+@Serializable
 data class GhRelease(@SerialName("tag_name") val tag: String = "", @SerialName("html_url") val url: String = "",
-                     val draft: Boolean = false, val prerelease: Boolean = false)
+                     val draft: Boolean = false, val prerelease: Boolean = false,
+                     val assets: List<GhAsset> = emptyList()) {
+    val version: String get() = tag.removePrefix("app-v")
+    val apk: GhAsset? get() = assets.firstOrNull { it.name.endsWith(".apk") }
+}
 
 /** Ошибка, понятная человеку. */
 class ApiError(message: String, val code: Int = 0) : Exception(message)
@@ -173,6 +180,33 @@ suspend fun latestRelease(): GhRelease? = withContext(Dispatchers.IO) {
         }
     } catch (e: Exception) {
         null
+    }
+}
+
+/** Скачать APK выпуска в файл; onProgress — доля 0..1. */
+suspend fun downloadApk(asset: GhAsset, file: java.io.File, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(asset.url).build()
+    try {
+        HTTP.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw ApiError("GitHub ответил ${r.code}")
+            val body = r.body ?: throw ApiError("Пустой ответ GitHub")
+            val total = body.contentLength().takeIf { it > 0 } ?: asset.size
+            file.parentFile?.mkdirs()
+            file.outputStream().use { out ->
+                val inp = body.byteStream()
+                val buf = ByteArray(64 * 1024)
+                var done = 0L
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    done += n
+                    if (total > 0) onProgress(done.toFloat() / total)
+                }
+            }
+        }
+    } catch (e: IOException) {
+        throw ApiError("Не удалось скачать обновление: ${e.message}")
     }
 }
 

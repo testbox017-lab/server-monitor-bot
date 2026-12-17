@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API бота слушает адрес Tailscale по HTTP: трафик и так шифрует WireGuard внутри сети Tailscale.
+     Приложение ходит только на адрес из QR-кода и на api.github.com (HTTPS). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

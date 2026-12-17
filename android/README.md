@@ -1,0 +1,44 @@
+# Приложение «Монитор» для Android
+
+Показывает то же, что бот в Telegram: сводку серверов, карточки, графики, алерты, журнал инцидентов, отчёт.
+Данные берёт из API бота (`api.py`, только чтение) через сеть Tailscale. Нужен Android 12 или новее.
+
+## Подключение
+
+1. На сервере включено API (секция `api:` в `config.yaml`, см. README бота, «Приложение для телефона»).
+2. На телефоне стоит Tailscale и вход в тот же аккаунт, что у сервера.
+3. В Telegram: `/app add Телефон` — бот пришлёт QR-код. Отсканируйте его в приложении («📷 Сканировать QR-код»)
+   или обычной камерой телефона — ссылка `monitorbot://connect…` откроет приложение.
+
+Токен хранится на телефоне зашифрованным (Android Keystore) и не попадает в резервные копии. Отключить:
+«Ещё → Отключить телефон», а на сервере — `/app revoke Телефон`.
+
+## Сборка
+
+Собирает GitHub Actions (`.github/workflows/android.yml`):
+- на каждый PR с изменениями в `android/` и на push в `main` — тесты и debug-APK (артефакт `monitor-debug-apk`
+  на странице запуска, хранится 14 дней). Debug-APK каждой сборки подписан своим ключом: следующую сборку
+  можно поставить только после удаления прежней;
+- на тег `app-vX.Y.Z` — release-APK, подписанный вашим ключом, в GitHub Releases. Такие версии ставятся поверх
+  прежних, а приложение само показывает «⬆️ Скачать X.Y.Z» в разделе «Ещё».
+
+### Ключ подписи (один раз)
+
+Ключ создаёте вы, в репозиторий и в чат он не попадает. Нужен `keytool` из любого JDK 17+
+(например, Temurin). В PowerShell:
+
+```powershell
+keytool -genkeypair -v -keystore monitor-release.jks -alias monitor -keyalg RSA -keysize 4096 -validity 36500
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("monitor-release.jks")) | Set-Clipboard
+```
+
+В GitHub: Settings → Secrets and variables → Actions → New repository secret:
+`ANDROID_KEYSTORE_BASE64` (из буфера обмена), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`monitor`),
+`ANDROID_KEY_PASSWORD`. Файл `monitor-release.jks` сохраните в надёжном месте: без него обновления не встанут
+поверх установленной версии.
+
+Выпуск версии: `git tag app-v0.1.0 && git push origin app-v0.1.0`.
+
+## Локально
+
+Android Studio → Open → папка `android/`. Или `./gradlew assembleDebug` (нужен Android SDK).

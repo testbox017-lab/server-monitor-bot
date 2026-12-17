@@ -25,7 +25,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
 
 import checks
 import backups, history, remote, report, statusfeed  # noqa: F401 — для bot.history и т.п. в тестах
-import api, buttons, commands, jobs, report_menu, settings_menu, stock_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
+import api, buttons, push, tgcore, commands, jobs, report_menu, settings_menu, stock_menu, views  # noqa: F401 — для mock.patch.object(bot.jobs, …)
 from i18n import _
 from tgcore import (  # noqa: F401
     ACT, BILL, CFG, CONFIG_PATH, HIST, INC, REP, S, STATE, STOCK, allowed, back, broadcast, edit, host, kb, local_dt,
@@ -67,6 +67,7 @@ from buttons import (  # noqa: F401
 
 async def on_startup(app: Application) -> None:
     await register_commands(app.bot)
+    tgcore.PUSH = push.notify  # копия рассылок push-ом в приложение; без секции push: в config.yaml — ничего
     await api.start(app)  # API для приложения на телефоне; без секции api: в config.yaml не запускается
     reboot_msg = checks.check_reboot(STATE)
     parts = []

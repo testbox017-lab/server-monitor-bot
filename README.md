@@ -294,6 +294,24 @@ status_feeds:
 10 неверных токенов с одного IP за 10 минут — этот IP получает отказ на 10 минут. Когда устройство приходит с нового
 адреса, бот пишет об этом в Telegram.
 
+**Push-уведомления** (`push.py`): всё, что бот присылает в Telegram, приходит и в приложение через Firebase Cloud
+Messaging (сообщения без звука в Telegram — в тихий канал уведомлений). Настройка один раз:
+1. В [консоли Firebase](https://console.firebase.google.com) создать проект (Google Analytics не нужен), добавить
+   Android-приложение с именем пакета `io.github.testbox017lab.monitor` и скачать `google-services.json`
+   (шаги про SDK пропустить).
+2. «Project settings → Service accounts → Generate new private key» — файл ключа сервисного аккаунта. Это секрет:
+   в репозиторий и в чат его не класть.
+3. Оба файла положить на сервер, например в `/var/lib/monitor_bot/` (владелец `monitor`, права 600), и в `config.yaml`:
+   ```yaml
+   push:
+     service_account: /var/lib/monitor_bot/firebase-service-account.json
+     google_services: /var/lib/monitor_bot/google-services.json
+   ```
+   перезапустить бота. Приложение берёт настройки Firebase у бота (`GET /api/v1/push`), поэтому APK одинаковый у
+   всех, а файл `google-services.json` в него не встроен. Телефон включает push сам при запуске (спросит разрешение
+   на уведомления), выключить — «Ещё → 🔔 Push-уведомления». Токен устройства хранится в `settings.json` у его записи,
+   устаревший бот забывает сам. Нужна библиотека `cryptography` (есть в `requirements.txt`).
+
 ## Установка
 1. Создайте бота у @BotFather и получите токен.
 2. На сервере:

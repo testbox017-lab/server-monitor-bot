@@ -189,6 +189,7 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
 fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.SERVERS) }
     var open by remember { mutableStateOf<ServerItem?>(null) }
+    PushAuto(api)
     BackHandler(enabled = open != null) { open = null }
     BackHandler(enabled = open == null && tab != Tab.SERVERS) { tab = Tab.SERVERS }
 
@@ -390,6 +391,7 @@ fun MoreScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
             Text("Устройство: ${p.device}")
             Text("Адрес: ${conn.url}")
             Text("Версия бота: ${p.version?.take(7) ?: "неизвестна"}")
+            PushSection(api)
             UpdateSection()
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = { confirm = true }) { Text("Отключить телефон") }

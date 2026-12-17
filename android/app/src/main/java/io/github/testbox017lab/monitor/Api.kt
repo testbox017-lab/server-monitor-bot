@@ -211,3 +211,17 @@ suspend fun downloadApk(asset: GhAsset, file: java.io.File, onProgress: (Float) 
 }
 
 const val GITHUB_REPO = "testbox017-lab/server-monitor-bot"
+
+@Serializable
+data class PushOptions(
+    @SerialName("project_id") val projectId: String = "", @SerialName("sender_id") val senderId: String = "",
+    @SerialName("app_id") val appId: String = "", @SerialName("api_key") val apiKey: String = "",
+)
+
+@Serializable
+data class PushInfo(val enabled: Boolean = false, val options: PushOptions = PushOptions(), val registered: Boolean = false)
+
+suspend fun Api.pushInfo(): PushInfo = get("/push")
+suspend fun Api.pushRegister(fcm: String) {
+    bytes("/push?token=" + java.net.URLEncoder.encode(fcm, "UTF-8"), post = true)
+}

@@ -495,6 +495,12 @@ UK = {
         '🧹 Сміття немає, чистити нічого.',
     '🔓 с действиями':
         '🔓 з діями',
+    '🔔 push':
+        '🔔 push',
+    'Push-уведомления: включены.':
+        'Push-сповіщення: увімкнені.',
+    'Push-уведомления: выключены (секция push в config.yaml, см. README).':
+        'Push-сповіщення: вимкнені (секція push у config.yaml, див. README).',
 }
 
 EN = {
@@ -990,4 +996,10 @@ EN = {
         '🧹 No junk, nothing to clean.',
     '🔓 с действиями':
         '🔓 with actions',
+    '🔔 push':
+        '🔔 push',
+    'Push-уведомления: включены.':
+        'Push notifications: on.',
+    'Push-уведомления: выключены (секция push в config.yaml, см. README).':
+        'Push notifications: off (push section in config.yaml, see README).',
 }

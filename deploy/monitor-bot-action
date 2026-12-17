@@ -33,7 +33,7 @@
                              результат в /run/monitor-bot-apt.json, полный вывод в /var/log/monitor-bot-apt.log
     docker-poll            — docker ps -a, docker inspect и опубликованные порты всех контейнеров одним
                              вызовом (JSON)
-    docker-images          — образ каждого контейнера: repo:tag, ID и RepoDigests (JSON) — для проверки
+    docker-images          — образ каждого контейнера: repo:tag, ID, RepoDigests и tag_id (JSON) — для проверки
                              новых версий; в реестр ходит главный бот, не помощник
     image-update NAME      — обновить образ контейнера NAME из docker compose в отдельной службе systemd:
                              pull образа его сервиса, у баз данных (postgres, mysql/mariadb) перед пересозданием
@@ -1727,6 +1727,7 @@ def docker_poll() -> None:
 
 IMAGES_FMT = "{{.Name}}\t{{.Config.Image}}\t{{.Image}}"
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$")
 
 
 def image_list(dk) -> list:
@@ -1755,6 +1756,27 @@ def image_list(dk) -> list:
             digests[iid] = [x[:300] for x in d or [] if isinstance(x, str)][:20]
     for c in out:
         c["digests"] = digests.get(c["id"], [])
+    # ID образа, на который тег из конфигурации указывает сейчас: после «pull» без пересоздания контейнер
+    # остаётся на прежнем образе (бот покажет «⚠️ новый образ скачан, контейнер на старом»)
+    refs = sorted({c["image"] for c in out if IMAGE_REF_RE.match(c["image"])})
+    tags = {}
+    if refs:
+        for ln in (dk(["image", "inspect", "--format", "{{.Id}}\t{{json .RepoTags}}", *refs]).stdout
+                   or "").splitlines():
+            iid, _sep, js = ln.partition("\t")
+            try:
+                t = json.loads(js)
+            except ValueError:
+                t = None
+            for x in t or []:
+                if isinstance(x, str) and IMAGE_ID_RE.match(iid):
+                    tags[x] = iid
+    for c in out:
+        ref = c["image"]
+        full = ref if "@" in ref or ":" in ref.rsplit("/", 1)[-1] else ref + ":latest"
+        tid = tags.get(ref) or tags.get(full)
+        if tid:
+            c["tag_id"] = tid
     return out
 
 

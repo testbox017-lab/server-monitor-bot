@@ -36,6 +36,7 @@ ACCEPT = ", ".join((
 ))
 REF_RE = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,254}$")
 ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 IMAGES_FMT = "{{.Name}}\t{{.Config.Image}}\t{{.Image}}"   # тот же формат у помощника и агента
 
@@ -134,6 +135,27 @@ def image_list(run) -> list[dict]:
             digests[iid] = [x for x in d or [] if isinstance(x, str)][:20]
     for c in out:
         c["digests"] = digests.get(c["id"], [])
+    # ID образа, на который тег из конфигурации указывает сейчас: после «pull» без пересоздания контейнер
+    # остаётся на прежнем образе (бот покажет «⚠️ новый образ скачан, контейнер на старом»)
+    refs = sorted({c["image"] for c in out if IMAGE_REF_RE.match(c["image"])})
+    tags = {}
+    if refs:
+        for ln in (run(["image", "inspect", "--format", "{{.Id}}\t{{json .RepoTags}}", *refs]).stdout
+                   or "").splitlines():
+            iid, _sep, js = ln.partition("\t")
+            try:
+                t = json.loads(js)
+            except ValueError:
+                t = None
+            for x in t or []:
+                if isinstance(x, str) and ID_RE.match(iid):
+                    tags[x] = iid
+    for c in out:
+        ref = c["image"]
+        full = ref if "@" in ref or ":" in ref.rsplit("/", 1)[-1] else ref + ":latest"
+        tid = tags.get(ref) or tags.get(full)
+        if tid:
+            c["tag_id"] = tid
     return out
 
 
@@ -217,13 +239,19 @@ LOCAL_MARK = object()  # в кэше classify: образа нет в реест
 
 
 def classify(servers: list[dict], digest=None) -> None:
-    """Каждому контейнеру — status: new / ok / local (собран на сервере) / pinned / error, и remote (digest)."""
+    """Каждому контейнеру — status: new / stale (новый образ скачан, контейнер на старом) / ok / local (собран на
+    сервере) / pinned / error, и remote (digest)."""
     digest = digest or remote_digest
     cache: dict[tuple, tuple] = {}
     for s in servers:
         for c in s["items"] or []:
             ref = parse_ref(str(c.get("image") or ""))
             have = {d.split("@", 1)[1] for d in c.get("digests") or [] if "@" in d}
+            if c.get("tag_id") and c["tag_id"] != c.get("id"):
+                # тег уже указывает на другой (скачанный) образ, а контейнер не пересоздан; реестр не спрашиваем:
+                # у прежнего образа после pull может не остаться RepoDigests
+                c["status"] = "stale"
+                continue
             if ref is None:
                 c["status"] = "pinned"
                 continue
@@ -300,7 +328,8 @@ def update_kb(pairs: list[tuple[dict, dict]]) -> InlineKeyboardMarkup | None:
 
 
 def new_items(servers: list[dict]) -> list[tuple[dict, dict]]:
-    return [(s, c) for s in servers for c in s["items"] or [] if c.get("status") == "new"]
+    """Контейнеры для кнопки «⬆️ Обновить»: есть новая версия в реестре или она уже скачана, а контейнер на старой."""
+    return [(s, c) for s in servers for c in s["items"] or [] if c.get("status") in ("new", "stale")]
 
 
 def confirm_text(server_name: str, name: str, image: str | None) -> str:
@@ -399,15 +428,16 @@ def status_text(servers: list[dict]) -> str:
     lines = [_('🐳 <b>Образы Docker</b>')]
     if not servers:
         lines.append(_('Контейнеров нет.'))
-    icons = {"new": "🆕", "ok": "✅", "local": "🛠", "pinned": "📌", "error": "❔"}
+    icons = {"new": "🆕", "stale": "⚠️", "ok": "✅", "local": "🛠", "pinned": "📌", "error": "❔"}
     for s in servers:
         name = f"<b>{html.escape(s['name'])}</b>"
         if s["items"] is None:
             lines.append(_('{name}: не удалось узнать ({err})', name=name, err=html.escape(str(s["error"]))))
             continue
         lines.append(name)
-        for c in sorted(s["items"], key=lambda x: ("new", "error", "ok", "local", "pinned").index(x["status"])):
-            what = {"new": _('есть новая версия'), "ok": _('актуален'), "local": _('собран на сервере'),
+        for c in sorted(s["items"], key=lambda x: ("new", "stale", "error", "ok", "local", "pinned").index(x["status"])):
+            what = {"new": _('есть новая версия'), "stale": _('новый образ скачан, контейнер на старом'),
+                    "ok": _('актуален'), "local": _('собран на сервере'),
                     "pinned": _('закреплён по digest'),
                     "error": _('реестр не ответил: {err}', err=html.escape(str(c.get("error"))))}[c["status"]]
             lines.append(f"{icons[c['status']]} {html.escape(c['name'])} — "

@@ -19,7 +19,7 @@
                             свежесть копий в папках /etc/monitor-agent/backup-watch и когда их забирал ПК;
                             у контейнеров с healthcheck — вывод последней проверки (reason, v9);
                             у работающих контейнеров — CPU и память из docker stats (cpu, mem, v12)
-    images                — образ каждого контейнера (repo:tag, ID, RepoDigests): главный бот сам спрашивает
+    images                — образ каждого контейнера (repo:tag, ID, RepoDigests; tag_id — v17): главный бот сам спрашивает
                             реестр, есть ли новая версия; агент в сеть не ходит
     speedtest [URL]       — тест скорости до speed.cloudflare.com (пинг, загрузка, отдача; до 100 + 40 МБ
                             трафика, v10) или до https-адреса тестового файла (пинг и загрузка, v11);
@@ -707,7 +707,7 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         net = None
     ctrs = containers()
     return {
-        "v": 16,
+        "v": 17,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),
@@ -1043,6 +1043,7 @@ def pull_stream(out=None) -> int:
 
 IMAGES_FMT = "{{.Name}}\t{{.Config.Image}}\t{{.Image}}"
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+IMAGE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$")
 
 
 def image_list(dk) -> list:
@@ -1071,6 +1072,27 @@ def image_list(dk) -> list:
             digests[iid] = [x[:300] for x in d or [] if isinstance(x, str)][:20]
     for c in out:
         c["digests"] = digests.get(c["id"], [])
+    # ID образа, на который тег из конфигурации указывает сейчас: после «pull» без пересоздания контейнер
+    # остаётся на прежнем образе (бот покажет «⚠️ новый образ скачан, контейнер на старом»)
+    refs = sorted({c["image"] for c in out if IMAGE_REF_RE.match(c["image"])})
+    tags = {}
+    if refs:
+        for ln in (dk(["image", "inspect", "--format", "{{.Id}}\t{{json .RepoTags}}", *refs]).stdout
+                   or "").splitlines():
+            iid, _sep, js = ln.partition("\t")
+            try:
+                t = json.loads(js)
+            except ValueError:
+                t = None
+            for x in t or []:
+                if isinstance(x, str) and IMAGE_ID_RE.match(iid):
+                    tags[x] = iid
+    for c in out:
+        ref = c["image"]
+        full = ref if "@" in ref or ":" in ref.rsplit("/", 1)[-1] else ref + ":latest"
+        tid = tags.get(ref) or tags.get(full)
+        if tid:
+            c["tag_id"] = tid
     return out
 
 

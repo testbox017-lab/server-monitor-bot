@@ -1,4 +1,4 @@
-"""Переводы: Клавиатуры, карточки, команды и кнопки (views, buttons, commands, bot, tgcore, jobs, settings).
+"""Переводы: Клавиатуры, карточки, команды и кнопки (views, buttons, commands, bot, tgcore, jobs, settings, api).
 
 Ключ — русская строка из кода, значение — перевод. Собираются в locales.py."""
 
@@ -451,6 +451,30 @@ UK = {
         '🗂 Скрипти копій:',
     '🧹 Очистка':
         '🧹 Очищення',
+    '📱 Приложение «{name}» подключилось с {ip}':
+        '📱 Застосунок «{name}» підключився з {ip}',
+    '📱 <b>Приложение для телефона</b>':
+        '📱 <b>Застосунок для телефона</b>',
+    'API выключено: добавьте в config.yaml секцию api (адрес Tailscale и порт, см. README) и перезапустите бота.':
+        'API вимкнено: додайте в config.yaml секцію api (адреса Tailscale і порт, див. README) і перезапустіть бота.',
+    'Адрес API: <code>{url}</code>':
+        'Адреса API: <code>{url}</code>',
+    'Устройства:':
+        'Пристрої:',
+    'Устройств пока нет.':
+        'Пристроїв поки немає.',
+    '/app add Имя — подключить телефон (QR-код), /app revoke Имя — отозвать доступ.':
+        "/app add Ім'я — підключити телефон (QR-код), /app revoke Ім'я — відкликати доступ.",
+    'Токен выдаю только в личном чате с ботом.':
+        'Токен видаю лише в особистому чаті з ботом.',
+    'Имя устройства: буквы, цифры, пробел, . _ - (до 32 знаков). Пример: /app add Телефон':
+        "Ім'я пристрою: літери, цифри, пробіл, . _ - (до 32 знаків). Приклад: /app add Телефон",
+    '📱 Отсканируйте QR-код в приложении. Или введите вручную:\nадрес <code>{url}</code>\nтокен <tg-spoiler><code>{token}</code></tg-spoiler>\nСообщение удалится через 5 мин.':
+        '📱 Відскануйте QR-код у застосунку. Або введіть вручну:\nадреса <code>{url}</code>\nтокен <tg-spoiler><code>{token}</code></tg-spoiler>\nПовідомлення видалиться через 5 хв.',
+    '🗑 Доступ устройства «{name}» отозван.':
+        '🗑 Доступ пристрою «{name}» відкликано.',
+    'Устройства «{name}» нет.':
+        'Пристрою «{name}» немає.',
 }
 
 EN = {
@@ -902,4 +926,28 @@ EN = {
         '🗂 Backup scripts:',
     '🧹 Очистка':
         '🧹 Cleanup',
+    '📱 Приложение «{name}» подключилось с {ip}':
+        '📱 App “{name}” connected from {ip}',
+    '📱 <b>Приложение для телефона</b>':
+        '📱 <b>Phone app</b>',
+    'API выключено: добавьте в config.yaml секцию api (адрес Tailscale и порт, см. README) и перезапустите бота.':
+        'The API is off: add an api section to config.yaml (Tailscale address and port, see README) and restart the bot.',
+    'Адрес API: <code>{url}</code>':
+        'API address: <code>{url}</code>',
+    'Устройства:':
+        'Devices:',
+    'Устройств пока нет.':
+        'No devices yet.',
+    '/app add Имя — подключить телефон (QR-код), /app revoke Имя — отозвать доступ.':
+        '/app add Name — connect a phone (QR code), /app revoke Name — revoke access.',
+    'Токен выдаю только в личном чате с ботом.':
+        'I only issue tokens in a private chat with the bot.',
+    'Имя устройства: буквы, цифры, пробел, . _ - (до 32 знаков). Пример: /app add Телефон':
+        'Device name: letters, digits, space, . _ - (up to 32 characters). Example: /app add Phone',
+    '📱 Отсканируйте QR-код в приложении. Или введите вручную:\nадрес <code>{url}</code>\nтокен <tg-spoiler><code>{token}</code></tg-spoiler>\nСообщение удалится через 5 мин.':
+        '📱 Scan the QR code in the app. Or enter manually:\naddress <code>{url}</code>\ntoken <tg-spoiler><code>{token}</code></tg-spoiler>\nThis message will be deleted in 5 min.',
+    '🗑 Доступ устройства «{name}» отозван.':
+        '🗑 Access for device “{name}” revoked.',
+    'Устройства «{name}» нет.':
+        'No device “{name}”.',
 }

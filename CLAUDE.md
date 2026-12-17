@@ -29,7 +29,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 
 Управление — кнопками (постоянная клавиатура + inline-меню «Настройки») и командами:
 `/status /procs /mem /services /servers /alerts /incidents /report /billing /stock /hosting /settings /logs /chart /probe /backup /net /speed /clean /updates
-/ban /actions /mute /unmute /maint /lang /name`.
+/ban /actions /mute /unmute /maint /lang /name /app`.
 
 ## Инфраструктура (без адресов)
 
@@ -107,6 +107,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `errdigest.py` | Сводка ошибок ботов за сутки: строки с ошибками из `checks._scan_logs` и `remote._log_alerts` (и ночью, и при /mute), шаблоны `template`, `STATE.err_digest`, задача `error_digest` (09:00) |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `cleanup.py` | «🧹 Очистка» (`cl:СЕРВЕР:…`, `/clean`): разбор `clean-scan`, выбор категорий (`SEL`), подтверждение, итог; экраны — в `remote_menu.py` (`send_clean`, `handle_clean`) |
+| `api.py` | API для приложения на телефоне (только чтение, JSON по HTTP на адресе Tailscale из `api:` в config.yaml; HTTP разбирается вручную на asyncio): токены устройств (`/app add|revoke`, QR-код, в `settings.json` → `api_devices` только SHA-256), бан IP после 10 неверных токенов, сообщение о новом IP устройства |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30; кнопка «⬆️ Обновить» (`iu:СЕРВЕР:КОНТЕЙНЕР`), текст подтверждения и итога `image-update` |
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
@@ -122,7 +123,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/pull-copies` | Забрать копии с другого сервера (rsync по ключу с `rrsync -ro`, шаблон имён, проверка .tar.gz/.gz/.db, `--keep`, `--max-age`); на Hetzner для weather-bot с OVH; ставится вручную в `/usr/local/bin` |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -132,7 +133,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 539 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 552 теста, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -475,6 +476,14 @@ python -m unittest discover tests      # сейчас 539 тестов, ~2 ми�
   ставит `stale` «⚠️ новый образ скачан, контейнер на старом» (реестр не спрашивает), `new_items` даёт ему кнопку
   «⬆️ Обновить» на экране «🔎 Проверить образы сейчас»; отдельного уведомления нет. Без `tag_id` (старые) — как раньше.
   **Помощник и агент ставятся вручную.**
+- 2026-12-17 — Android-приложение, этап 1 (план: `https://claude.ai/artifact/LcaoNQJ6h2xqPeDiPt6Hqn`; решения пользователя:
+  APK вручную, доступ через Tailscale, нужны действия и push через FCM, код приложения — папка `android/` в этом репо,
+  телефон Android 16–17). `api.py`: `/api/v1/ping|servers|servers/ID|servers/ID/chart|alerts|incidents|report`, ID своего
+  сервера — `local`. Токен устройства — `/app add Имя` (QR `monitorbot://connect?url=…&token=…`, сообщение удаляется
+  через 5 мин, только в личном чате), у записи `scope: read` (под будущие действия). Адрес не занят (tailscaled ещё не
+  поднялся) — повтор раз в минуту (`api-bind`). Новая зависимость `qrcode` (wheel); тесты при обновлении идут до
+  `pip install`, поэтому без `qrcode` токен уходит текстом и тесты это учитывают. Помощник, агент и юнит не менялись.
+  **Tailscale на Hetzner и секция `api:` в config.yaml — вручную по фразе пользователя.**
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

@@ -242,6 +242,29 @@ Turn everything off with `actions_enabled: false` in `config.yaml`.
 
 **Settings → ⬆️ Update bot** shows the installed version and what's new on `main`. "⬆️ Update" downloads the new code, runs its tests as the bot user, keeps a backup of the current code, installs, restarts, checks after 30 seconds that the service is healthy, and rolls back automatically if not. The helper, sudoers and service file are never updated automatically, so code from GitHub cannot widen the bot's privileges.
 
+## Phone app
+
+The bot serves data to an Android app through a small **read-only** API (`api.py`): server summary, cards, charts,
+active alerts, incident log, report. The API is not exposed to the internet: it listens on a private
+[Tailscale](https://tailscale.com) address, and the phone joins the same network with the Tailscale app.
+
+1. On the server install Tailscale and log in: `curl -fsSL https://tailscale.com/install.sh | sh`, `tailscale up`;
+   the server address is `tailscale ip -4` (100.x.y.z). No ufw changes are needed.
+2. In `config.yaml`:
+   ```yaml
+   api:
+     listen: 100.101.102.103
+     port: 8787
+   ```
+   and restart the bot. If the Tailscale address is not up yet, the bot retries every minute.
+3. In Telegram: `/app add Phone` — the bot sends a QR code with the address and token (deleted after 5 min).
+   Only the SHA-256 of the token is stored in `settings.json`. `/app` lists devices, `/app revoke Phone` revokes one.
+
+Requests: `GET /api/v1/ping`, `/servers`, `/servers/ID` (`local` or another server's name), `/servers/ID/chart?period=24h`,
+`/alerts`, `/incidents?n=30`, `/report?period=d|w|m|pm` with the header `Authorization: Bearer TOKEN`.
+10 wrong tokens from one IP within 10 minutes block that IP for 10 minutes. When a device shows up from a new address,
+the bot reports it in Telegram.
+
 ## Installation
 
 1. Create a bot with @BotFather and get the token.

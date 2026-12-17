@@ -52,8 +52,8 @@ def status_kb() -> InlineKeyboardMarkup:
               [b for b in [all_servers_btn()] if b])
 
 
-def traffic_line(hist, now: float) -> str | None:
-    """Вторая строка сводки «🖥 Серверы»: принято ↓ и передано ↑ за сутки и с начала месяца (по истории)."""
+def traffic_numbers(hist, now: float) -> tuple[int, int, int, int] | None:
+    """Принято и передано за сутки и с начала месяца (по истории): (сутки ↓, сутки ↑, месяц ↓, месяц ↑)."""
     if hist is None:
         return None
     month = dt.datetime.fromtimestamp(now, checks.tz(CFG)).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -66,8 +66,15 @@ def traffic_line(hist, now: float) -> str | None:
         return None
     if len(day) < 2:
         return None
-    d_rx, d_tx = history._traffic(day)
-    m_rx, m_tx = history._traffic(rows)
+    return history._traffic(day) + history._traffic(rows)
+
+
+def traffic_line(hist, now: float) -> str | None:
+    """Вторая строка сводки «🖥 Серверы»: принято ↓ и передано ↑ за сутки и с начала месяца (по истории)."""
+    t = traffic_numbers(hist, now)
+    if t is None:
+        return None
+    d_rx, d_tx, m_rx, m_tx = t
     return "    " + _('🌐 сутки ↓ {drx} ↑ {dtx} · месяц ↓ {mrx} ↑ {mtx}',
                       drx=checks.fmt_bytes(d_rx), dtx=checks.fmt_bytes(d_tx),
                       mrx=checks.fmt_bytes(m_rx), mtx=checks.fmt_bytes(m_tx))

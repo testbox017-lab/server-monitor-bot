@@ -3,7 +3,7 @@ package io.github.testbox017lab.monitor
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
 /** Вкладка, которую надо открыть (нажатие на push-уведомление). */
 var requestedTab by mutableStateOf<Tab?>(null)
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {  // FragmentActivity — для окна отпечатка (Lock.kt)
     /** Ссылка monitorbot://connect из QR-кода, открытая системной камерой. */
     private var pendingLink by mutableStateOf<String?>(null)
 
@@ -425,6 +425,7 @@ fun MoreScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
             Text("Адрес: ${conn.url}")
             Text("Версия бота: ${p.version?.take(7) ?: "неизвестна"}")
             PushSection(api)
+            LockSection()
             UpdateSection()
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = { confirm = true }) { Text("Отключить телефон") }

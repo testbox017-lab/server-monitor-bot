@@ -270,6 +270,7 @@ The same device can use the alert buttons: "✔️ Got it", "💤 1 h", "Ack all
 (`POST /api/v1/alerts/ack|snooze|ackall|mute|maint`). Tapping a push opens the Alerts tab.
 `/app test` sends a test push to every phone with notifications on. The "🖥 Servers" home screen widget shows a line
 per server (CPU/RAM/disk, alert count) and refreshes every 30 min, on every push and when the app opens.
+Before running an action the app asks for a fingerprint (or the phone PIN); turn it off in "More → 🔒 Fingerprint before actions".
 10 wrong tokens from one IP within 10 minutes block that IP for 10 minutes. When a device shows up from a new address,
 the bot reports it in Telegram.
 

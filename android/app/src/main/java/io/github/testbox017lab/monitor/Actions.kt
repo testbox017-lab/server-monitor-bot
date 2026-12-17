@@ -26,7 +26,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -49,6 +51,7 @@ fun ActionsSection(api: Api, serverId: String) {
     var loadError by remember(serverId) { mutableStateOf<String?>(null) }
     var step by remember(serverId) { mutableStateOf<Step>(Step.Idle) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
 
     LaunchedEffect(serverId) {
         try { info = api.actions(serverId) } catch (e: ApiError) { loadError = e.message }
@@ -65,8 +68,14 @@ fun ActionsSection(api: Api, serverId: String) {
     }
 
     fun confirm(s: Step.Ask) {
-        step = Step.Busy("Отправляю…")
         scope.launch {
+            // отпечаток или PIN телефона перед выполнением (у перезагрузки — перед первым подтверждением)
+            val activity = ctx as? FragmentActivity
+            if (!s.stage2 && activity != null && !Lock.confirm(activity, "Действие на сервере")) {
+                step = Step.Error("Действие отменено: не подтверждено отпечатком или PIN.")
+                return@launch
+            }
+            step = Step.Busy("Отправляю…")
             try {
                 val c = api.confirm(s.token, step2 = s.stage2)
                 if (c.stage == 2) { step = Step.Ask(s.token, c.html, true); return@launch }

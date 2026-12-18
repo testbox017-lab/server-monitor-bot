@@ -929,7 +929,7 @@ class SecurityTest(unittest.TestCase):
 
     def test_ports_parse(self):
         with mock.patch.object(security, "run", return_value=SS_OUT):
-            self.assertEqual(security.listening_ports(), {"tcp/22", "tcp/8080"})
+            self.assertEqual(set(security.listening_ports()), {"tcp/22", "tcp/8080"})
 
     def test_ssh_new_ip_then_known(self):
         self.ssh = SSH_LOG
@@ -3773,7 +3773,7 @@ class AgentSecurityTest(unittest.TestCase):
         ss = ("tcp LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\ntcp LISTEN 0 4096 [::]:22 [::]:*\n"
               "udp UNCONN 0 0 127.0.0.54:53 0.0.0.0:*\ntcp LISTEN 0 5 [::1]:631 [::]:*\n"
               "tcp LISTEN 0 5 0.0.0.0:8080 0.0.0.0:*\n")
-        self.assertEqual(a.listening_ports(ss), ["tcp/22", "tcp/8080"])
+        self.assertEqual(a.port_zones(ss), {"tcp/22": "public", "tcp/8080": "public"})
         f2b = ("Status for the jail: sshd\n|- Filter\n|  |- Currently failed:\t3\n`- Actions\n"
                "   |- Currently banned:\t2\n   |- Total banned:\t7\n   `- Banned IP list:\t1.2.3.4 5.6.7.8\n")
         self.assertEqual(a.parse_f2b(f2b), {"banned": 2, "total": 7, "ips": ["1.2.3.4", "5.6.7.8"]})

@@ -219,8 +219,22 @@ def security_lines(state: "AlertState", banned_fn=None, ports_fn=None, now: floa
         lines.append(_('🚫 Заблокировано ботом: {n} (автобан {auto}, вручную {manual})',
                        n=len(ips), auto=auto, manual=len(ips) - auto))
     ports = (ports_fn or security.listening_ports)()
-    if ports:
-        lines.append(_('🚪 Порты наружу: {ports}', ports=html.escape(", ".join(sort_ports(ports)))))
+    return lines + port_lines(ports)
+
+
+def port_lines(ports) -> list[str]:
+    """Строки о портах по группам. Список без групп (агент старше v18) — одной строкой, как раньше."""
+    if not ports:
+        return []
+    if not isinstance(ports, dict):
+        return [_('🚪 Порты наружу: {ports}', ports=html.escape(", ".join(sort_ports(ports))))]
+    by = {z: html.escape(", ".join(sort_ports(p for p, v in ports.items() if v == z))) for z in ("tailscale", "service")}
+    public = html.escape(", ".join(sort_ports(p for p, v in ports.items() if v not in by)))
+    lines = [_('🚪 Порты из интернета: {ports}', ports=public or _('нет'))]
+    if by["tailscale"]:
+        lines.append(_('🔒 Только через Tailscale: {ports}', ports=by["tailscale"]))
+    if by["service"]:
+        lines.append(_('⚙️ Служебные порты: {ports}', ports=by["service"]))
     return lines
 
 

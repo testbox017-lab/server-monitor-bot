@@ -117,6 +117,18 @@ UK = {
         "🛡 Невдалих входів по SSH за годину: {n}",
     "🚫 fail2ban: заблокировано сейчас {banned}, всего {total}":
         "🚫 fail2ban: заблоковано зараз {banned}, усього {total}",
+    "🚪 Порты из интернета: {ports}":
+        "🚪 Порти з інтернету: {ports}",
+    "🔒 Только через Tailscale: {ports}":
+        "🔒 Лише через Tailscale: {ports}",
+    "нет":
+        "немає",
+    "⚙️ Служебные порты: {ports}":
+        "⚙️ Службові порти: {ports}",
+    "🔒 Новый порт, доступен только через Tailscale: {p}":
+        "🔒 Новий порт, доступний лише через Tailscale: {p}",
+    "🚪 Порты: не удалось проверить":
+        "🚪 Порти: не вдалося перевірити",
     "🚪 Порты наружу: {ports}":
         "🚪 Порти назовні: {ports}",
     "🧰 <b>Действия</b>\nКаждое действие нужно подтвердить. Службы перезапускаются только из списка /etc/monitor-agent/allowed-services на том сервере.":
@@ -354,6 +366,18 @@ EN = {
         "🛡 Failed SSH logins in the last hour: {n}",
     "🚫 fail2ban: заблокировано сейчас {banned}, всего {total}":
         "🚫 fail2ban: banned now {banned}, total {total}",
+    "🚪 Порты из интернета: {ports}":
+        "🚪 Ports open to the internet: {ports}",
+    "🔒 Только через Tailscale: {ports}":
+        "🔒 Tailscale only: {ports}",
+    "нет":
+        "none",
+    "⚙️ Служебные порты: {ports}":
+        "⚙️ System ports: {ports}",
+    "🔒 Новый порт, доступен только через Tailscale: {p}":
+        "🔒 New port, reachable only via Tailscale: {p}",
+    "🚪 Порты: не удалось проверить":
+        "🚪 Ports: could not check",
     "🚪 Порты наружу: {ports}":
         "🚪 Public ports: {ports}",
     "🧰 <b>Действия</b>\nКаждое действие нужно подтвердить. Службы перезапускаются только из списка /etc/monitor-agent/allowed-services на том сервере.":

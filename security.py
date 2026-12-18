@@ -227,23 +227,61 @@ def ban_duration_text(hours: int, bare: bool = False) -> str:
 
 # ---------- Порты ----------
 
-def listening_ports() -> set[str] | None:
-    """Порты TCP/UDP, открытые не только на localhost: {"tcp/22", "udp/53"}."""
-    out = run(["ss", "-H", "-tuln"])
-    if out is None:
+TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def port_zone(proto: str, local: str) -> str | None:
+    """Кому виден порт из ss: "public" — слушает внешний адрес (файрвол здесь не учитывается), "tailscale" — только
+    свои устройства в Tailscale, "service" — DHCP и сам tailscaled. None — только localhost."""
+    addr, _sep, port = local.rpartition(":")
+    addr, _sep, dev = addr.partition("%")
+    addr = addr.strip("[]")
+    if addr.startswith("127.") or addr == "::1":
         return None
-    ports = set()
-    for line in out.splitlines():
+    num = int(port) if port.isdigit() else 0
+    if proto == "udp" and num in (68, 546, 41641):  # DHCP, DHCPv6, Tailscale
+        return "service"
+    try:
+        ip = ipaddress.ip_address(addr)
+        tail = any(ip in net for net in TAILNETS if ip.version == net.version)
+    except ValueError:  # «*» — все адреса
+        tail = False
+    if tail or dev == "tailscale0":
+        # случайный высокий порт на самом интерфейсе открывает tailscaled для связи между устройствами
+        return "service" if dev == "tailscale0" and num >= 32768 else "tailscale"
+    return "public"
+
+
+def port_zones(text: str) -> dict[str, str]:
+    """{"tcp/22": "public", …} из ss -H -tuln. Порт на нескольких адресах получает самую открытую группу."""
+    order = ("public", "tailscale", "service")
+    zones: dict[str, str] = {}
+    for line in text.splitlines():
         parts = line.split()
         if len(parts) < 5:
             continue
-        proto, local = parts[0], parts[4]
-        addr, __, port = local.rpartition(":")
-        addr = addr.strip("[]").split("%")[0]
-        if addr.startswith("127.") or addr == "::1":
+        zone = port_zone(parts[0], parts[4])
+        if zone is None:
             continue
-        ports.add(f"{proto}/{port}")
-    return ports
+        name = f"{parts[0]}/{parts[4].rpartition(':')[2]}"
+        if name not in zones or order.index(zone) < order.index(zones[name]):
+            zones[name] = zone
+    return zones
+
+
+def listening_ports() -> dict[str, str] | None:
+    """Порты TCP/UDP, открытые не только на localhost, с группой: {"tcp/22": "public"}."""
+    out = run(["ss", "-H", "-tuln"])
+    return None if out is None else port_zones(out)
+
+
+def port_alert_text(port: str, zone: str | None) -> str | None:
+    """Текст про новый порт. Служебные меняются сами (tailscaled берёт случайные), о них не пишем."""
+    if zone == "service":
+        return None
+    if zone == "tailscale":
+        return _('🔒 Новый порт, доступен только через Tailscale: {p}', p=port)
+    return _('🚪 Новый открытый наружу порт: {p}', p=port)
 
 
 # ---------- Обновления ----------
@@ -381,10 +419,12 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool,
             if not state.known_ports:
                 state.known_ports = sorted(ports)  # первый запуск: запоминаем как норму
             else:
-                new = sorted(ports - set(state.known_ports))
+                new = sorted(set(ports) - set(state.known_ports))
                 for p in new:
-                    out.append(Alert(_('🚪 Новый открытый наружу порт: {p}', p=p), None, "event"))
-                    state.log.append([now, f"port:{p}"])
+                    text = port_alert_text(p, ports.get(p) if isinstance(ports, dict) else None)
+                    if text:
+                        out.append(Alert(text, None, "event"))
+                        state.log.append([now, f"port:{p}"])
                 if new:
                     state.known_ports = sorted(set(state.known_ports) | set(new))
 

@@ -508,8 +508,7 @@ def server_text(srv: dict, cfg: dict, now: float | None = None, state=None) -> s
         lines.append(_('🚫 fail2ban: заблокировано сейчас {banned}, всего {total}',
                        banned=sum(j.get("banned", 0) for j in f2b.values()),
                        total=sum(j.get("total", 0) for j in f2b.values())))
-    if s.get("ports"):
-        lines.append(_('🚪 Порты наружу: {ports}', ports=html.escape(", ".join(s["ports"]))))
+    lines += checks.port_lines(s.get("port_zones") or s.get("ports"))
     return "\n".join(lines)
 
 
@@ -572,9 +571,12 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
                 state.remote_ports[name] = sorted(ports)  # первый ответ: запоминаем как норму
             else:
                 new_p = sorted(set(ports) - set(known_p))
+                zones = data.get("port_zones") or {}
                 for p in new_p:
-                    out.append(Alert(_('🚪 Новый открытый наружу порт: {p}', p=p), None, "event", server=name))
-                    state.log.append([now, f"{name}{SEP}port:{p}"])
+                    text = security.port_alert_text(p, zones.get(p))
+                    if text:
+                        out.append(Alert(text, None, "event", server=name))
+                        state.log.append([now, f"{name}{SEP}port:{p}"])
                 if new_p:
                     state.remote_ports[name] = sorted(set(known_p) | set(new_p))
         out += container_events(cfg, state, now, srv, data, muted, quiet)
@@ -759,6 +761,7 @@ def services_text(name: str) -> str:
 
 
 def net_text(name: str, state=None, data_dir: Path | None = None, now: float | None = None) -> str:
+    import checks
     from checks import fmt_bytes
     now = now or time.time()
     s = last_data(name)
@@ -779,8 +782,7 @@ def net_text(name: str, state=None, data_dir: Path | None = None, now: float | N
     for path, d in (s.get("disks") or {}).items():
         lines.append(_('🗄 Диск {path}: {percent:.0f}% (свободно {fmt_bytes})',
                        path=html.escape(path), percent=d.get("percent", 0), fmt_bytes=fmt_bytes(d.get("free", 0))))
-    if s.get("ports"):
-        lines.append(_('🚪 Порты наружу: {ports}', ports=html.escape(", ".join(s["ports"]))))
+    lines += checks.port_lines(s.get("port_zones") or s.get("ports"))
     f2b = s.get("fail2ban")
     if f2b:
         lines.append(_('🚫 fail2ban: заблокировано сейчас {banned}, всего {total}',

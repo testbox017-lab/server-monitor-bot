@@ -96,15 +96,11 @@ data class Job(val state: String = "", val ok: Boolean? = null, val html: String
 @Serializable
 private data class ErrorResp(val error: String = "")
 
-@Serializable
-data class GhAsset(val name: String = "", @SerialName("browser_download_url") val url: String = "", val size: Long = 0)
-
-@Serializable
-data class GhRelease(@SerialName("tag_name") val tag: String = "", @SerialName("html_url") val url: String = "",
-                     val draft: Boolean = false, val prerelease: Boolean = false,
-                     val assets: List<GhAsset> = emptyList()) {
+/** Выпуск приложения на GitHub: тег app-vX.Y.Z и постоянный адрес APK (…/releases/download/ТЕГ/monitor-X.Y.Z.apk). */
+data class GhRelease(val tag: String, val apkReady: Boolean) {
     val version: String get() = tag.removePrefix("app-v")
-    val apk: GhAsset? get() = assets.firstOrNull { it.name.endsWith(".apk") }
+    val apkUrl: String get() = "https://github.com/$GITHUB_REPO/releases/download/$tag/monitor-$version.apk"
+    val shaUrl: String get() = "$apkUrl.sha256"
 }
 
 /** Ошибка, понятная человеку. */
@@ -178,31 +174,54 @@ class Api(private val conn: Connection) {
     }
 }
 
-/** Последний выпуск приложения на GitHub (теги app-vX.Y.Z). null — не удалось узнать. */
+// Без переадресаций: по заголовку Location видно тег выпуска и есть ли APK (HEAD по ссылке хранилища
+// после переадресации отвечает 401/403 — туда не ходим).
+private val HTTP_NOREDIR = HTTP.newBuilder().followRedirects(false).followSslRedirects(false).build()
+
+/** Тег из Location: «…/releases/tag/app-v0.3.9» → «app-v0.3.9». */
+fun tagFromLocation(location: String?): String? =
+    location?.substringAfter("/releases/tag/", "")?.substringBefore('?')?.takeIf { it.startsWith("app-v") }
+
+/** Последний выпуск приложения. Не через api.github.com: там без входа 60 запросов в час на IP, а у мобильного
+ *  оператора IP общий («HTTP 403»). HEAD github.com/…/releases/latest → Location с тегом; HEAD адреса APK:
+ *  302 — файл есть, 404 — ещё собирается. null — нет связи или выпусков. */
 suspend fun latestRelease(): GhRelease? = withContext(Dispatchers.IO) {
-    val req = Request.Builder()
-        .url("https://api.github.com/repos/$GITHUB_REPO/releases?per_page=20")
-        .header("Accept", "application/vnd.github+json").build()
     try {
-        HTTP.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) return@use null
-            JSON.decodeFromString<List<GhRelease>>(r.body?.string() ?: "[]")
-                .filter { !it.draft && !it.prerelease && it.tag.startsWith("app-v") }
-                .maxWithOrNull { a, b -> if (versionNewer(a.tag.removePrefix("app-v"), b.tag.removePrefix("app-v"))) 1 else -1 }
-        }
+        val tag = HTTP_NOREDIR.newCall(Request.Builder().head()
+            .url("https://github.com/$GITHUB_REPO/releases/latest").build()).execute()
+            .use { tagFromLocation(it.header("Location")) } ?: return@withContext null
+        val probe = GhRelease(tag, false)
+        val ready = HTTP_NOREDIR.newCall(Request.Builder().head().url(probe.apkUrl).build()).execute()
+            .use { it.code in 300..399 }
+        GhRelease(tag, ready)
     } catch (e: Exception) {
         null
     }
 }
 
-/** Скачать APK выпуска в файл; onProgress — доля 0..1. */
-suspend fun downloadApk(asset: GhAsset, file: java.io.File, onProgress: (Float) -> Unit) = withContext(Dispatchers.IO) {
-    val req = Request.Builder().url(asset.url).build()
+/** Контрольная сумма APK из файла .sha256 выпуска (первое слово). null — файла нет (старые выпуски). */
+suspend fun releaseSha256(rel: GhRelease): String? = withContext(Dispatchers.IO) {
+    try {
+        HTTP.newCall(Request.Builder().url(rel.shaUrl).build()).execute().use { r ->
+            if (!r.isSuccessful) return@use null
+            r.body?.string()?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.lowercase()
+                ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        }
+    } catch (e: IOException) {
+        null
+    }
+}
+
+/** Скачать APK выпуска в файл; onProgress(скачано, всего) — всего 0, если неизвестно. Возвращает SHA-256 файла. */
+suspend fun downloadApk(rel: GhRelease, file: java.io.File, onProgress: (Long, Long) -> Unit): String =
+    withContext(Dispatchers.IO) {
+    val req = Request.Builder().url(rel.apkUrl).build()
     try {
         HTTP.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw ApiError("GitHub ответил ${r.code}")
             val body = r.body ?: throw ApiError("Пустой ответ GitHub")
-            val total = body.contentLength().takeIf { it > 0 } ?: asset.size
+            val total = body.contentLength().coerceAtLeast(0)
+            val md = java.security.MessageDigest.getInstance("SHA-256")
             file.parentFile?.mkdirs()
             file.outputStream().use { out ->
                 val inp = body.byteStream()
@@ -212,10 +231,12 @@ suspend fun downloadApk(asset: GhAsset, file: java.io.File, onProgress: (Float) 
                     val n = inp.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
+                    md.update(buf, 0, n)
                     done += n
-                    if (total > 0) onProgress(done.toFloat() / total)
+                    onProgress(done, total)
                 }
             }
+            md.digest().joinToString("") { "%02x".format(it) }
         }
     } catch (e: IOException) {
         throw ApiError("Не удалось скачать обновление: ${e.message}")
@@ -235,6 +256,10 @@ data class PushInfo(val enabled: Boolean = false, val options: PushOptions = Pus
                     val mode: String = "all")
 
 suspend fun Api.pushInfo(): PushInfo = get("/push")
+/** «Выйти»: сервер отзывает токен этого устройства (и забывает его FCM-токен). */
+suspend fun Api.logout() {
+    bytes("/logout", post = true)
+}
 suspend fun Api.pushRegister(fcm: String) {
     bytes("/push?token=" + java.net.URLEncoder.encode(fcm, "UTF-8"), post = true)
 }

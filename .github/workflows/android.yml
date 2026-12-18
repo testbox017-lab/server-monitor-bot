@@ -28,10 +28,10 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v5
-      - name: Тесты, debug-APK и проверка релизной сборки (R8, без подписи)
+      - name: Тесты, lint (API новее minSdk), debug-APK и проверка релизной сборки (R8, без подписи)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: |
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
           ls -l app/build/outputs/apk/*/*.apk
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -109,6 +109,8 @@ jobs:
         run: |
           ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PappVersion="$VERSION"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/monitor-$VERSION.apk"
+          # Контрольная сумма: приложение сверяет с ней скачанный APK («🔄 Проверить обновления»)
+          (cd "$RUNNER_TEMP" && sha256sum "monitor-$VERSION.apk" > "monitor-$VERSION.apk.sha256")
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Выпуск на GitHub
         if: steps.ver.outputs.skip != 'true'
@@ -119,8 +121,9 @@ jobs:
         run: |
           # Выпуск мог создать сам пользователь на странице Releases (тег оттуда же) — тогда только добавляем APK.
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk.sha256" --clobber
             gh release upload "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk" --clobber
           else
-            gh release create "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk" --target "$GITHUB_SHA" \
+            gh release create "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk.sha256" "$RUNNER_TEMP/monitor-$VERSION.apk" --target "$GITHUB_SHA" \
               --title "Приложение $VERSION" --notes "APK для установки вручную. Обновление ставится поверх прежней версии."
           fi

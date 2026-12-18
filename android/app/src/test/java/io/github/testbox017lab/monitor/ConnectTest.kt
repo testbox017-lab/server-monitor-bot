@@ -38,6 +38,15 @@ class ConnectTest {
     }
 
     @Test
+    fun releaseTag() {
+        assertEquals("app-v0.3.9", tagFromLocation("https://github.com/o/r/releases/tag/app-v0.3.9"))
+        assertNull(tagFromLocation("https://github.com/o/r/releases"))
+        assertNull(tagFromLocation(null))
+        val r = GhRelease("app-v1.2.3", true)
+        assertEquals("https://github.com/$GITHUB_REPO/releases/download/app-v1.2.3/monitor-1.2.3.apk", r.apkUrl)
+    }
+
+    @Test
     fun bytes() {
         assertEquals("512 Б", fmtBytes(512))
         assertEquals("1.5 КБ", fmtBytes(1536).replace(',', '.'))

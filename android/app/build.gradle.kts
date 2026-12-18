@@ -54,6 +54,12 @@ android {
         compose = true
         buildConfig = true
     }
+    // CI (lintDebug): сборка падает, если код зовёт API новее minSdk
+    lint {
+        checkOnly += "NewApi"
+        abortOnError = true
+        checkReleaseBuilds = false
+    }
 }
 
 kotlin {

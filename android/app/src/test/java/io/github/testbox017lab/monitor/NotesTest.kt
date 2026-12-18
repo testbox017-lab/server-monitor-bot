@@ -1,6 +1,8 @@
 package io.github.testbox017lab.monitor
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -36,5 +38,18 @@ class NotesTest {
     fun channelsPerCategory() {
         assertEquals(Cat.entries.size, Cat.entries.map { it.channel }.toSet().size)
         assertEquals(listOf("alert", "ok", "security", "backup"), Cat.entries.filter { it.alarm }.map { it.id })
+    }
+
+    @Test
+    fun snooze() {
+        val alert = Note(ts = 100, cat = "alert", key = "cpu", head = "🔥 CPU")
+        assertTrue(SnoozeReceiver.wanted(alert))
+        assertFalse(SnoozeReceiver.wanted(alert.copy(key = "")))
+        assertFalse(SnoozeReceiver.wanted(alert.copy(cat = "ok")))
+        assertFalse(SnoozeReceiver.wanted(alert.copy(cat = "report")))
+        val ok = Note(ts = 200, cat = "ok", key = "cpu")
+        assertTrue(SnoozeReceiver.resolved(listOf(ok, alert), alert))
+        assertFalse(SnoozeReceiver.resolved(listOf(alert), alert))
+        assertFalse(SnoozeReceiver.resolved(listOf(ok.copy(ts = 50)), alert))   // восстановление до тревоги
     }
 }

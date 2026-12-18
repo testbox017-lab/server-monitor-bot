@@ -45,6 +45,7 @@ class ApiTest(unittest.TestCase):
         api.FAILS.clear()
         api.BANNED.clear()
         api.SEEN.clear()
+        api.STATE.qr_pending = []
         self.token = api.add_device("Телефон", now=NOW)
 
     def tearDown(self):
@@ -72,6 +73,27 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(api.revoke_device("телефон"))
         self.assertEqual(call("/api/v1/ping", self.token)[0], 401)
         self.assertFalse(api.revoke_device("телефон"))
+
+    def test_logout_revokes_own_token(self):
+        self.assertEqual(call("/api/v1/logout", self.token)[0], 405)   # только POST
+        sent = mock.AsyncMock()
+        with mock.patch.object(api, "broadcast", sent), mock.patch.object(api, "APP", mock.MagicMock()):
+            st, _ctype, body = asyncio.run(acall("/api/v1/logout", self.token, method="POST"))
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(body)["ok"])
+        self.assertIsNone(api.find_device("Телефон"))
+        self.assertIn("вышло", sent.await_args.args[1])
+        self.assertEqual(call("/api/v1/ping", self.token)[0], 401)
+
+    def test_qr_queue_survives_restart(self):
+        api.STATE.qr_pending = [[42, 7, NOW - 10], [42, 8, NOW + 100], ["bad"]]
+        app = mock.MagicMock()
+        app.bot.delete_message = mock.AsyncMock()
+        asyncio.run(api.resume_qr(app, now=NOW))
+        app.bot.delete_message.assert_awaited_once_with(42, 7)          # просроченный — сразу
+        app.job_queue.run_once.assert_called_once()                      # остальной — в очередь заново
+        self.assertEqual(app.job_queue.run_once.call_args.kwargs["data"], (42, 8))
+        self.assertEqual(api.STATE.qr_pending, [[42, 8, NOW + 100]])
 
     def test_new_token_replaces_old_for_same_name(self):
         new = api.add_device("Телефон", now=NOW)
@@ -217,6 +239,7 @@ class ApiTest(unittest.TestCase):
             self.assertIsNotNone(api.find_device("Планшет"))
             (upd.effective_message.reply_photo if HAS_QR else upd.effective_message.reply_text).assert_awaited()
             ctx.job_queue.run_once.assert_called_once()  # QR-код удалится
+            self.assertEqual(len(api.STATE.qr_pending), 1)  # и после перезапуска бота (state.json)
             upd.effective_chat.type = "group"
             ctx.args = ["add", "Чужой"]
             asyncio.run(api.cmd_app(upd, ctx))

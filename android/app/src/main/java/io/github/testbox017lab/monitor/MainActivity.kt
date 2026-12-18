@@ -134,7 +134,6 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
 val MORE_SUBS = mapOf("notes" to "🔔 Уведомления", "billing" to "💰 Оплата", "stock" to "📦 Тарифы",
     "news" to "📣 Хостинги")
 val SERVER_VIEWS = setOf("card", "procs", "logs", "updates", "banned", "speed")
-}
 
 // ---------- подключение ----------
 

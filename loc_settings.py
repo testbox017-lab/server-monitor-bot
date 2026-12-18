@@ -115,12 +115,10 @@ UK = {
         "не доходить",
     "ждёт первой проверки":
         "чекає першої перевірки",
-    "🛡 <b>Безопасность</b>\nИзвестные IP для входа по SSH: {escape}\nОткрытые наружу порты: {escape2}\nВнешний контроль (heartbeat_url в config.yaml): {hb_text}\nПодбор пароля: алерт, если неудачных попыток за 10 минут больше порога, не чаще раза в час.\n":
-        "🛡 <b>Безпека</b>\nВідомі IP для входу по SSH: {escape}\nВідкриті назовні порти: {escape2}\nЗовнішній контроль (heartbeat_url у config.yaml): {hb_text}\nПідбір пароля: алерт, якщо невдалих спроб за 10 хвилин більше за поріг, не частіше ніж раз на годину.\n",
+    "🛡 <b>Безопасность</b>\nИзвестные IP для входа по SSH: {escape}\n{ports}\nПорт «из интернета» может быть закрыт файрволом: бот смотрит, кто слушает, а не правила.\nВнешний контроль (heartbeat_url в config.yaml): {hb_text}\nПодбор пароля: алерт, если неудачных попыток за 10 минут больше порога, не чаще раза в час.\n":
+        "🛡 <b>Безпека</b>\nВідомі IP для входу по SSH: {escape}\n{ports}\nПорт «з інтернету» може бути закритий файрволом: бот дивиться, хто слухає, а не правила.\nЗовнішній контроль (heartbeat_url у config.yaml): {hb_text}\nПідбір пароля: алерт, якщо невдалих спроб за 10 хвилин більше за поріг, не частіше ніж раз на годину.\n",
     "пока нет":
         "поки немає",
-    "ещё не проверены":
-        "ще не перевірено",
     "Автобан: IP с {ab_thr} и больше неудачными попытками за 10 минут блокируется {ban_duration_text}. IP, с которых входили по SSH за 30 дней, и открытые сейчас SSH-сессии не блокируются.":
         "Автобан: IP з {ab_thr} і більше невдалими спробами за 10 хвилин блокується {ban_duration_text}. IP, з яких входили по SSH за 30 днів, і відкриті зараз SSH-сесії не блокуються.",
     "Автобан: выкл":
@@ -404,12 +402,10 @@ EN = {
         "not getting through",
     "ждёт первой проверки":
         "waiting for the first check",
-    "🛡 <b>Безопасность</b>\nИзвестные IP для входа по SSH: {escape}\nОткрытые наружу порты: {escape2}\nВнешний контроль (heartbeat_url в config.yaml): {hb_text}\nПодбор пароля: алерт, если неудачных попыток за 10 минут больше порога, не чаще раза в час.\n":
-        "🛡 <b>Security</b>\nKnown SSH login IPs: {escape}\nPorts open to the outside: {escape2}\nExternal monitoring (heartbeat_url in config.yaml): {hb_text}\nPassword guessing: alert if failed attempts in 10 minutes exceed the threshold, at most once an hour.\n",
+    "🛡 <b>Безопасность</b>\nИзвестные IP для входа по SSH: {escape}\n{ports}\nПорт «из интернета» может быть закрыт файрволом: бот смотрит, кто слушает, а не правила.\nВнешний контроль (heartbeat_url в config.yaml): {hb_text}\nПодбор пароля: алерт, если неудачных попыток за 10 минут больше порога, не чаще раза в час.\n":
+        "🛡 <b>Security</b>\nKnown SSH login IPs: {escape}\n{ports}\nA port “open to the internet” may still be blocked by the firewall: the bot sees who is listening, not the rules.\nExternal monitoring (heartbeat_url in config.yaml): {hb_text}\nPassword guessing: alert if failed attempts in 10 minutes exceed the threshold, at most once an hour.\n",
     "пока нет":
         "none yet",
-    "ещё не проверены":
-        "not checked yet",
     "Автобан: IP с {ab_thr} и больше неудачными попытками за 10 минут блокируется {ban_duration_text}. IP, с которых входили по SSH за 30 дней, и открытые сейчас SSH-сессии не блокируются.":
         "Autoban: an IP with {ab_thr} or more failed attempts in 10 minutes is blocked {ban_duration_text}. IPs that logged in via SSH in the last 30 days and currently open SSH sessions are never blocked.",
     "Автобан: выкл":

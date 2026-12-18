@@ -330,10 +330,11 @@ def security_view() -> tuple[str, InlineKeyboardMarkup]:
                _('работает') if STATE.heartbeat_ok else _('не доходит') if STATE.heartbeat_ok is False else _('ждёт первой проверки'))
     text = (_('🛡 <b>Безопасность</b>\n'
               'Известные IP для входа по SSH: {escape}\n'
-              'Открытые наружу порты: {escape2}\n'
+              '{ports}\n'
+              'Порт «из интернета» может быть закрыт файрволом: бот смотрит, кто слушает, а не правила.\n'
               'Внешний контроль (heartbeat_url в config.yaml): {hb_text}\n'
               'Подбор пароля: алерт, если неудачных попыток за 10 минут больше порога, не чаще раза в час.\n',
-              escape=html.escape(', '.join(STATE.known_ips) or _('пока нет')), escape2=html.escape(', '.join(STATE.known_ports) or _('ещё не проверены')), hb_text=hb_text)
+              escape=html.escape(', '.join(STATE.known_ips) or _('пока нет')), ports='\n'.join(checks.port_lines(security.listening_ports())) or _('🚪 Порты: не удалось проверить'), hb_text=hb_text)
             + (_('Автобан: IP с {ab_thr} и больше неудачными попытками за 10 минут блокируется {ban_duration_text}. '
                  'IP, с которых входили по SSH за 30 дней, и открытые сейчас SSH-сессии не блокируются.',
                  ab_thr=ab_thr, ban_duration_text=security.ban_duration_text(ab_h)) if CFG.get("autoban", True) else _('Автобан: выкл')))

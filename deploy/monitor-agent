@@ -614,27 +614,54 @@ def ssh_log(since: int) -> list[str] | None:
     return ssh_lines(r.stdout, fps)
 
 
-def listening_ports(text: str) -> list[str]:
-    """«tcp/22», «udp/53» из ss -H -tuln: открытые не только на localhost."""
-    ports = set()
+TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def port_zone(proto: str, local: str) -> str | None:
+    """Кому виден порт из ss: "public" — слушает внешний адрес (файрвол здесь не учитывается), "tailscale" — только
+    свои устройства в Tailscale, "service" — DHCP и сам tailscaled. None — только localhost."""
+    addr, _sep, port = local.rpartition(":")
+    addr, _sep, dev = addr.partition("%")
+    addr = addr.strip("[]")
+    if addr.startswith("127.") or addr == "::1":
+        return None
+    num = int(port) if port.isdigit() else 0
+    if proto == "udp" and num in (68, 546, 41641):  # DHCP, DHCPv6, Tailscale
+        return "service"
+    try:
+        ip = ipaddress.ip_address(addr)
+        tail = any(ip in net for net in TAILNETS if ip.version == net.version)
+    except ValueError:  # «*» — все адреса
+        tail = False
+    if tail or dev == "tailscale0":
+        # случайный высокий порт на самом интерфейсе открывает tailscaled для связи между устройствами
+        return "service" if dev == "tailscale0" and num >= 32768 else "tailscale"
+    return "public"
+
+
+def port_zones(text: str) -> dict[str, str]:
+    """{"tcp/22": "public", …} из ss -H -tuln. Порт на нескольких адресах получает самую открытую группу."""
+    order = ("public", "tailscale", "service")
+    zones: dict[str, str] = {}
     for line in text.splitlines():
         parts = line.split()
         if len(parts) < 5:
             continue
-        addr, _, port = parts[4].rpartition(":")
-        addr = addr.strip("[]").split("%")[0]
-        if addr.startswith("127.") or addr == "::1":
+        zone = port_zone(parts[0], parts[4])
+        if zone is None:
             continue
-        ports.add(f"{parts[0]}/{port}")
-    return sorted(ports)
+        name = f"{parts[0]}/{parts[4].rpartition(':')[2]}"
+        if name not in zones or order.index(zone) < order.index(zones[name]):
+            zones[name] = zone
+    return zones
 
 
-def ports() -> list[str] | None:
+def ports() -> dict[str, str] | None:
     try:
         r = subprocess.run(["ss", "-H", "-tuln"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return listening_ports(r.stdout) if r.returncode == 0 else None
+    return port_zones(r.stdout) if r.returncode == 0 else None
 
 
 def parse_f2b(text: str) -> dict:
@@ -706,8 +733,9 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
     except OSError:
         net = None
     ctrs = containers()
+    zones = ports()
     return {
-        "v": 17,
+        "v": 18,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),
@@ -728,7 +756,8 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         "ctr_logs": ctr_logs(since, ctrs) if since else None,
         "svc_logs": svc_logs(since, logs) if since and logs else None,
         "ssh": ssh_log(since) if since else None,
-        "ports": ports(),
+        "ports": None if zones is None else sorted(zones),  # список — для бота старше port_zones
+        "port_zones": zones,
         "fail2ban": fail2ban(),
         "allowed_services": allowed_services(),
         "apt_running": apt_running(),

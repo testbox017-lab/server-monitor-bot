@@ -65,6 +65,15 @@ object Push {
         try { JSON.decodeFromString<PushOptions>(it) } catch (e: Exception) { null }
     }
 
+    /** Виды, выключенные на телефоне: в шторке их нет, в истории — есть. Пробный push (/app test) — всегда. */
+    const val TEST_KEY = "app:test"
+    fun catOn(ctx: Context, c: Cat) = c.id !in prefs(ctx).getStringSet("off_cats", emptySet()).orEmpty()
+    fun setCat(ctx: Context, c: Cat, on: Boolean) {
+        val off = prefs(ctx).getStringSet("off_cats", emptySet()).orEmpty().toMutableSet()
+        if (on) off.remove(c.id) else off.add(c.id)
+        prefs(ctx).edit().putStringSet("off_cats", off).apply()
+    }
+
     /** Пользователь выключил push кнопкой — сами не включаем. */
     fun wanted(ctx: Context) = prefs(ctx).getBoolean("wanted", true)
     fun setWanted(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("wanted", on).apply() }
@@ -148,10 +157,11 @@ object Push {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     @SuppressLint("MissingPermission")  // разрешение проверено в permitted()
-    fun show(ctx: Context, n: Note, silent: Boolean) {
-        Notes.add(ctx, n)
+    fun show(ctx: Context, n: Note, silent: Boolean, record: Boolean = true) {
+        if (record) Notes.add(ctx, n)
         if (!permitted(ctx)) return
         val cat = n.category
+        if (!catOn(ctx, cat) && n.key != TEST_KEY) return
         val id = (n.ts % Int.MAX_VALUE).toInt()
         // У алерта с ключом — одно уведомление на проблему: «⏰ всё ещё», «✅ Восстановлено» заменяют прежнее.
         val tag = n.key.ifEmpty { null }?.let { "k:$it" }
@@ -169,6 +179,7 @@ object Push {
             .setGroup("cat:${cat.id}")
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
+        if (SnoozeReceiver.wanted(n)) b.addAction(0, "💤 На час", SnoozeReceiver.action(ctx, n))
         // Кнопки-ссылки бота (🛒 Заказать …) — прямо в уведомлении
         n.links.forEachIndexed { i, l ->
             val pi = PendingIntent.getActivity(ctx, id + 1 + i, Intent(Intent.ACTION_VIEW, Uri.parse(l.url)),
@@ -193,6 +204,16 @@ object Push {
             nm.notify(tag, nid, b.build())
             nm.notify("sum:${cat.id}", 0, summary.build())
         } catch (e: SecurityException) { }
+    }
+
+    /** «Выйти»: FCM-токен этого телефона недействителен — даже если сервер не узнал о выходе, следующий push
+     *  FCM отклонит (UNREGISTERED), и бот забудет токен. Звать после того, как подключение стёрто, иначе
+     *  onNewToken успеет отправить боту новый токен. */
+    fun forget(ctx: Context) {
+        prefs(ctx).edit().clear().apply()
+        if (FirebaseApp.getApps(ctx).isNotEmpty()) {
+            try { FirebaseMessaging.getInstance().deleteToken() } catch (e: Exception) { }
+        }
     }
 
     /** «Выйти»: убрать все уведомления бота из шторки. */
@@ -275,10 +296,14 @@ fun PushSection(api: Api) {
         val info = try { api.pushInfo() } catch (e: ApiError) { status = e.message ?: ""; return@LaunchedEffect }
         on = info.registered && Push.permitted(ctx)
         onlyAlerts = info.mode == "alerts"
+        // Строка состояния: по ней сразу видно, где обрыв (сервер, разрешение Android, Firebase)
         status = when {
-            !info.enabled -> "На сервере push не настроен (секция push в config.yaml бота)."
-            on -> "Push-уведомления включены."
-            else -> "Push-уведомления выключены."
+            !info.enabled -> "⚪ На сервере push не настроен (секция push в config.yaml бота)."
+            !Push.wanted(ctx) -> "⚪ Push выключены на этом телефоне."
+            !Push.permitted(ctx) -> "⚠️ Нет разрешения Android на уведомления — нажмите «Включить»."
+            FirebaseApp.getApps(ctx).isEmpty() -> "⚠️ Firebase не запустился — нажмите «Включить» (нужны сервисы Google)."
+            !info.registered -> "⚠️ Сервер не знает этот телефон — нажмите «Включить»."
+            else -> "✅ Push-уведомления включены."
         }
     }
 
@@ -307,5 +332,21 @@ fun PushSection(api: Api) {
                 }
             })
         }
+        if (on) {
+            Text("Какие виды показывать на этом телефоне", style = MaterialTheme.typography.titleSmall)
+            Text("Выключенные не появляются в шторке, но остаются в истории «🔔 Уведомления». Пробный /app test " +
+                "приходит всегда. Звук каждого вида — кнопкой «🔊 Звук по видам».", style = MaterialTheme.typography.bodySmall)
+            Cat.entries.forEach { c -> CatSwitch(c) }
+        }
+    }
+}
+
+@Composable
+private fun CatSwitch(c: Cat) {
+    val ctx = LocalContext.current
+    var checked by remember { mutableStateOf(Push.catOn(ctx, c)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("${c.icon} ${c.label}", Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = { v -> Push.setCat(ctx, c, v); checked = v })
     }
 }

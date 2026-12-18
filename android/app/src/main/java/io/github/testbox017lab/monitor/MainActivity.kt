@@ -238,10 +238,22 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
 
     fun logout() {
         scope.launch {
-            // сервер перестаёт слать push на этот телефон; нет связи — всё равно выходим
-            try { kotlinx.coroutines.withTimeout(5000) { api.pushRegister("") } } catch (e: Exception) { }
+            // Сервер отзывает токен устройства (как /app revoke) и перестаёт слать push. Старый бот без /logout —
+            // хотя бы снять push. Нет связи — всё равно выходим и подсказываем /app revoke.
+            val revoked = try {
+                kotlinx.coroutines.withTimeout(5000) { api.logout() }
+                true
+            } catch (e: ApiError) {
+                if (e.code == 404) try { kotlinx.coroutines.withTimeout(5000) { api.pushRegister("") } } catch (x: Exception) { }
+                false
+            } catch (e: Exception) { false }
             Notes.clear(ctx)
             Push.cancelAll(ctx)
+            Store(ctx).clear()     // сначала стереть подключение, потом FCM-токен (см. Push.forget)
+            Push.forget(ctx)
+            if (!revoked) android.widget.Toast.makeText(ctx,
+                "Сервер не ответил: чтобы закрыть доступ этого телефона, отправьте боту /app revoke Имя",
+                android.widget.Toast.LENGTH_LONG).show()
             onLogout()
         }
     }
@@ -307,8 +319,8 @@ fun ExitDialog(onClose: () -> Unit, onLogout: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text(if (sure) "Выйти из аккаунта?" else "Выход") },
         text = {
-            Text(if (sure) "Адрес, токен и история уведомлений будут удалены с телефона, push сюда больше не придут. " +
-                    "Чтобы закрыть доступ и на сервере, отправьте боту /app revoke Имя. Вернуться — снова по QR-коду из /app add."
+            Text(if (sure) "Бот отзовёт доступ этого телефона, адрес, токен и история уведомлений будут удалены, " +
+                    "push сюда больше не придут. Вернуться — снова по QR-коду из /app add."
             else "Закрыть приложение — push-уведомления продолжат приходить.\n\n" +
                     "Выйти из аккаунта — отключить этот телефон от бота.")
         },

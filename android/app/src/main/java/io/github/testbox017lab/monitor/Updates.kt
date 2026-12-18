@@ -26,14 +26,16 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import java.io.File
 
-/** «Проверить обновления»: новый выпуск app-vX.Y.Z на GitHub → скачать APK → системный установщик. */
+/** «Проверить обновления»: новый выпуск app-vX.Y.Z на GitHub → скачать APK → сверить SHA-256 → системный установщик. */
 @Composable
 fun UpdateSection() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val installed = BuildConfig.VERSION_NAME
     var status by remember { mutableStateOf("Проверяю обновления…") }
     var release by remember { mutableStateOf<GhRelease?>(null) }
-    var progress by remember { mutableStateOf<Float?>(null) }
+    var done by remember { mutableStateOf(-1L) }    // скачано байт; -1 — загрузки нет
+    var total by remember { mutableStateOf(0L) }
     var checking by remember { mutableStateOf(false) }
 
     fun check() {
@@ -41,14 +43,15 @@ fun UpdateSection() {
         status = "Проверяю обновления…"
         scope.launch {
             val r = latestRelease()
-            release = r?.takeIf { versionNewer(it.version, BuildConfig.VERSION_NAME) && it.apk != null }
+            release = r?.takeIf { versionNewer(it.version, installed) && it.apkReady }
             status = when {
-                r == null -> "Выпусков на GitHub пока нет (или нет связи)."
-                release != null -> "Есть новая версия ${r.version}."
+                r == null -> "Не удалось проверить обновления: нет связи с GitHub. APK можно скачать вручную: " +
+                    "github.com/$GITHUB_REPO/releases/latest (ставится поверх, настройки сохранятся)."
+                release != null -> "Установлена $installed, доступна ${r.version}."
                 // Выпуск только что создан, APK ещё собирается (3–5 минут) — не «последняя версия».
-                versionNewer(r.version, BuildConfig.VERSION_NAME) ->
-                    "Версия ${r.version} ещё собирается на GitHub. Проверьте снова через 3–5 минут."
-                else -> "У вас последняя версия."
+                versionNewer(r.version, installed) ->
+                    "Установлена $installed. Версия ${r.version} ещё собирается на GitHub — проверьте через 3–5 минут."
+                else -> "Установлена $installed — это последняя версия."
             }
             checking = false
         }
@@ -57,36 +60,50 @@ fun UpdateSection() {
     LaunchedEffect(Unit) { check() }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Версия приложения: ${BuildConfig.VERSION_NAME}")
+        Text("Версия приложения: $installed")
         Text(status, style = MaterialTheme.typography.bodySmall)
         val r = release
-        val apk = r?.apk
-        val p = progress
-        if (p != null) {
-            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-        } else if (r != null && apk != null) {
-            Button(onClick = {
+        val loading = done >= 0
+        if (loading) {
+            if (total > 0) {
+                LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+                Text("${fmtBytes(done)} из ${fmtBytes(total)} · ${done * 100 / total}%", style = MaterialTheme.typography.bodySmall)
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(fmtBytes(done), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (r != null) {
+            Button(enabled = !loading, onClick = {
                 if (!ctx.packageManager.canRequestPackageInstalls()) {
                     status = "Разрешите приложению «Монитор» установку приложений и нажмите кнопку ещё раз."
                     ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)))
                     return@Button
                 }
-                progress = 0f
+                done = 0; total = 0
+                status = "Скачиваю ${r.version}…"
                 scope.launch {
                     try {
                         val file = File(ctx.cacheDir, "updates/monitor.apk")
-                        downloadApk(apk, file) { progress = it }
+                        val expected = releaseSha256(r)
+                        val got = downloadApk(r, file) { d, t -> done = d; total = t }
+                        if (expected != null && expected != got) {
+                            file.delete()
+                            status = "Файл скачался с ошибкой (контрольная сумма не совпала). Нажмите ещё раз."
+                            return@launch
+                        }
+                        status = (if (expected != null) "Проверено (SHA-256), открываю установку" else "Скачано, открываю установку") +
+                            " — подтвердите в окне Android."
                         install(ctx, file)
-                        status = "Подтвердите установку в окне Android."
                     } catch (e: ApiError) {
                         status = e.message ?: "Ошибка"
                     } finally {
-                        progress = null
+                        done = -1
                     }
                 }
-            }) { Text("⬆️ Скачать и установить ${r.version} (${fmtBytes(apk.size)})") }
+            }) { Text("⬆️ Скачать и установить ${r.version}") }
         }
-        OutlinedButton(onClick = { check() }, enabled = !checking && p == null) { Text("🔄 Проверить обновления") }
+        OutlinedButton(onClick = { check() }, enabled = !checking && !loading) { Text("🔄 Проверить обновления") }
         if (BuildConfig.DEBUG) {
             Text("Это отладочная сборка: релизная версия встанет только после её удаления (и нового QR-кода).",
                 style = MaterialTheme.typography.bodySmall)

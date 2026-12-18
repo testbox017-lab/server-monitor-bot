@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Монитор</string>
-    <string name="widget_loading">Загрузка…</string>
+    <string name="widget_loading">🔄 Обновление…</string>
+    <string name="widget_title">🖥 Серверы</string>
+    <string name="widget_refresh_hint">нажмите, чтобы обновить</string>
     <string name="widget_description">Серверы: CPU, RAM, диск и алерты</string>
 </resources>

@@ -45,7 +45,8 @@
         </service>
         <receiver
             android:name=".ServersWidget"
-            android:exported="false">
+            android:exported="false"
+            android:label="@string/widget_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -53,6 +54,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/servers_widget_info" />
         </receiver>
+        <!-- «💤 На час» в уведомлении тревоги (Snooze.kt) -->
+        <receiver
+            android:name=".SnoozeReceiver"
+            android:exported="false" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="alerts" />

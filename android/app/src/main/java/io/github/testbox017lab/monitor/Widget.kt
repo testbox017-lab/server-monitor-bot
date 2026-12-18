@@ -18,6 +18,18 @@ import java.util.Locale
 /** Виджет «Серверы» на главный экран: строка на сервер — CPU, RAM, диск, число алертов. */
 class ServersWidget : AppWidgetProvider() {
 
+    /** Нажатие на строку «🔄 обновлено …» — обновить сразу, пока грузится — «🔄 Обновление…». */
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != ACTION_REFRESH) return super.onReceive(ctx, intent)
+        val manager = AppWidgetManager.getInstance(ctx)
+        val ids = manager.getAppWidgetIds(ComponentName(ctx, ServersWidget::class.java))
+        if (ids.isEmpty()) return
+        val busy = RemoteViews(ctx.packageName, R.layout.widget_servers)
+        busy.setTextViewText(R.id.widget_time, "🔄 Обновление…")
+        ids.forEach { manager.partiallyUpdateAppWidget(it, busy) }
+        onUpdate(ctx, manager, ids)
+    }
+
     override fun onUpdate(ctx: Context, manager: AppWidgetManager, ids: IntArray) {
         val pending = goAsync()
         scope.launch {
@@ -32,6 +44,7 @@ class ServersWidget : AppWidgetProvider() {
 
     companion object {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private const val ACTION_REFRESH = "io.github.testbox017lab.monitor.WIDGET_REFRESH"
 
         /** После push виджет обновляется не чаще раза в 5 минут: серия уведомлений (ночные алерты, итоги
          *  действий) не будит связь ради виджета каждый раз. Тревога (не восстановление) — сразу. */
@@ -88,7 +101,11 @@ class ServersWidget : AppWidgetProvider() {
             v.setTextViewText(R.id.widget_body, error ?: servers.orEmpty().joinToString("\n") { line(it) }
                 .ifEmpty { "Серверов нет" })
             val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            v.setTextViewText(R.id.widget_time, if (error != null) "не удалось в $time" else "обновлено в $time")
+            v.setTextViewText(R.id.widget_time, (if (error != null) "⚠️ не удалось в $time" else "🔄 обновлено $time") +
+                " · нажмите, чтобы обновить")
+            v.setOnClickPendingIntent(R.id.widget_time, PendingIntent.getBroadcast(ctx, 2,
+                Intent(ctx, ServersWidget::class.java).setAction(ACTION_REFRESH),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (alerts > 0) open.putExtra("tab", "alerts")
             v.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(ctx, 1, open,

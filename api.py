@@ -23,6 +23,7 @@
   GET /api/v1/servers/ID/actions        что можно сделать на сервере (контейнеры, службы)
   GET /api/v1/hosting?what=billing|stock|news[&refresh=1]  «💰 Оплата», «📦 Тарифы», «📣 Хостинги»: HTML и ссылки
 Действия — только с токеном «с действиями» (/app full Имя), всегда в два шага, как кнопки бота:
+  POST /api/v1/logout — «Выйти» в приложении: токен этого устройства отзывается (как /app revoke)
   POST /api/v1/actions/prepare?server=ID&kind=ctr|svc|ban|unban|reboot|clean|img&arg=…  → token и текст подтверждения
   POST /api/v1/actions/confirm?token=…[&step=2]   выполнить (перезагрузка — второе подтверждение с step=2)
   POST /api/v1/actions/cancel?token=…
@@ -78,6 +79,7 @@ FAIL_WINDOW = 600               # неверные токены считаем �
 FAIL_LIMIT = 10                 # после стольких — бан IP
 FAIL_BAN = 600                  # на 10 мин
 RETRY_SEC = 60                  # не удалось занять адрес — повтор через минуту
+TEST_KEY = "app:test"            # пробный push (/app test): приложение показывает его всегда, даже с выключенными видами
 QR_TTL = 300                    # сообщение с QR-кодом удаляется через 5 мин
 DEVICE_RE = re.compile(r"^[\w.\- ]{1,32}$")
 REPORT_KINDS = ("d", "w", "m", "pm")
@@ -566,7 +568,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     FAILS.pop(ip, None)
     await _seen(dev["name"], ip)
     path = path[2:]
-    post_only = (path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
+    post_only = ((path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
+                 or path == ["logout"])
     both = path == ["push"] or (len(path) == 3 and path[0] == "servers" and path[2] == "speed")
     if not both and (method == "POST") != post_only:
         return _err(405, "POST only for actions, alert operations and push")
@@ -630,6 +633,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             opts = await asyncio.to_thread(push.options)
             return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm")),
                                "mode": push.mode(dev)})
+        if path == ["logout"]:
+            return _json(200, await logout(dev["name"]))
         if path == ["alerts"]:
             return _json(200, alerts_data(now))
         if path[:1] == ["alerts"] and len(path) == 2:
@@ -677,6 +682,16 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
         log.exception("API: ошибка на %s", parts.path)
         return _err(500, "internal error")
     return _err(404, "not found")
+
+
+async def logout(name: str) -> dict:
+    """«Выйти» в приложении: токен устройства отзывается (любой уровень, как /app revoke), в /app не остаётся
+    мёртвого устройства; в Telegram — короткая запись."""
+    revoke_device(name)
+    if APP is not None:
+        await broadcast(APP.bot, _('📱 Приложение «{name}» вышло: доступ этого телефона отозван', name=html.escape(name)),
+                        silent=True, kind="action")
+    return {"ok": True}
 
 
 async def _seen(name: str, ip: str) -> None:
@@ -748,6 +763,7 @@ async def start(app) -> None:
     """Запуск из on_startup. Без секции api: ничего не делает. Адрес ещё не поднят (tailscaled стартует позже
     бота) — повторяем раз в минуту, пока не получится."""
     global APP
+    await resume_qr(app)
     c = conf()
     if c is None or SERVER is not None:
         return
@@ -829,12 +845,35 @@ def devices_text() -> str:
     return "\n".join(lines)
 
 
-async def _delete_later(ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    chat_id, msg_id = ctx.job.data
+async def _delete_qr(bot, chat_id: int, msg_id: int) -> None:
     try:
-        await ctx.bot.delete_message(chat_id, msg_id)
+        await bot.delete_message(chat_id, msg_id)
     except Exception:
         log.warning("Не удалось удалить сообщение с QR-кодом %s", msg_id)
+    STATE.qr_pending = [q for q in STATE.qr_pending if list(q)[:2] != [chat_id, msg_id]]
+    STATE.save()
+
+
+async def _delete_later(ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    chat_id, msg_id = ctx.job.data
+    await _delete_qr(ctx.bot, chat_id, msg_id)
+
+
+async def resume_qr(app, now: float | None = None) -> None:
+    """При запуске: QR-коды с токеном, которые не успели удалить (деплой или перезапуск в эти 5 минут), —
+    просроченные удаляем сразу, остальные ставим в очередь заново. Очередь — в state.json (qr_pending)."""
+    now = now or time.time()
+    jq = getattr(app, "job_queue", None)
+    for q in list(STATE.qr_pending):
+        try:
+            chat_id, msg_id, until = int(q[0]), int(q[1]), float(q[2])
+        except (TypeError, ValueError, IndexError):
+            STATE.qr_pending.remove(q)
+            continue
+        if until <= now or jq is None:
+            await _delete_qr(app.bot, chat_id, msg_id)
+        else:
+            jq.run_once(_delete_later, until - now, data=(chat_id, msg_id))
 
 
 async def push_test() -> str:
@@ -845,7 +884,7 @@ async def push_test() -> str:
     if not names:
         return _('Ни одно устройство ещё не включило push: откройте приложение на телефоне.')
     text = _('<b>🔔 Проверка push</b>\nУведомления с «{host}» доходят.', host=html.escape(host()))
-    sent = await asyncio.to_thread(push.send_all, text, False)
+    sent = await asyncio.to_thread(push.send_all, text, False, key=TEST_KEY)
     if sent:
         return _('🔔 Пробный push отправлен: {n} из {total} ({names}).', n=sent, total=len(names),
                  names=html.escape(", ".join(names)))
@@ -879,6 +918,8 @@ async def cmd_app(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             msg = await update.effective_message.reply_photo(png, caption=caption, parse_mode=ParseMode.HTML)
         else:
             msg = await update.effective_message.reply_text(caption, parse_mode=ParseMode.HTML)
+        STATE.qr_pending.append([int(msg.chat_id), int(msg.message_id), time.time() + QR_TTL])
+        STATE.save()
         if ctx.job_queue is not None:
             ctx.job_queue.run_once(_delete_later, QR_TTL, data=(msg.chat_id, msg.message_id))
         return

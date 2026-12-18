@@ -362,7 +362,7 @@ async def billing_remind_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Не удалось проверить даты оплаты")
         return
     for text in texts:
-        await broadcast(ctx.bot, text, billing_kb(), kind="info")
+        await broadcast(ctx.bot, text, billing_kb(), kind="billing")
 
 
 async def handle_billing(update: Update, parts: list[str]) -> None:

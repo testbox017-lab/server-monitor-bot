@@ -67,7 +67,7 @@ async def stock_notify(bot, msgs: list[str], links: list[tuple[str, str]]) -> No
         return
     btns = [[Btn(text, url=url)] for text, url in links]
     await broadcast(bot, "\n".join(msgs), kb(*btns, [Btn(_('📦 Наличие тарифов'), callback_data="stk:new")]),
-                    silent=stock_silent(), kind="info")
+                    silent=stock_silent(), kind="stock")
 
 
 def stock_check(force: bool = True) -> tuple[list[str], list[str], list[tuple[str, str]]]:

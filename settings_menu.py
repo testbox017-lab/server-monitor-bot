@@ -401,7 +401,7 @@ async def report_update(bot) -> None:
         return
     STATE.update_reported = res.get("finished")
     STATE.save()
-    await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(updater.result_text(res))}", kind="info")
+    await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(updater.result_text(res))}", kind="update")
 
 
 def pkg_view() -> tuple[str, InlineKeyboardMarkup]:
@@ -450,7 +450,7 @@ async def report_apt(bot) -> None:
     if res.get("reboot_required") and actions_on():
         rows.append([Btn(_('🔄 Перезагрузить сервер'), callback_data="act:reboot")])
     await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(pkgupdates.result_text(res))}",
-                    InlineKeyboardMarkup(rows), kind="info")
+                    InlineKeyboardMarkup(rows), kind="packages")
 
 
 BACKUP_TIMES = (None, "03:45", "05:00")

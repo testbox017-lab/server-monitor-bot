@@ -47,6 +47,90 @@ class PushError(Exception):
 
 MODES = ("all", "alerts")
 
+# Вид уведомления: в приложении у каждого свой канал (звук и важность настраиваются в Android по видам),
+# уведомления одного вида собираются в группу. Тревоги, восстановление, безопасность и бэкапы — тревоги
+# (приходят и в режиме «только тревоги»), остальное — сводки и новости.
+ALERT_CATS = ("alert", "ok", "security", "backup")
+INFO_CATS = ("update", "report", "news", "action")
+CATS = ALERT_CATS + INFO_CATS
+# Уточнённые виды из broadcast: kind → (вид, экран приложения).
+EXACT = {"stock": ("news", "stock"), "billing": ("news", "billing"), "feed": ("news", "news"),
+         "packages": ("update", "updates")}
+LINKS_MAX = 3
+# Первый значок текста → вид (тексты переводятся, значки — нет). Без значка из списка — «alert».
+_EMOJI = (("ok", ("✅", "🔊", "🟢")),
+          ("security", ("🔐", "🛡", "🚪", "🚫", "🔓", "🔑", "☁️", "📱", "👤", "🔒")),
+          ("backup", ("💾", "🗄", "🗂", "📸")),
+          ("update", ("🩹", "🐳", "🚀", "⬆️", "📦", "♻️")),
+          ("report", ("📋", "📊", "🧾", "📐", "📜", "📈")),
+          ("news", ("📣", "💰", "💶", "🛒", "🔴")))
+
+
+def classify(body: str) -> str:
+    t = (body or "").lstrip("• ")
+    for cat, marks in _EMOJI:
+        if t.startswith(marks):
+            return cat
+    return "alert"
+
+
+def category(kind: str, head: str) -> str:
+    """Вид уведомления: явный kind из broadcast (кроме общих alert/info) или по значку заголовка."""
+    if kind in EXACT:
+        return EXACT[kind][0]
+    if kind in CATS and kind != "alert":
+        return kind
+    cat = classify(head)
+    if kind == "alert" and cat in ("report", "news"):
+        return "alert"    # тревога со значком сводки остаётся тревогой
+    if kind != "alert" and cat in ("alert", "security", "backup"):
+        return "report"   # сводка (kind=info), начатая со значка тревоги
+    return cat
+
+
+def is_info(kind: str) -> bool:
+    """Не тревога: в режиме «только тревоги» не приходит."""
+    return kind not in ALERT_CATS
+
+
+LOCAL = "local"   # ID своего сервера в API
+
+
+def server_labels() -> dict[str, str]:
+    """Имя сервера в сообщениях → его ID в API (local или name из remote_servers)."""
+    try:
+        import remote
+        from tgcore import host
+        out = {s["name"]: s["name"] for s in remote.servers(CFG)}
+        out.update({remote.label(s["name"]): s["name"] for s in remote.servers(CFG)})
+        out[host()] = LOCAL
+        return out
+    except Exception:  # noqa: BLE001 — имя сервера в push не главное
+        return {}
+
+
+def split_server(title: str, body: str, labels) -> tuple[str, str, str]:
+    """Первая строка сообщения бота — часто просто имя сервера. Тогда сервер отдельно, а заголовок —
+    следующая строка (суть). Возвращает (сервер, заголовок, текст)."""
+    if title in labels and body:
+        head, _sep, rest = body.partition("\n")
+        return title, head[:TITLE_MAX], rest
+    for lab in labels:   # «[ovh] 🔁 Контейнер …» в тексте без строки-имени
+        if lab and title.startswith(f"[{lab}] "):
+            return lab, title[len(lab) + 3:][:TITLE_MAX], body
+    return "", title, body
+
+
+def links(markup) -> list[dict]:
+    """Кнопки-ссылки под сообщением (🛒 Заказать …): в push — чтобы уведомление вело туда же."""
+    out = []
+    for row in getattr(markup, "inline_keyboard", None) or []:
+        for b in row:
+            url = getattr(b, "url", None)
+            if url and str(url).startswith("https://"):
+                out.append({"text": str(b.text)[:60], "url": str(url)[:500]})
+    return out[:LINKS_MAX]
+
 def conf() -> dict | None:
     c = CFG.get("push")
     return c if isinstance(c, dict) and c.get("service_account") and c.get("google_services") else None
@@ -158,11 +242,42 @@ def plain(text: str) -> tuple[str, str]:
     return title, body
 
 
-def message(fcm: str, title: str, body: str, silent: bool, now: float) -> dict:
-    # Только data: приложение само показывает уведомление (свой канал для тихих), и в фоне, и открытым.
+def message(fcm: str, title: str, body: str, silent: bool, now: float, extra: dict | None = None) -> dict:
+    # Только data: приложение само показывает уведомление (канал по виду), и в фоне, и открытым.
+    # title/body — как раньше (их читает приложение до 0.4); extra: head/text (суть без имени сервера),
+    # server, cat, key (ключ алерта: «✅ Восстановлено» заменяет тревогу), links (JSON кнопок-ссылок).
+    data = {"title": title, "body": body, "silent": "1" if silent else "0", "ts": str(int(now))}
+    data.update({k: v for k, v in (extra or {}).items() if v})
     return {"message": {"token": fcm, "android": {"priority": "normal" if silent else "high", "ttl": TTL},
-                        "data": {"title": title, "body": body, "silent": "1" if silent else "0",
-                                 "ts": str(int(now))}}}
+                        "data": data}}
+
+
+def target(cat: str, kind: str, head: str, key: str | None) -> str:
+    """Какой экран приложения открыть по нажатию: alerts, report, stock, billing, news — вкладки и разделы;
+    card, logs, updates, banned — экраны сервера (srv)."""
+    if kind in EXACT:
+        return EXACT[kind][1]
+    k = (key or "").split("|", 1)[-1]
+    if k.startswith(("log:", "slog:")):
+        return "logs"
+    if k == "apt:updates" or head.startswith("🩹"):
+        return "updates"
+    if cat == "security":
+        return "banned" if head.startswith(("🛡", "🚫")) else "card"
+    return {"alert": "alerts", "report": "report", "news": "news"}.get(cat, "card")
+
+
+def extras(title: str, body: str, kind: str, key: str | None, markup, labels: dict | None = None) -> dict:
+    labels = server_labels() if labels is None else labels
+    server, head, text = split_server(title, body, labels)
+    if not server and key and "|" in key:   # ключ другого сервера «ovh|…»
+        name = key.split("|", 1)[0]
+        server = next((lab for lab, sid in labels.items() if sid == name and lab != name), name)
+    cat = category(kind, head)
+    lk = links(markup)
+    return {"head": head, "text": text, "server": server, "srv": labels.get(server, "") if server else "",
+            "cat": cat, "open": target(cat, kind, head, key), "key": (key or "")[:200],
+            "links": json.dumps(lk, ensure_ascii=False) if lk else ""}
 
 
 def dead(status: int, data: dict) -> bool:
@@ -194,17 +309,20 @@ def set_mode(name: str, m: str) -> bool:
     return True
 
 
-def send_all(text: str, silent: bool, now: float | None = None, kind: str = "alert") -> int:
-    """Разослать push всем устройствам с токеном FCM. kind=info (отчёт, сводка, итог действия) не уходит
-    устройствам с режимом «только тревоги». Возвращает, сколько ушло. Блокирующая — из потока."""
+def send_all(text: str, silent: bool, now: float | None = None, kind: str = "alert", key: str | None = None,
+             markup=None) -> int:
+    """Разослать push всем устройствам с токеном FCM. Не тревоги (kind=info или вид из INFO_CATS: отчёт,
+    сводка, итог действия) не уходят устройствам с режимом «только тревоги». Возвращает, сколько ушло.
+    Блокирующая — из потока."""
     c = conf()
-    devs = [d for d in targets() if kind != "info" or mode(d) == "all"]
+    devs = [d for d in targets() if not is_info(kind) or mode(d) == "all"]
     if c is None or not devs or not available():
         return 0
     now = now or time.time()
     title, body = plain(text)
     if not title:
         return 0
+    extra = extras(title, body, kind, key, markup)
     try:
         sa = _load(str(c["service_account"]))
         project = sa.get("project_id") or options().get("project_id")
@@ -217,7 +335,7 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
         try:
             status, data = http("POST", FCM_URL.format(project=project),
                                 {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
-                                json.dumps(message(d["fcm"], title, body, silent, now)).encode())
+                                json.dumps(message(d["fcm"], title, body, silent, now, extra)).encode())
         except PushError as e:
             log.warning("Push на «%s» не ушёл: %s", d["name"], e)
             continue
@@ -262,19 +380,20 @@ def register(name: str, fcm: str) -> bool:
     return True
 
 
-def _safe_send(text: str, silent: bool, kind: str = "alert") -> None:
+def _safe_send(text: str, silent: bool, kind: str = "alert", key: str | None = None, markup=None) -> None:
     try:
-        send_all(text, silent, kind=kind)
+        send_all(text, silent, kind=kind, key=key, markup=markup)
     except Exception:
         log.exception("Push: сбой отправки")
 
 
-def notify(text: str, silent: bool = False, kind: str = "alert") -> None:
+def notify(text: str, silent: bool = False, kind: str = "alert", key: str | None = None, markup=None) -> None:
     """Из tgcore.broadcast: отправить в фоне, Telegram не ждёт."""
     if conf() is None or not targets():
         return
     try:
-        task = asyncio.get_running_loop().create_task(asyncio.to_thread(_safe_send, text, silent, kind))
+        task = asyncio.get_running_loop().create_task(
+            asyncio.to_thread(_safe_send, text, silent, kind, key, markup))
     except RuntimeError:
         return
     TASKS.add(task)

@@ -278,3 +278,10 @@ suspend fun Api.updates(id: String, refresh: Boolean = false): Updates =
 suspend fun Api.banned(id: String): Banned = get("/servers/${enc2(id)}/banned")
 suspend fun Api.speedTargets(id: String): SpeedTargets = get("/servers/${enc2(id)}/speed")
 suspend fun Api.speed(id: String, target: Int): SpeedResult = get("/servers/${enc2(id)}/speed?target=$target", post = true)
+
+@Serializable
+data class Hosting(val what: String = "", val html: String = "", val links: List<Link> = emptyList())
+
+/** «💰 Оплата», «📦 Тарифы», «📣 Хостинги»: what = billing | stock | news. */
+suspend fun Api.hosting(what: String, refresh: Boolean = false): Hosting =
+    get("/hosting?what=$what" + if (refresh) "&refresh=1" else "")

@@ -90,6 +90,59 @@ class PushTest(unittest.TestCase):
         self.assertEqual(len(long_body), push.BODY_MAX)
         self.assertEqual(push.plain("  \n "), ("", ""))
 
+    def test_category_and_target(self):
+        self.assertEqual(push.category("alert", "🚨 CPU: 95%"), "alert")
+        self.assertEqual(push.category("ok", "✅ Восстановлено: cpu"), "ok")
+        self.assertEqual(push.category("alert", "✅ Сервер снова работает"), "ok")
+        self.assertEqual(push.category("alert", "🔐 Вход по SSH: root"), "security")
+        self.assertEqual(push.category("alert", "🩹 Доступны обновления"), "update")
+        self.assertEqual(push.category("alert", "📋 похоже на сводку"), "alert")   # тревога остаётся тревогой
+        self.assertEqual(push.category("info", "🚨 сводка"), "report")
+        self.assertEqual(push.category("stock", "🟢 можно заказать"), "news")
+        self.assertTrue(push.is_info("stock") and push.is_info("info") and push.is_info("report"))
+        self.assertFalse(push.is_info("alert") or push.is_info("backup") or push.is_info("security"))
+        self.assertEqual(push.target("alert", "alert", "🚨 CPU", "cpu"), "alerts")
+        self.assertEqual(push.target("alert", "alert", "⚠️ Ошибки в логах", "ovh|log:bot"), "logs")
+        self.assertEqual(push.target("update", "alert", "🩹 Доступны", "apt:updates"), "updates")
+        self.assertEqual(push.target("security", "security", "🚫 Автобан", None), "banned")
+        self.assertEqual(push.target("ok", "ok", "✅ Восстановлено", "cpu"), "card")
+        self.assertEqual(push.target("news", "stock", "🟢", None), "stock")
+        self.assertEqual(push.target("report", "report", "📊", None), "report")
+
+    def test_extras(self):
+        labels = {"ubuntu-cx33": "local", "ovh": "ovh", "ovh-vps2": "ovh"}
+        e = push.extras("ubuntu-cx33", "🚨 CPU 95%\nподробнее", "alert", "cpu", None, labels)
+        self.assertEqual((e["server"], e["srv"], e["head"], e["text"], e["open"], e["key"]),
+                         ("ubuntu-cx33", "local", "🚨 CPU 95%", "подробнее", "alerts", "cpu"))
+        e = push.extras("ovh-vps2", "✅ Восстановлено: ovh · cpu", "ok", "ovh|cpu", None, labels)
+        self.assertEqual((e["srv"], e["cat"], e["open"]), ("ovh", "ok", "card"))
+        e = push.extras("[ovh-vps2] 🔁 Контейнер bot перезапустился", "", "alert", None, None, labels)
+        self.assertEqual((e["srv"], e["head"]), ("ovh", "🔁 Контейнер bot перезапустился"))
+        from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as M
+        markup = M([[B("🛒 OVH VPS-3", url="https://www.ovhcloud.com/x")], [B("📦 Наличие", callback_data="stk:new")]])
+        e = push.extras("🟢 VPS-3 можно заказать", "UK", "stock", None, markup, labels)
+        self.assertEqual((e["cat"], e["open"], e["srv"]), ("news", "stock", ""))
+        self.assertEqual(json.loads(e["links"]), [{"text": "🛒 OVH VPS-3", "url": "https://www.ovhcloud.com/x"}])
+        msg = push.message("t", "a", "b", False, NOW, e)["message"]["data"]
+        self.assertNotIn("key", msg)          # пустые поля не шлём
+        self.assertEqual(msg["open"], "stock")
+
+    def test_push_kind_of_alerts(self):
+        from checks import Alert
+        self.assertEqual(bot.jobs.push_kind(Alert("✅ Восстановлено: cpu", "cpu", "recovered")), "ok")
+        self.assertEqual(bot.jobs.push_kind(Alert("🚨 копии", "bak:pc")), "backup")
+        self.assertEqual(bot.jobs.push_kind(Alert("🛡 Подбор", "ovh|brute:ssh", "event")), "security")
+        self.assertEqual(bot.jobs.push_kind(Alert("🚨 CPU", "cpu")), "alert")
+
+    def test_hosting_api(self):
+        with mock.patch("report_menu.billing_text", mock.AsyncMock(return_value="💰 <b>Оплата</b>")):
+            status, _c, body = self.call("/api/v1/hosting?what=billing")
+        self.assertEqual((status, json.loads(body)["html"]), (200, "💰 <b>Оплата</b>"))
+        with mock.patch("stock.available_links", return_value=[("🛒 Hetzner CX33", "https://console.hetzner.com/projects")]):
+            data = json.loads(self.call("/api/v1/hosting?what=stock")[2])
+        self.assertEqual(data["links"][0]["url"], "https://console.hetzner.com/projects")
+        self.assertEqual(self.call("/api/v1/hosting?what=x")[0], 400)
+
     def test_register_and_unregister(self):
         status, _ct, body = self.call("/api/v1/push?token=" + FCM, "POST")
         self.assertEqual(status, 200, body)
@@ -149,11 +202,14 @@ class PushTest(unittest.TestCase):
                 return 404, {"error": {"status": "NOT_FOUND", "details": [{"errorCode": "UNREGISTERED"}]}}
             self.assertEqual(headers["Authorization"], "Bearer ya29.test")
             self.assertEqual(msg["data"]["title"], "ubuntu-cx33")
+            self.assertIn(msg["data"]["head"], ("тест", "ещё"))
+            self.assertEqual(msg["data"]["cat"], "alert")
             self.assertEqual(msg["data"]["silent"], "1")
             self.assertEqual(msg["android"]["priority"], "normal")
             return 200, {"name": "projects/monitor-test/messages/1"}
 
-        with mock.patch.object(push, "http", fake_http):
+        with mock.patch.object(push, "http", fake_http), \
+                mock.patch.object(push, "server_labels", return_value={"ubuntu-cx33": "local"}):
             self.assertEqual(push.send_all("<b>ubuntu-cx33</b>\nтест", True, now=NOW), 1)
             self.assertNotIn("fcm", api.find_device("Старый"))   # мёртвый токен забыт
             self.assertIn("projects/monitor-test/messages:send", calls[1][0])
@@ -212,7 +268,7 @@ class PushTest(unittest.TestCase):
         bot_ = mock.Mock(send_message=mock.AsyncMock())
         with mock.patch.object(tgcore, "PUSH", hook):
             asyncio.run(tgcore.broadcast(bot_, "<b>x</b>\ny", silent=True))
-        hook.assert_called_once_with("<b>x</b>\ny", True, "alert")
+        hook.assert_called_once_with("<b>x</b>\ny", True, "alert", key=None, markup=None)
         with mock.patch.object(tgcore, "PUSH", mock.Mock(side_effect=RuntimeError)), \
                 self.assertLogs(tgcore.log, "ERROR"):
             asyncio.run(tgcore.broadcast(bot_, "z"))   # сбой push не мешает Telegram

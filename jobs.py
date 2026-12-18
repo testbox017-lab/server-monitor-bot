@@ -79,7 +79,7 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if STATE.maint_until and not STATE.in_maintenance(time.time()):
         STATE.maint_until = 0.0  # обслуживание кончилось по времени
         STATE.save()
-        await broadcast(ctx.bot, maint_end_text(), kind="info")
+        await broadcast(ctx.bot, maint_end_text(), kind="action")
     try:
         await run_autoban(ctx.bot)
     except Exception:
@@ -103,10 +103,20 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         title = remote.label(a.server) if a.server else host()
         body = a.text.replace(f"[{title}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
         text = f"<b>{html.escape(title)}</b>\n{html.escape(body)}"
-        if a.send == "quiet":
-            await broadcast(ctx.bot, text, markup, silent=True)
-        else:
-            await broadcast(ctx.bot, text, markup)
+        await broadcast(ctx.bot, text, markup, silent=a.send == "quiet", kind=push_kind(a), key=a.key)
+
+
+def push_kind(a) -> str:
+    """Вид уведомления в приложении (push.CATS) для алерта из checks.step: восстановление, бэкапы, безопасность;
+    остальное push определит по значку текста."""
+    k = checks.local_key(a.key or "")
+    if a.kind == "recovered":
+        return "ok"
+    if k.startswith("bak"):
+        return "backup"
+    if k.startswith(("brute", "ssh", "access", "port", "login")):
+        return "security"
+    return "alert"
 
 
 def ban_log(ip: str, kind: str, ok: bool, out: str) -> None:
@@ -180,7 +190,8 @@ async def run_autoban(bot) -> None:
     if STATE.muted(now) or checks.in_quiet_hours(CFG, now):
         return  # не критично: видно в журнале, в «Заблокированных IP» и в недельном отчёте
     btns = [[b] for b in (act_btn(_('✅ Разблокировать {ip}', ip=ip), f"act:unban:{ip}") for ip, __ in banned[:5]) if b]
-    await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(text)}", InlineKeyboardMarkup(btns) if btns else None)
+    await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(text)}", InlineKeyboardMarkup(btns) if btns else None,
+                    kind="security")
 
 
 async def backup_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -192,7 +203,7 @@ async def backup_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Не удалось сделать копию бота")
         await broadcast(ctx.bot, _('<b>{escape}</b>\n'
                                    '❌ Не удалось сделать копию бота: {escape2}',
-                                   escape=html.escape(host()), escape2=html.escape(str(e))))
+                                   escape=html.escape(host()), escape2=html.escape(str(e))), kind="backup")
         return
     if CFG.get("backup_send_daily"):
         try:
@@ -201,7 +212,7 @@ async def backup_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
             log.exception("Не удалось отправить копии")
             errors = [str(e)]
         if errors:
-            await broadcast(ctx.bot, _('❌ Не все копии удалось отправить:\n') + html.escape("\n".join(errors)))
+            await broadcast(ctx.bot, _('❌ Не все копии удалось отправить:\n') + html.escape("\n".join(errors)), kind="backup")
 
 
 async def run_verify() -> str:
@@ -219,12 +230,12 @@ async def verify_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Ошибка проверки копий")
         await broadcast(ctx.bot, _('<b>{escape}</b>\n'
                                    '❌ Не удалось проверить копии: {escape2}',
-                                   escape=html.escape(host()), escape2=html.escape(str(e))))
+                                   escape=html.escape(host()), escape2=html.escape(str(e))), kind="backup")
         return
     v = STATE.verify_last
     log.info("Проверка копий: %s", "есть ошибки" if backups.verify_failed(v["results"]) else "ok")
     if backups.verify_failed(v["results"]) or v.get("err"):
-        await broadcast(ctx.bot, f"<b>{html.escape(host())}</b>\n{text}")
+        await broadcast(ctx.bot, f"<b>{html.escape(host())}</b>\n{text}", kind="backup")
 
 
 def weekly_extra() -> list[str]:
@@ -285,7 +296,7 @@ async def status_feed_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     now = time.time()
     silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
     for text in msgs:
-        await broadcast(ctx.bot, text, silent=silent, kind="info")
+        await broadcast(ctx.bot, text, silent=silent, kind="feed")
 
 
 async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -300,7 +311,7 @@ async def images_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         now = time.time()
         silent = STATE.muted(now) or STATE.in_maintenance(now) or checks.in_quiet_hours(CFG, now)
         markup = images.update_kb(fresh) if CFG.get("actions_enabled", True) else None
-        await broadcast(ctx.bot, images.new_text(fresh), markup, silent=silent, kind="info")
+        await broadcast(ctx.bot, images.new_text(fresh), markup, silent=silent, kind="update")
 
 
 async def stock_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -406,7 +417,7 @@ async def statusfiles_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await asyncio.to_thread(INC.event, "statusfiles", text, now)
             except Exception:
                 log.exception("Журнал инцидентов: файлы статуса")
-        await broadcast(ctx.bot, f"<b>{html.escape(host())}</b>\n{text}", silent=silent)
+        await broadcast(ctx.bot, f"<b>{html.escape(host())}</b>\n{text}", silent=silent, kind="backup")
 
 
 def silence_collect() -> list[tuple[str, str, str, float, float | None]]:
@@ -478,12 +489,12 @@ async def error_digest_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     errdigest.reset(STATE, now)
     await asyncio.to_thread(STATE.save)
     if text:
-        await broadcast(ctx.bot, text, silent=checks.in_quiet_hours(CFG, now), kind="info")
+        await broadcast(ctx.bot, text, silent=checks.in_quiet_hours(CFG, now), kind="report")
 
 
 async def summary_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     text = await asyncio.to_thread(checks.summary_text, CFG, STATE, None, HIST)
-    await broadcast(ctx.bot, text, status_kb(), kind="info")
+    await broadcast(ctx.bot, text, status_kb(), kind="report")
 
 
 def reschedule(app: Application) -> None:

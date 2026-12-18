@@ -33,7 +33,21 @@ class ServersWidget : AppWidgetProvider() {
     companion object {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        /** Обновить все виджеты (после push и при открытии приложения). */
+        /** После push виджет обновляется не чаще раза в 5 минут: серия уведомлений (ночные алерты, итоги
+         *  действий) не будит связь ради виджета каждый раз. Тревога (не восстановление) — сразу. */
+        const val PUSH_GAP_MS = 5 * 60 * 1000L
+
+        fun shouldRefresh(cat: Cat, last: Long, now: Long): Boolean =
+            (cat.alarm && cat != Cat.OK) || now - last >= PUSH_GAP_MS || now < last
+
+        fun afterPush(ctx: Context, cat: Cat, now: Long = System.currentTimeMillis()) {
+            val prefs = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
+            if (!shouldRefresh(cat, prefs.getLong("push_refresh", 0), now)) return
+            prefs.edit().putLong("push_refresh", now).apply()
+            refresh(ctx)
+        }
+
+        /** Обновить все виджеты (при открытии приложения, после push — через afterPush). */
         fun refresh(ctx: Context) {
             val manager = AppWidgetManager.getInstance(ctx)
             val ids = manager.getAppWidgetIds(ComponentName(ctx, ServersWidget::class.java))

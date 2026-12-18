@@ -15,4 +15,14 @@ class WidgetTest {
         assertEquals("⚫ contabo: нет связи",
             ServersWidget.line(ServerItem(id = "c", title = "contabo", noLink = true)))
     }
+
+    @Test
+    fun pushRefreshThrottled() {
+        val gap = ServersWidget.PUSH_GAP_MS
+        assertEquals(true, ServersWidget.shouldRefresh(Cat.ALERT, 1000, 1001))      // тревога — сразу
+        assertEquals(false, ServersWidget.shouldRefresh(Cat.REPORT, 1000, 1000 + gap - 1))
+        assertEquals(false, ServersWidget.shouldRefresh(Cat.OK, 1000, 2000))
+        assertEquals(true, ServersWidget.shouldRefresh(Cat.REPORT, 1000, 1000 + gap))
+        assertEquals(true, ServersWidget.shouldRefresh(Cat.NEWS, 5000, 10))           // часы перевели назад
+    }
 }

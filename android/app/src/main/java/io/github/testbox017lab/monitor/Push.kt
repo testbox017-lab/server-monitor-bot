@@ -217,7 +217,7 @@ class PushService : FirebaseMessagingService() {
         if (Store(this).load() == null) return   // вышли из приложения — уведомлений нет
         val note = Note.fromData(message.data) ?: return
         Push.show(this, note, message.data["silent"] == "1")
-        ServersWidget.refresh(this)
+        ServersWidget.afterPush(this, note.category)
     }
 
     override fun onNewToken(token: String) {

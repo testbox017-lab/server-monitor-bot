@@ -21,6 +21,7 @@
   GET /api/v1/incidents?n=30            журнал инцидентов
   GET /api/v1/report?period=d           отчёт (d, w, m, pm) — список HTML-сообщений
   GET /api/v1/servers/ID/actions        что можно сделать на сервере (контейнеры, службы)
+  GET /api/v1/hosting?what=billing|stock|news[&refresh=1]  «💰 Оплата», «📦 Тарифы», «📣 Хостинги»: HTML и ссылки
 Действия — только с токеном «с действиями» (/app full Имя), всегда в два шага, как кнопки бота:
   POST /api/v1/actions/prepare?server=ID&kind=ctr|svc|ban|unban|reboot|clean|img&arg=…  → token и текст подтверждения
   POST /api/v1/actions/confirm?token=…[&step=2]   выполнить (перезагрузка — второе подтверждение с step=2)
@@ -371,6 +372,26 @@ def incidents_data(n: int) -> dict:
                            "start": s, "end": e} for k, t, s, e in rows]}
 
 
+HOSTING = ("billing", "stock", "news")
+
+
+async def hosting_data(what: str, refresh: bool = False) -> dict:
+    """Те же тексты, что «💰 Оплата», «📦 Тарифы» (со ссылками на заказ) и «📣 Хостинги» в Telegram."""
+    links: list[tuple[str, str]] = []
+    if what == "billing":
+        from report_menu import billing_text
+        text = await billing_text(force=refresh)
+    elif what == "stock":
+        import stock
+        from stock_menu import stock_view
+        text = stock_view()
+        links = stock.available_links(CFG, STATE.stock)[:5]
+    else:
+        from report_menu import news_text
+        text = await news_text(force=refresh)
+    return {"what": what, "html": text, "links": [{"text": t, "url": u} for t, u in links]}
+
+
 def report_data(kind: str) -> dict:
     from report_menu import report_live
     return {"period": kind, "html": report.build(CFG, STATE, INC, HIST, REP, kind, None, None, S.dir, report_live)}
@@ -496,7 +517,7 @@ async def _run(token: str, p, device: str) -> None:
     who = _('📱 Из приложения «{name}»', name=html.escape(device))
     desc = html.escape(actions.describe(p))
     if APP is not None:
-        await broadcast(APP.bot, f"{who}\n⏳ {desc}…", silent=True, kind="info")
+        await broadcast(APP.bot, f"{who}\n⏳ {desc}…", silent=True, kind="action")
     try:
         ok, out = await asyncio.to_thread(ACT.execute, p)
     except Exception as e:  # noqa: BLE001
@@ -510,7 +531,7 @@ async def _run(token: str, p, device: str) -> None:
     text = f"{'✅' if ok else '❌'} {desc}\n<pre>{html.escape(out)}</pre>"
     JOBS[token] = dict(JOBS.get(token) or {}, state="done", ok=ok, html=text, ts=time.time())
     if APP is not None:
-        await broadcast(APP.bot, f"{who}\n{text}", kind="info")
+        await broadcast(APP.bot, f"{who}\n{text}", kind="action")
 
 
 # ---------- HTTP ----------
@@ -642,6 +663,11 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 if job is None or job.get("device") != dev["name"]:
                     return _err(404, "no such job")
                 return _json(200, {k: v for k, v in job.items() if k != "device"})
+        if path == ["hosting"]:
+            what = query.get("what", "")
+            if what not in HOSTING:
+                return _err(400, "what: " + ", ".join(HOSTING))
+            return _json(200, await hosting_data(what, query.get("refresh") == "1"))
         if path == ["report"]:
             kind = query.get("period", "d")
             if kind not in REPORT_KINDS:

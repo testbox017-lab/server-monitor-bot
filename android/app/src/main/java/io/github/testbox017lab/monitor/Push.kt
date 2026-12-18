@@ -4,11 +4,14 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,11 +54,10 @@ import kotlin.coroutines.resumeWithException
 /** Push через Firebase: настройки проекта приходят с сервера (GET /api/v1/push), поэтому google-services.json
  *  в приложение не встроен. Сохраняются здесь, чтобы Firebase поднимался при запуске процесса от push-а. */
 object Push {
-    const val CH_LOUD = "alerts"
-    const val CH_QUIET = "quiet"
     private const val PREFS = "push"
-    const val EXTRA_TITLE = "push_title"
-    const val EXTRA_BODY = "push_body"
+    const val EXTRA_NOTE = "push_note"
+    private const val GROUP_ALARMS = "alarms"
+    private const val GROUP_INFO = "info"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -67,12 +69,29 @@ object Push {
     fun wanted(ctx: Context) = prefs(ctx).getBoolean("wanted", true)
     fun setWanted(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("wanted", on).apply() }
 
+    /** Канал на каждый вид (Cat): звук, вибрацию и важность можно настроить в Android отдельно для тревог,
+     *  бэкапов, отчётов… Каналы в двух группах: тревоги и сводки. Старые каналы «Алерты»/«Без звука» убираются. */
     fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_LOUD, "Алерты", NotificationManager.IMPORTANCE_HIGH)
-            .apply { description = "Сообщения бота со звуком" })
-        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Без звука", NotificationManager.IMPORTANCE_LOW)
-            .apply { description = "Тихие часы, отчёты и другие сообщения без звука" })
+        nm.createNotificationChannelGroup(NotificationChannelGroup(GROUP_ALARMS, "Тревоги"))
+        nm.createNotificationChannelGroup(NotificationChannelGroup(GROUP_INFO, "Сводки и новости"))
+        Cat.entries.forEach { c ->
+            val importance = when (c) {
+                Cat.ALERT, Cat.SECURITY, Cat.BACKUP -> NotificationManager.IMPORTANCE_HIGH
+                Cat.REPORT, Cat.ACTION -> NotificationManager.IMPORTANCE_LOW
+                else -> NotificationManager.IMPORTANCE_DEFAULT
+            }
+            nm.createNotificationChannel(NotificationChannel(c.channel, "${c.icon} ${c.label}", importance).apply {
+                group = if (c.alarm) GROUP_ALARMS else GROUP_INFO
+            })
+        }
+        listOf("alerts", "quiet").forEach { nm.deleteNotificationChannel(it) }
+    }
+
+    /** Системные настройки уведомлений приложения: звук и важность по видам. */
+    fun openSettings(ctx: Context) {
+        ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Поднять Firebase с настройками сервера. Другие настройки (другой проект) — пересоздать. */
@@ -121,28 +140,64 @@ object Push {
         return "Push-уведомления выключены."
     }
 
-    @SuppressLint("MissingPermission")  // разрешение проверено в permitted()
-    fun show(ctx: Context, title: String, body: String, silent: Boolean) {
-        if (!permitted(ctx)) return
-        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
-        // Нажатие открывает само сообщение (не вкладку «Алерты»: push приходит на любое сообщение бота —
-        // отчёт, итог действия, «снова работает»). Свой requestCode — у каждого уведомления свой текст.
-        val open = PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java)
-            .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_BODY, body)
+    /** Нажатие открывает нужный экран приложения (Note.open), а текст уведомления — карточкой сверху. */
+    private fun openIntent(ctx: Context, n: Note, code: Int): PendingIntent =
+        PendingIntent.getActivity(ctx, code, Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_NOTE, JSON.encodeToString(Note.serializer(), n))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(ctx, if (silent) CH_QUIET else CH_LOUD)
+
+    @SuppressLint("MissingPermission")  // разрешение проверено в permitted()
+    fun show(ctx: Context, n: Note, silent: Boolean) {
+        Notes.add(ctx, n)
+        if (!permitted(ctx)) return
+        val cat = n.category
+        val id = (n.ts % Int.MAX_VALUE).toInt()
+        // У алерта с ключом — одно уведомление на проблему: «⏰ всё ещё», «✅ Восстановлено» заменяют прежнее.
+        val tag = n.key.ifEmpty { null }?.let { "k:$it" }
+        val nid = if (tag != null) 1 else id
+        val b = NotificationCompat.Builder(ctx, cat.channel)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(title)
-            .setContentText(body.lineSequence().firstOrNull() ?: "")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentTitle(n.head)
+            .setContentText(n.text.lineSequence().firstOrNull() ?: "")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(n.text.ifEmpty { n.head }))
+            .setSubText(listOf("${cat.icon} ${cat.label}", n.server).filter { it.isNotEmpty() }.joinToString(" · "))
+            .setWhen(n.ts).setShowWhen(true)
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(open)
+            .setSilent(silent)
+            .setContentIntent(openIntent(ctx, n, id))
+            .setGroup("cat:${cat.id}")
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
-            .build()
+        // Кнопки-ссылки бота (🛒 Заказать …) — прямо в уведомлении
+        n.links.forEachIndexed { i, l ->
+            val pi = PendingIntent.getActivity(ctx, id + 1 + i, Intent(Intent.ACTION_VIEW, Uri.parse(l.url)),
+                PendingIntent.FLAG_IMMUTABLE)
+            b.addAction(0, l.text, pi)
+        }
+        // Сводка группы: уведомления одного вида собираются под одной строкой
+        val recent = Notes.recent(ctx, cat)
+        val summary = NotificationCompat.Builder(ctx, cat.channel)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle("${cat.icon} ${cat.label}")
+            .setStyle(NotificationCompat.InboxStyle().also { st ->
+                recent.forEach { r -> st.addLine(listOf(r.server, r.head).filter { it.isNotEmpty() }.joinToString(": ")) }
+            })
+            .setGroup("cat:${cat.id}").setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setSilent(true)
+            .setContentIntent(openIntent(ctx, Note(ts = n.ts, cat = cat.id, head = cat.label, open = "notes"), cat.ordinal))
+            .setAutoCancel(true)
         try {
-            NotificationManagerCompat.from(ctx).notify(id, n)
+            val nm = NotificationManagerCompat.from(ctx)
+            nm.notify(tag, nid, b.build())
+            nm.notify("sum:${cat.id}", 0, summary.build())
         } catch (e: SecurityException) { }
+    }
+
+    /** «Выйти»: убрать все уведомления бота из шторки. */
+    fun cancelAll(ctx: Context) {
+        NotificationManagerCompat.from(ctx).cancelAll()
     }
 }
 
@@ -159,9 +214,9 @@ class PushService : FirebaseMessagingService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onMessageReceived(message: RemoteMessage) {
-        val d = message.data
-        val title = d["title"] ?: return
-        Push.show(this, title, d["body"] ?: "", d["silent"] == "1")
+        if (Store(this).load() == null) return   // вышли из приложения — уведомлений нет
+        val note = Note.fromData(message.data) ?: return
+        Push.show(this, note, message.data["silent"] == "1")
         ServersWidget.refresh(this)
     }
 
@@ -230,7 +285,10 @@ fun PushSection(api: Api) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("🔔 Push-уведомления")
         Text(status, style = MaterialTheme.typography.bodySmall)
-        if (on) OutlinedButton(onClick = { act { Push.disable(ctx, api) } }, enabled = !busy) { Text("Выключить") }
+        if (on) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { act { Push.disable(ctx, api) } }, enabled = !busy) { Text("Выключить") }
+            OutlinedButton(onClick = { Push.openSettings(ctx) }) { Text("🔊 Звук по видам") }
+        }
         else Button(onClick = {
             if (Push.permitted(ctx)) act { Push.enable(ctx, api) } else ask.launch(Manifest.permission.POST_NOTIFICATIONS)
         }, enabled = !busy) { Text("Включить") }

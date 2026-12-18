@@ -68,12 +68,12 @@ import kotlinx.coroutines.launch
 /** Вкладка, которую надо открыть (нажатие на push-уведомление). */
 var requestedTab by mutableStateOf<Tab?>(null)
 
-/** Сообщение бота из нажатого push-уведомления: заголовок и текст. */
-var pushMessage by mutableStateOf<Pair<String, String>?>(null)
+/** Нажатое push-уведомление: открыть его экран и показать текст карточкой сверху. */
+var pushNote by mutableStateOf<Note?>(null)
 
 private fun takePush(intent: Intent?) {
-    val title = intent?.getStringExtra(Push.EXTRA_TITLE) ?: return
-    pushMessage = title to (intent.getStringExtra(Push.EXTRA_BODY) ?: "")
+    val raw = intent?.getStringExtra(Push.EXTRA_NOTE) ?: return
+    pushNote = try { JSON.decodeFromString(Note.serializer(), raw) } catch (e: Exception) { null }
 }
 
 class MainActivity : FragmentActivity() {  // FragmentActivity — для окна отпечатка (Lock.kt)
@@ -129,6 +129,11 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
         MainScreen(Api(c), c) { store.clear(); conn = null }
     }
 }
+
+/** Разделы вкладки «Ещё», куда ведут уведомления. */
+val MORE_SUBS = mapOf("notes" to "🔔 Уведомления", "billing" to "💰 Оплата", "stock" to "📦 Тарифы",
+    "news" to "📣 Хостинги")
+val SERVER_VIEWS = setOf("card", "procs", "logs", "updates", "banned", "speed")
 
 // ---------- подключение ----------
 
@@ -204,57 +209,232 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(Tab.SERVERS) }
     var open by remember { mutableStateOf<ServerItem?>(null) }
+    var serverView by remember { mutableStateOf("card") }
+    var sub by remember { mutableStateOf<String?>(null) }
+    var banner by remember { mutableStateOf<Note?>(null) }
+    var exit by remember { mutableStateOf(false) }
     PushAuto(api)
+
+    /** Перейти туда, куда ведёт уведомление (из шторки или из истории). */
+    fun go(n: Note) {
+        open = null; sub = null
+        when {
+            n.open == "alerts" -> tab = Tab.ALERTS
+            n.open == "report" -> tab = Tab.REPORT
+            n.open in MORE_SUBS -> { tab = Tab.MORE; sub = n.open }
+            n.open in SERVER_VIEWS && n.srv.isNotEmpty() -> {
+                tab = Tab.SERVERS
+                serverView = n.open
+                open = ServerItem(id = n.srv, title = n.server.ifEmpty { n.srv })
+            }
+            n.open.isNotEmpty() -> tab = Tab.SERVERS
+        }
+        banner = if (n.open == "notes") null else n
+    }
+
+    fun logout() {
+        scope.launch {
+            // сервер перестаёт слать push на этот телефон; нет связи — всё равно выходим
+            try { kotlinx.coroutines.withTimeout(5000) { api.pushRegister("") } } catch (e: Exception) { }
+            Notes.clear(ctx)
+            Push.cancelAll(ctx)
+            onLogout()
+        }
+    }
+
     LaunchedEffect(requestedTab) {
-        requestedTab?.let { tab = it; open = null; requestedTab = null }
+        requestedTab?.let { tab = it; open = null; sub = null; requestedTab = null }
+    }
+    LaunchedEffect(pushNote) {
+        pushNote?.let { go(it); pushNote = null }
     }
     BackHandler(enabled = open != null) { open = null }
-    BackHandler(enabled = open == null && tab != Tab.SERVERS) { tab = Tab.SERVERS }
-    pushMessage?.let { (title, body) ->
-        AlertDialog(
-            onDismissRequest = { pushMessage = null },
-            title = { Text(title) },
-            text = {
-                SelectionContainer {
-                    Text(body.ifEmpty { title }, Modifier.verticalScroll(rememberScrollState()))
-                }
-            },
-            confirmButton = { TextButton(onClick = { pushMessage = null }) { Text("Закрыть") } },
-            dismissButton = {
-                TextButton(onClick = { pushMessage = null; tab = Tab.ALERTS; open = null }) { Text("🚨 Алерты") }
-            },
-        )
-    }
+    BackHandler(enabled = open == null && sub != null) { sub = null }
+    BackHandler(enabled = open == null && sub == null && tab != Tab.SERVERS) { tab = Tab.SERVERS }
+    if (exit) ExitDialog(onClose = { exit = false }, onLogout = { exit = false; logout() })
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(open?.title ?: tab.label) },
-                navigationIcon = { if (open != null) TextButton(onClick = { open = null }) { Text("←") } },
+                title = { Text(open?.title ?: sub?.let { MORE_SUBS[it] } ?: tab.label) },
+                navigationIcon = {
+                    if (open != null) TextButton(onClick = { open = null }) { Text("←") }
+                    else if (sub != null) TextButton(onClick = { sub = null }) { Text("←") }
+                },
+                actions = { TextButton(onClick = { exit = true }) { Text("🚪 Выход") } },
             )
         },
         bottomBar = {
             if (open == null) NavigationBar {
                 Tab.entries.forEach { t ->
-                    NavigationBarItem(selected = tab == t, onClick = { tab = t },
+                    NavigationBarItem(selected = tab == t && sub == null, onClick = { tab = t; sub = null },
                         icon = { Text(t.icon) }, label = { Text(t.label) })
                 }
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
-            val srv = open
-            if (srv != null) {
-                ServerScreen(api, srv)
-            } else when (tab) {
-                Tab.SERVERS -> ServersScreen(api) { open = it }
-                Tab.ALERTS -> AlertsScreen(api)
-                Tab.INCIDENTS -> IncidentsScreen(api)
-                Tab.REPORT -> ReportScreen(api)
-                Tab.MORE -> MoreScreen(api, conn, onLogout)
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            banner?.let { NoteBanner(it) { banner = null } }
+            Box(Modifier.weight(1f)) {
+                val srv = open
+                val s2 = sub
+                if (srv != null) {
+                    ServerScreen(api, srv, serverView)
+                } else if (tab == Tab.MORE && s2 != null) {
+                    if (s2 == "notes") NotesScreen { go(it) } else HostingView(api, s2)
+                } else when (tab) {
+                    Tab.SERVERS -> ServersScreen(api) { serverView = "card"; open = it }
+                    Tab.ALERTS -> AlertsScreen(api)
+                    Tab.INCIDENTS -> IncidentsScreen(api)
+                    Tab.REPORT -> ReportScreen(api)
+                    Tab.MORE -> MoreScreen(api, conn, onOpen = { sub = it }, onExit = { exit = true })
+                }
             }
+        }
+    }
+}
+
+/** «🚪 Выход»: закрыть приложение или выйти совсем (адрес, токен, история и push на этом телефоне). */
+@Composable
+fun ExitDialog(onClose: () -> Unit, onLogout: () -> Unit) {
+    val ctx = LocalContext.current
+    var sure by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (sure) "Выйти из аккаунта?" else "Выход") },
+        text = {
+            Text(if (sure) "Адрес, токен и история уведомлений будут удалены с телефона, push сюда больше не придут. " +
+                    "Чтобы закрыть доступ и на сервере, отправьте боту /app revoke Имя. Вернуться — снова по QR-коду из /app add."
+            else "Закрыть приложение — push-уведомления продолжат приходить.\n\n" +
+                    "Выйти из аккаунта — отключить этот телефон от бота.")
+        },
+        confirmButton = {
+            if (sure) TextButton(onClick = onLogout) { Text("Выйти") }
+            else TextButton(onClick = { onClose(); (ctx as? android.app.Activity)?.finishAndRemoveTask() }) {
+                Text("Закрыть приложение")
+            }
+        },
+        dismissButton = {
+            if (sure) TextButton(onClick = onClose) { Text("Отмена") }
+            else TextButton(onClick = { sure = true }) { Text("Выйти из аккаунта") }
+        },
+    )
+}
+
+/** Текст нажатого уведомления над экраном, куда оно привело; кнопки-ссылки бота (🛒 Заказать …). */
+@Composable
+fun NoteBanner(n: Note, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var full by remember(n) { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clickable { full = !full },
+        colors = CardDefaults.cardColors(containerColor = if (n.category.alarm && n.category != Cat.OK)
+            MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(listOf("${n.category.icon} ${n.category.label}", n.server, fmtTime(n.ts / 1000.0))
+                    .filter { it.isNotEmpty() }.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text("✕") }
+            }
+            Text(n.head, fontWeight = FontWeight.Bold)
+            if (n.text.isNotEmpty()) SelectionContainer {
+                Text(n.text, maxLines = if (full) Int.MAX_VALUE else 4,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            n.links.forEach { l ->
+                OutlinedButton(onClick = { openUrl(ctx, l.url) }, modifier = Modifier.fillMaxWidth()) { Text(l.text) }
+            }
+        }
+    }
+}
+
+fun openUrl(ctx: android.content.Context, url: String) {
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) { }
+}
+
+/** «🔔 Уведомления»: всё, что пришло на телефон, с фильтром по видам и серверам. Нажатие — туда же, куда push. */
+@Composable
+fun NotesScreen(onOpen: (Note) -> Unit) {
+    val ctx = LocalContext.current
+    var version by remember { mutableStateOf(0) }
+    val all = remember(version) { Notes.all(ctx) }
+    var cat by remember { mutableStateOf<Cat?>(null) }
+    var server by remember { mutableStateOf<String?>(null) }
+    val shown = all.filter { (cat == null || it.category == cat) && (server == null || it.server == server) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = cat == null, onClick = { cat = null }, label = { Text("Все ${all.size}") })
+                Cat.entries.forEach { c ->
+                    val n = all.count { it.category == c }
+                    if (n > 0) FilterChip(selected = cat == c, onClick = { cat = if (cat == c) null else c },
+                        label = { Text("${c.icon} ${c.label} $n") })
+                }
+            }
+        }
+        val servers = all.map { it.server }.filter { it.isNotEmpty() }.distinct()
+        if (servers.size > 1) item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = server == null, onClick = { server = null }, label = { Text("Все серверы") })
+                servers.forEach { sv ->
+                    FilterChip(selected = server == sv, onClick = { server = if (server == sv) null else sv },
+                        label = { Text("🖥 $sv") })
+                }
+            }
+        }
+        if (shown.isEmpty()) item {
+            Text(if (all.isEmpty()) "Пока ничего не пришло. Здесь будут push-уведомления бота, по видам." else "Таких уведомлений нет.")
+        }
+        shown.groupBy { DAY.format(java.util.Date(it.ts)) }.forEach { (day, notes) ->
+            item { Text(day, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
+            notes.forEach { n ->
+                item {
+                    Card(Modifier.fillMaxWidth().clickable { onOpen(n) }) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(listOf(n.category.icon, TIME.format(java.util.Date(n.ts)), n.server)
+                                .filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                            Text(n.head, fontWeight = FontWeight.Bold)
+                            if (n.text.isNotEmpty()) Text(n.text, maxLines = 3,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+        if (all.isNotEmpty()) item {
+            TextButton(onClick = { Notes.clear(ctx); version++ }) { Text("🗑 Очистить историю") }
+        }
+    }
+}
+
+private val DAY = java.text.SimpleDateFormat("d MMMM, EEEE", java.util.Locale("ru"))
+private val TIME = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+
+/** «💰 Оплата», «📦 Тарифы» (с кнопками заказа), «📣 Хостинги» — тот же текст, что в Telegram. */
+@Composable
+fun HostingView(api: Api, what: String) {
+    val ctx = LocalContext.current
+    var refresh by remember(what) { mutableStateOf(false) }
+    var reload by remember(what) { mutableStateOf(0) }
+    Loader(what to reload, { val r = refresh; refresh = false; api.hosting(what, r) }) { h ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            h.links.forEach { l ->
+                Button(onClick = { openUrl(ctx, l.url) }, modifier = Modifier.fillMaxWidth()) { Text(l.text) }
+            }
+            SelectionContainer { Text(tgHtml(h.html)) }
+            if (what != "stock") OutlinedButton(onClick = { refresh = true; reload++ }, modifier = Modifier.fillMaxWidth()) {
+                Text("🔄 Обновить с сайта")
+            }
+            if (what == "stock") Text("Список наблюдения меняется в Telegram: «📦 Тарифы».",
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -324,8 +504,8 @@ fun ServerRow(s: ServerItem, onClick: () -> Unit) {
 }
 
 @Composable
-fun ServerScreen(api: Api, s: ServerItem) {
-    var view by remember(s.id) { mutableStateOf("card") }
+fun ServerScreen(api: Api, s: ServerItem, initial: String = "card") {
+    var view by remember(s.id, initial) { mutableStateOf(initial) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -519,10 +699,13 @@ fun ReportScreen(api: Api) {
 }
 
 @Composable
-fun MoreScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
+fun MoreScreen(api: Api, conn: Connection, onOpen: (String) -> Unit, onExit: () -> Unit) {
     Loader(Unit, { api.ping() }) { p ->
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MORE_SUBS.forEach { (k, name) ->
+                OutlinedButton(onClick = { onOpen(k) }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+            }
+            Spacer(Modifier.height(4.dp))
             Text("Сервер: ${p.server}")
             Text("Устройство: ${p.device}")
             Text("Адрес: ${conn.url}")
@@ -531,16 +714,7 @@ fun MoreScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
             LockSection()
             UpdateSection()
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = { confirm = true }) { Text("Отключить телефон") }
+            Button(onClick = onExit, modifier = Modifier.fillMaxWidth()) { Text("🚪 Выход") }
         }
-    }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Отключить?") },
-            text = { Text("Адрес и токен будут удалены с телефона. Чтобы закрыть доступ и на сервере, отправьте боту /app revoke Имя.") },
-            confirmButton = { TextButton(onClick = { confirm = false; onLogout() }) { Text("Отключить") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Отмена") } },
-        )
     }
 }

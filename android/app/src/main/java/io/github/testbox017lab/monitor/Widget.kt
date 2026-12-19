@@ -97,7 +97,8 @@ class ServersWidget : AppWidgetProvider() {
             val v = RemoteViews(ctx.packageName, R.layout.widget_servers)
             val (servers, error) = data
             val alerts = servers?.sumOf { it.alerts } ?: 0
-            v.setTextViewText(R.id.widget_title, if (alerts > 0) "🖥 Серверы · 🚨 $alerts" else "🖥 Серверы")
+            val title = ctx.getString(R.string.widget_title)
+            v.setTextViewText(R.id.widget_title, if (alerts > 0) "$title · 🚨 $alerts" else title)
             v.setTextViewText(R.id.widget_body, error ?: servers.orEmpty().joinToString("\n") { line(it) }
                 .ifEmpty { "Серверов нет" })
             val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())

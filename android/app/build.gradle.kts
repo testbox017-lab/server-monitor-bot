@@ -5,7 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Версия приходит из тега app-vX.Y.Z (workflow передаёт -PappVersion=X.Y.Z), локально — 0.1.0
+// Версия приходит из тега app-vX.Y.Z (у сборки funnel — funnel-vX.Y.Z, своя нумерация; workflow передаёт
+// -PappVersion=X.Y.Z для каждой сборки отдельно), локально — 0.1.0
 val appVersion = (findProperty("appVersion") as String?) ?: "0.1.0"
 val parts = appVersion.split(".").map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
 val appVersionCode = parts[0] * 10000 + parts[1] * 100 + parts[2]
@@ -23,6 +24,22 @@ android {
         targetSdk = 36
         versionCode = maxOf(appVersionCode, 1)
         versionName = appVersion
+    }
+
+    // Две сборки одного кода, ставятся рядом (разные пакеты, имена и иконки):
+    //  tailnet — «Монитор»: адрес API в сети Tailscale (Tailscale на телефоне нужен);
+    //  funnel  — «Монитор · Funnel»: публичный HTTPS-адрес Tailscale Funnel (api.funnel_url бота), без Tailscale на телефоне.
+    flavorDimensions += "net"
+    productFlavors {
+        create("tailnet") {
+            dimension = "net"
+            buildConfigField("boolean", "FUNNEL", "false")
+        }
+        create("funnel") {
+            dimension = "net"
+            applicationIdSuffix = ".funnel"
+            buildConfigField("boolean", "FUNNEL", "true")
+        }
     }
 
     signingConfigs {
@@ -78,6 +95,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.4.1")   // «🖼 QR из фото» — та же версия, что тянет zxing-embedded
     implementation("androidx.biometric:biometric:1.1.0")   // отпечаток перед действиями (Lock.kt)
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     // Push: без плагина google-services — настройки Firebase приходят с сервера бота

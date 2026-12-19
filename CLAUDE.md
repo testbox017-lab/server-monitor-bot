@@ -107,7 +107,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `errdigest.py` | Сводка ошибок ботов за сутки: строки с ошибками из `checks._scan_logs` и `remote._log_alerts` (и ночью, и при /mute), шаблоны `template`, `STATE.err_digest`, задача `error_digest` (09:00) |
 | `watchdog.py` | Сторож systemd: `WATCHDOG=1` в `NOTIFY_SOCKET` (задача `watchdog` раз в 30 с), пока `monitor_job` заканчивается вовремя |
 | `cleanup.py` | «🧹 Очистка» (`cl:СЕРВЕР:…`, `/clean`): разбор `clean-scan`, выбор категорий (`SEL`), подтверждение, итог; экраны — в `remote_menu.py` (`send_clean`, `handle_clean`) |
-| `api.py` | API для приложения на телефоне (только чтение, JSON по HTTP на адресе Tailscale из `api:` в config.yaml; HTTP разбирается вручную на asyncio): токены устройств (`/app add|revoke`, QR-код, в `settings.json` → `api_devices` только SHA-256), бан IP после 10 неверных токенов, сообщение о новом IP устройства |
+| `api.py` | API для приложения на телефоне (только чтение, JSON по HTTP на адресе Tailscale из `api:` в config.yaml, через Tailscale Funnel — если задан `funnel_url`; HTTP разбирается вручную на asyncio): токены устройств (`/app add|revoke`, QR-код, в `settings.json` → `api_devices` только SHA-256), бан IP после 10 неверных токенов, сообщение о новом IP устройства |
 | `push.py` | Push в приложение через FCM HTTP v1: секция `push:` (ключ сервисного аккаунта, `google-services.json`), JWT для OAuth2 (`cryptography`), копия каждого `broadcast` (хук `tgcore.PUSH`), токены устройств в `api_devices[].fcm` |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30; кнопка «⬆️ Обновить» (`iu:СЕРВЕР:КОНТЕЙНЕР`), текст подтверждения и итога `image-update` |
@@ -124,7 +124,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/pull-copies` | Забрать копии с другого сервера (rsync по ключу с `rrsync -ro`, шаблон имён, проверка .tar.gz/.gz/.db, `--keep`, `--max-age`); на Hetzner для weather-bot с OVH; ставится вручную в `/usr/local/bin` |
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
-| `android/` | Приложение (Kotlin, Compose): вкладки, push (`Push.kt`), виды уведомлений и история (`Notes.kt`) |
+| `android/` | Приложение (Kotlin, Compose): вкладки, push (`Push.kt`), виды уведомлений и история (`Notes.kt`); две сборки — `tailnet` («Монитор») и `funnel` («Монитор · Funnel», `src/funnel/res`) |
 | `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
@@ -135,7 +135,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 580 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 593 теста, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -555,6 +555,20 @@ python -m unittest discover tests      # сейчас 580 тестов, ~2 ми�
   «💤 На час» в уведомлении тревоги (`Snooze.kt`: `alertOp snooze`, не вышло — неточный `AlarmManager.set(RTC)` через час,
   если не пришло «✅»). Виджет — системные цвета (`values-night`), нажатие на «🔄 обновлено ЧЧ:ММ» обновляет сразу.
   CI: `lintDebug` только `NewApi`. Помощник и агент не менялись.
+- 2026-12-19 — «Монитор · Funnel»: отдельная сборка приложения без Tailscale на телефоне (product flavor `funnel`,
+  `applicationIdSuffix ".funnel"`, имя и фиолетовая иконка в `android/app/src/funnel/res`, там же `network_security_config`
+  только https; основная сборка — flavor `tailnet`, задачи Gradle теперь `…Tailnet…`/`…Funnel…`, `BuildConfig.FUNNEL`).
+  Бот: `api.funnel_url` в config.yaml (без него запросы с заголовком `Tailscale-Funnel-Request` — 403), настоящий IP из
+  `X-Forwarded-For` (`funnel_ip`, ключ `funnel:IP`) для `FAILS`/`BANNED` и лимита `FUNNEL_RATE` (120/мин, `RATE`).
+  Токен из QR одноразовый: у записи `qr_until` (10 мин) и `qr_msg`; через Funnel такой токен годится только для
+  `POST /api/v1/link` (обмен на постоянный, запись переносится под новый хеш, сообщение с QR удаляется сразу), через
+  Tailscale — как раньше. В QR `url` (tailnet) и `f` (Funnel), под QR — та же ссылка `<code>` (кнопка «📋 Вставить ссылку»
+  и «🖼 QR из фото» в приложении). `GET /push?pkg=` — клиент Firebase своей сборки (`push.PACKAGES`). О новом IP через
+  Funnel бот не пишет (только о первом). Выпуски Funnel: prerelease `funnel-vX.Y.Z` (своя нумерация) и постоянный
+  prerelease `funnel-latest` (`funnel-version.txt`, `monitor-funnel.apk`); основной выпуск — с явным `--latest`.
+  **На сервере — вручную по фразе:** `tailscale funnel --bg --https=443|8443 --set-path=/api/v1 http://<api.listen>:8787/api/v1`
+  (сначала `tailscale serve status`/`funnel status`), `funnel_url` в config.yaml; для push — второе приложение в Firebase
+  и новый `google-services.json`. Помощник и агент не менялись.
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

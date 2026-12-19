@@ -6,26 +6,39 @@ import java.net.URLDecoder
 /** Адрес API бота и токен устройства. */
 data class Connection(val url: String, val token: String)
 
-/** QR-код из бота: monitorbot://connect?url=…&token=… (api.connect_uri в боте). null — не наш код. */
-fun parseConnectUri(text: String): Connection? {
-    val uri = try { URI(text.trim()) } catch (e: Exception) { return null }
-    if (uri.scheme != "monitorbot" || uri.host != "connect") return null
-    val q = (uri.rawQuery ?: return null).split("&").mapNotNull {
-        val i = it.indexOf('=')
-        if (i <= 0) null else it.substring(0, i) to URLDecoder.decode(it.substring(i + 1), "UTF-8")
-    }.toMap()
-    val url = normalizeUrl(q["url"] ?: return null) ?: return null
+/** QR-код из бота: monitorbot://connect?url=…&token=…[&f=…] (api.connect_uri в боте). url — адрес в сети Tailscale,
+ *  f — адрес Tailscale Funnel: сборка funnel берёт его, основная — url. null — не наш код (или в нём нет адреса Funnel). */
+fun parseConnectUri(text: String, funnel: Boolean = BuildConfig.FUNNEL): Connection? {
+    val q = connectQuery(text) ?: return null
+    val url = normalizeUrl(q[if (funnel) "f" else "url"] ?: return null, httpsOnly = funnel) ?: return null
     val token = q["token"]?.takeIf { TOKEN_RE.matches(it) } ?: return null
     return Connection(url, token)
 }
 
+/** Наш QR-код, но без адреса Funnel: в config.yaml бота нет api.funnel_url. */
+fun lacksFunnel(text: String): Boolean = connectQuery(text)?.let { "f" !in it } ?: false
+
+private fun connectQuery(text: String): Map<String, String>? {
+    val uri = try { URI(text.trim()) } catch (e: Exception) { return null }
+    if (uri.scheme != "monitorbot" || uri.host != "connect") return null
+    return (uri.rawQuery ?: return null).split("&").mapNotNull {
+        val i = it.indexOf('=')
+        if (i <= 0) null else it.substring(0, i) to URLDecoder.decode(it.substring(i + 1), "UTF-8")
+    }.toMap()
+}
+
+private val LINK_RE = Regex("monitorbot://connect\\?[^\\s<>\"]+")
+
+/** Ссылка monitorbot://connect… в скопированном тексте (могли скопировать всё сообщение бота). */
+fun findConnectLink(text: String): String? = LINK_RE.find(text)?.value?.replace("&amp;", "&")
+
 private val TOKEN_RE = Regex("^[A-Za-z0-9_\\-]{10,200}$")
 
-/** http(s)://хост[:порт] без завершающего «/»; null — не адрес. */
-fun normalizeUrl(raw: String): String? {
+/** http(s)://хост[:порт] без завершающего «/»; null — не адрес. httpsOnly — только https (сборка Funnel). */
+fun normalizeUrl(raw: String, httpsOnly: Boolean = false): String? {
     val s = raw.trim().trimEnd('/')
     val uri = try { URI(s) } catch (e: Exception) { return null }
-    if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrEmpty()) return null
+    if (uri.scheme !in (if (httpsOnly) listOf("https") else listOf("http", "https")) || uri.host.isNullOrEmpty()) return null
     return s
 }
 

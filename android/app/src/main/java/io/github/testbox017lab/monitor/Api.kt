@@ -96,12 +96,22 @@ data class Job(val state: String = "", val ok: Boolean? = null, val html: String
 @Serializable
 private data class ErrorResp(val error: String = "")
 
-/** Выпуск приложения на GitHub: тег app-vX.Y.Z и постоянный адрес APK (…/releases/download/ТЕГ/monitor-X.Y.Z.apk). */
-data class GhRelease(val tag: String, val apkReady: Boolean) {
-    val version: String get() = tag.removePrefix("app-v")
-    val apkUrl: String get() = "https://github.com/$GITHUB_REPO/releases/download/$tag/monitor-$version.apk"
+@Serializable
+data class LinkResp(val token: String = "", val device: String = "")
+
+/** Выпуск приложения на GitHub: тег app-vX.Y.Z и постоянный адрес APK (…/releases/download/ТЕГ/monitor-X.Y.Z.apk).
+ *  У сборки Funnel своя нумерация: тег funnel-vX.Y.Z, APK monitor-funnel-X.Y.Z.apk. */
+data class GhRelease(val tag: String, val apkReady: Boolean, val funnel: Boolean = BuildConfig.FUNNEL) {
+    val version: String get() = tag.removePrefix(tagPrefix(funnel))
+    val apkUrl: String get() =
+        "https://github.com/$GITHUB_REPO/releases/download/$tag/monitor${if (funnel) "-funnel" else ""}-$version.apk"
     val shaUrl: String get() = "$apkUrl.sha256"
 }
+
+fun tagPrefix(funnel: Boolean = BuildConfig.FUNNEL) = if (funnel) "funnel-v" else "app-v"
+
+/** Постоянный выпуск-указатель сборки Funnel: файл с номером последней версии (его обновляет android.yml). */
+val FUNNEL_VERSION_URL: String get() = "https://github.com/$GITHUB_REPO/releases/download/funnel-latest/funnel-version.txt"
 
 /** Ошибка, понятная человеку. */
 class ApiError(message: String, val code: Int = 0) : Exception(message)
@@ -129,7 +139,9 @@ class Api(private val conn: Connection) {
                 body
             }
         } catch (e: IOException) {
-            throw ApiError("Нет связи с сервером (${e.message ?: e.javaClass.simpleName}). Включён ли Tailscale на телефоне?")
+            throw ApiError("Нет связи с сервером (${e.message ?: e.javaClass.simpleName}). " +
+                if (BuildConfig.FUNNEL) "Есть ли интернет на телефоне и включён ли Funnel на сервере?"
+                else "Включён ли Tailscale на телефоне?")
         }
     }
 
@@ -143,6 +155,8 @@ class Api(private val conn: Connection) {
     }
 
     suspend fun ping(): Ping = get("/ping")
+    /** Обменять токен из QR-кода на постоянный (сообщение с QR бот сразу удаляет). */
+    suspend fun link(): LinkResp = get("/link", post = true)
     suspend fun servers(): ServersResp = get("/servers")
     suspend fun card(id: String): Card = get("/servers/${enc(id)}")
     suspend fun chart(id: String, period: String): ByteArray = bytes("/servers/${enc(id)}/chart?period=$period")
@@ -163,12 +177,15 @@ class Api(private val conn: Connection) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     private fun explain(code: Int, msg: String): String = when (code) {
-        401 -> "Сервер не принял токен: подключите телефон заново (/app add в боте)."
-        403 -> if (msg.contains("read-only")) "Этот токен только для просмотра. Для действий подключите телефон командой /app full Имя."
+        401 -> if (msg.contains("QR")) "QR-код устарел: через интернет он действует 10 минут. Пришлите боту /app add ещё раз."
+               else "Сервер не принял токен: подключите телефон заново (/app add в боте)."
+        403 -> if (msg.contains("funnel")) "Funnel на сервере выключен: в config.yaml бота нет api.funnel_url."
+               else if (msg.contains("read-only")) "Этот токен только для просмотра. Для действий подключите телефон командой /app full Имя."
                else if (msg.contains("disabled")) "Действия выключены в config.yaml бота (actions_enabled)."
                else "Запрещено: $msg"
         400, 409, 410, 502 -> msg.ifEmpty { "Ошибка $code" }
-        429 -> "Слишком много неверных попыток с этого адреса, подождите 10 минут."
+        429 -> if (msg.contains("requests")) "Слишком много запросов, подождите минуту."
+               else "Слишком много неверных попыток с этого адреса, подождите 10 минут."
         404 -> if (msg == "no history yet") "Истории для графика пока нет." else "Не найдено ($msg)."
         else -> "Ошибка сервера $code${if (msg.isNotEmpty()) ": $msg" else ""}"
     }
@@ -182,14 +199,25 @@ private val HTTP_NOREDIR = HTTP.newBuilder().followRedirects(false).followSslRed
 fun tagFromLocation(location: String?): String? =
     location?.substringAfter("/releases/tag/", "")?.substringBefore('?')?.takeIf { it.startsWith("app-v") }
 
+/** Номер версии из funnel-version.txt: «0.1.3\n» → «0.1.3»; null — не номер. */
+fun parseVersionFile(text: String?): String? = text?.trim()?.takeIf { Regex("\\d+\\.\\d+\\.\\d+").matches(it) }
+
 /** Последний выпуск приложения. Не через api.github.com: там без входа 60 запросов в час на IP, а у мобильного
  *  оператора IP общий («HTTP 403»). HEAD github.com/…/releases/latest → Location с тегом; HEAD адреса APK:
  *  302 — файл есть, 404 — ещё собирается. null — нет связи или выпусков. */
 suspend fun latestRelease(): GhRelease? = withContext(Dispatchers.IO) {
     try {
-        val tag = HTTP_NOREDIR.newCall(Request.Builder().head()
-            .url("https://github.com/$GITHUB_REPO/releases/latest").build()).execute()
-            .use { tagFromLocation(it.header("Location")) } ?: return@withContext null
+        val tag = if (BuildConfig.FUNNEL) {
+            // «Latest» на GitHub — выпуск основного приложения; у Funnel номер лежит в выпуске funnel-latest
+            // (обычный GET с переадресациями: для GET хранилище GitHub отвечает 200)
+            HTTP.newCall(Request.Builder().url(FUNNEL_VERSION_URL).build()).execute().use { r ->
+                if (r.isSuccessful) parseVersionFile(r.body?.string())?.let { "funnel-v$it" } else null
+            }
+        } else {
+            HTTP_NOREDIR.newCall(Request.Builder().head()
+                .url("https://github.com/$GITHUB_REPO/releases/latest").build()).execute()
+                .use { tagFromLocation(it.header("Location")) }
+        } ?: return@withContext null
         val probe = GhRelease(tag, false)
         val ready = HTTP_NOREDIR.newCall(Request.Builder().head().url(probe.apkUrl).build()).execute()
             .use { it.code in 300..399 }
@@ -255,7 +283,8 @@ data class PushOptions(
 data class PushInfo(val enabled: Boolean = false, val options: PushOptions = PushOptions(), val registered: Boolean = false,
                     val mode: String = "all")
 
-suspend fun Api.pushInfo(): PushInfo = get("/push")
+/** pkg — пакет сборки: у основной и у Funnel свои клиенты Firebase в google-services.json на сервере. */
+suspend fun Api.pushInfo(): PushInfo = get("/push?pkg=" + BuildConfig.APPLICATION_ID)
 /** «Выйти»: сервер отзывает токен этого устройства (и забывает его FCM-токен). */
 suspend fun Api.logout() {
     bytes("/logout", post = true)

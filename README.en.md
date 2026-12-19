@@ -274,6 +274,30 @@ Before running an action the app asks for a fingerprint (or the phone PIN); turn
 10 wrong tokens from one IP within 10 minutes block that IP for 10 minutes. When a device shows up from a new address,
 the bot reports it in Telegram.
 
+**App without Tailscale on the phone — “Monitor · Funnel”.** A separate build of the same app (package
+`io.github.testbox017lab.monitor.funnel`, purple icon) installs next to the main one and reaches the bot through
+[Tailscale Funnel](https://tailscale.com/kb/1223/funnel), a public HTTPS address `https://server.tailnet.ts.net`.
+Only the `/api/v1` path is exposed, and the phone does not need Tailscale.
+1. On the server first check what is already published: `tailscale serve status`, `tailscale funnel status` (leave
+   others alone). Then `tailscale funnel --bg --https=443 --set-path=/api/v1 http://100.101.102.103:8787/api/v1`
+   (address and port from `api:`); if 443 with `/api/v1` is taken by another bot, use `--https=8443` and the address
+   with the port. The first run prints a link to allow Funnel in the Tailscale admin console; approve it and repeat
+   the command. Turn off: `tailscale funnel --https=443 off`.
+2. Add `funnel_url: https://server.tailnet.ts.net` (with `:8443` if so) to the `api:` section of `config.yaml` and
+   restart the bot. Without `funnel_url`, requests through Funnel get 403 — this is the off switch.
+3. In Telegram, `/app add Name`: the QR code now works for both builds (it carries both addresses). With both apps on
+   one phone, give the second one another name: `/app add` with the same name replaces the device.
+
+Protection: tailscaled marks internet requests with `Tailscale-Funnel-Request` (strips a forged one) and puts the real
+IP into `X-Forwarded-For`; limits use it: at most 120 requests a minute per IP and 10 wrong tokens in 10 minutes. Over
+Funnel the QR token only works for exchanging it for a permanent one (`POST /api/v1/link`) and only for 10 minutes;
+the app exchanges it at once and the bot deletes the QR message right away. Over Tailscale the QR token works as
+before (older app versions). New device IPs over Funnel are not reported (mobile IPs change often), only the first
+connection; the last address shows in `/app` with 🌐.
+Push for Funnel: add a second Android app `io.github.testbox017lab.monitor.funnel` to the same Firebase project,
+download the new `google-services.json` (it lists both apps) and replace the file on the server; the service account
+key stays the same.
+
 **Push notifications** (`push.py`): everything the bot sends to Telegram also reaches the app through Firebase Cloud
 Messaging (messages that are silent in Telegram go to a quiet notification channel). One-time setup:
 1. In the [Firebase console](https://console.firebase.google.com) create a project (no Google Analytics needed), add an

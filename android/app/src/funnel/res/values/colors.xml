@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Фон иконки сборки Funnel — фиолетовый (у основной — синий), чтобы иконки различались -->
+<resources>
+    <color name="ic_background">#5B2A86</color>
+</resources>

@@ -473,6 +473,14 @@ UK = {
         "Ім'я пристрою: літери, цифри, пробіл, . _ - (до 32 знаків). Приклад: /app add Телефон",
     '📱 Отсканируйте QR-код в приложении. Или введите вручную:\nадрес <code>{url}</code>\nтокен <tg-spoiler><code>{token}</code></tg-spoiler>\nСообщение удалится через 5 мин.':
         '📱 Відскануйте QR-код у застосунку. Або введіть вручну:\nадреса <code>{url}</code>\nтокен <tg-spoiler><code>{token}</code></tg-spoiler>\nПовідомлення видалиться через 5 хв.',
+    '🌐 Funnel: <code>{url}</code>':
+        '🌐 Funnel: <code>{url}</code>',
+    'С этого телефона: нажмите на ссылку (скопируется), в приложении — «📋 Вставить ссылку»:':
+        'З цього телефона: натисніть на посилання (скопіюється), у застосунку — «📋 Вставить ссылку»:',
+    'Адрес Funnel (из интернета, без Tailscale): <code>{url}</code>':
+        'Адреса Funnel (з інтернету, без Tailscale): <code>{url}</code>',
+    'Второе приложение на том же телефоне («Монитор · Funnel») подключайте под другим именем: /app add с тем же именем заменяет устройство.':
+        'Другий застосунок на тому ж телефоні («Монитор · Funnel») підключайте під іншим ім’ям: /app add з тим самим ім’ям замінює пристрій.',
     '🗑 Доступ устройства «{name}» отозван.':
         '🗑 Доступ пристрою «{name}» відкликано.',
     'Устройства «{name}» нет.':
@@ -994,6 +1002,14 @@ EN = {
         'Device name: letters, digits, space, . _ - (up to 32 characters). Example: /app add Phone',
     '📱 Отсканируйте QR-код в приложении. Или введите вручную:\nадрес <code>{url}</code>\nтокен <tg-spoiler><code>{token}</code></tg-spoiler>\nСообщение удалится через 5 мин.':
         '📱 Scan the QR code in the app. Or enter manually:\naddress <code>{url}</code>\ntoken <tg-spoiler><code>{token}</code></tg-spoiler>\nThis message will be deleted in 5 min.',
+    '🌐 Funnel: <code>{url}</code>':
+        '🌐 Funnel: <code>{url}</code>',
+    'С этого телефона: нажмите на ссылку (скопируется), в приложении — «📋 Вставить ссылку»:':
+        'From this phone: tap the link (it gets copied), then tap the 📋 button in the app:',
+    'Адрес Funnel (из интернета, без Tailscale): <code>{url}</code>':
+        'Funnel address (from the internet, no Tailscale): <code>{url}</code>',
+    'Второе приложение на том же телефоне («Монитор · Funnel») подключайте под другим именем: /app add с тем же именем заменяет устройство.':
+        'Connect the second app on the same phone (Monitor · Funnel) under a different name: /app add with the same name replaces the device.',
     '🗑 Доступ устройства «{name}» отозван.':
         '🗑 Access for device “{name}” revoked.',
     'Устройства «{name}» нет.':

@@ -1,10 +1,15 @@
 name: android
 
-# Приложение для телефона (папка android/). На PR и push в main — тесты и debug-APK в артефактах.
+# Приложение для телефона (папка android/), две сборки одного кода: tailnet («Монитор», через Tailscale) и
+# funnel («Монитор · Funnel», через Tailscale Funnel, пакет ….funnel — ставится рядом с основным).
+# На PR и push в main — тесты и debug-APK обеих сборок в артефактах.
 # Выпуск (release-APK, подписанный ключом из секретов, в GitHub Releases):
 #  - сам после мержа в main, если менялась папка android/: следующий номер (последний тег app-vX.Y.Z, Z+1),
 #    тег и выпуск создаются здесь же (тег от GITHUB_TOKEN другие workflow не запускает — поэтому всё в одном job);
-#  - вручную — тегом app-vX.Y.Z (или выпуском на странице Releases с таким тегом).
+#  - вручную — тегом app-vX.Y.Z (или выпуском на странице Releases с таким тегом), только основная сборка.
+# Funnel выпускается вместе с основной (автовыпуск), своя нумерация: prerelease funnel-vX.Y.Z (не «Latest» — по
+# «Latest» проверяет обновления основное приложение) и постоянный prerelease funnel-latest: funnel-version.txt
+# (номер для «Проверить обновления») и monitor-funnel.apk по неизменной ссылке.
 on:
   push:
     branches: [main]
@@ -31,13 +36,14 @@ jobs:
       - name: Тесты, lint (API новее minSdk), debug-APK и проверка релизной сборки (R8, без подписи)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: |
-          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
-          ls -l app/build/outputs/apk/*/*.apk
+          ./gradlew --no-daemon testTailnetDebugUnitTest testFunnelDebugUnitTest lintTailnetDebug lintFunnelDebug \
+            assembleDebug assembleRelease
+          ls -l app/build/outputs/apk/*/*/*.apk
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           name: monitor-debug-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/*/debug/*.apk
           retention-days: 14
 
   release:
@@ -82,6 +88,12 @@ jobs:
           echo "Выпуск $VERSION (прежний $LAST)"
           echo "tag=app-v$VERSION" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          # Funnel — своя нумерация от последнего funnel-vX.Y.Z (первый выпуск — 0.1.0)
+          FLAST=$(git tag -l 'funnel-v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          FLAST=${FLAST#funnel-v}
+          if [ -z "$FLAST" ]; then FVERSION=0.1.0; else IFS=. read -r MA MI PA <<< "$FLAST"; FVERSION="$MA.$MI.$((PA + 1))"; fi
+          echo "Funnel $FVERSION (прежний ${FLAST:-нет})"
+          echo "funnel=$FVERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         if: steps.ver.outputs.skip != 'true'
         with:
@@ -106,11 +118,18 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ steps.ver.outputs.version }}
+          FVERSION: ${{ steps.ver.outputs.funnel }}
         run: |
-          ./gradlew --no-daemon testReleaseUnitTest assembleRelease -PappVersion="$VERSION"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/monitor-$VERSION.apk"
+          # У сборок своя нумерация — две команды с разными -PappVersion
+          ./gradlew --no-daemon testTailnetReleaseUnitTest assembleTailnetRelease -PappVersion="$VERSION"
+          cp app/build/outputs/apk/tailnet/release/app-tailnet-release.apk "$RUNNER_TEMP/monitor-$VERSION.apk"
           # Контрольная сумма: приложение сверяет с ней скачанный APK («🔄 Проверить обновления»)
           (cd "$RUNNER_TEMP" && sha256sum "monitor-$VERSION.apk" > "monitor-$VERSION.apk.sha256")
+          if [ -n "$FVERSION" ]; then
+            ./gradlew --no-daemon testFunnelReleaseUnitTest assembleFunnelRelease -PappVersion="$FVERSION"
+            cp app/build/outputs/apk/funnel/release/app-funnel-release.apk "$RUNNER_TEMP/monitor-funnel-$FVERSION.apk"
+            (cd "$RUNNER_TEMP" && sha256sum "monitor-funnel-$FVERSION.apk" > "monitor-funnel-$FVERSION.apk.sha256")
+          fi
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Выпуск на GitHub
         if: steps.ver.outputs.skip != 'true'
@@ -123,7 +142,28 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk.sha256" --clobber
             gh release upload "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk" --clobber
+            gh release edit "$TAG" --latest
           else
+            # --latest явно: выпуски Funnel рядом не должны становиться «Latest»
             gh release create "$TAG" "$RUNNER_TEMP/monitor-$VERSION.apk.sha256" "$RUNNER_TEMP/monitor-$VERSION.apk" --target "$GITHUB_SHA" \
-              --title "Приложение $VERSION" --notes "APK для установки вручную. Обновление ставится поверх прежней версии."
+              --latest --title "Приложение $VERSION" --notes "APK для установки вручную. Обновление ставится поверх прежней версии."
           fi
+      - name: Выпуск Funnel на GitHub
+        if: steps.ver.outputs.skip != 'true' && steps.ver.outputs.funnel != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FVERSION: ${{ steps.ver.outputs.funnel }}
+        run: |
+          cd "$RUNNER_TEMP"
+          APK="monitor-funnel-$FVERSION.apk"
+          # Сначала выпуск с APK и .sha256, потом указатель funnel-latest — иначе номер появится раньше файла
+          gh release create "funnel-v$FVERSION" "$APK.sha256" "$APK" --target "$GITHUB_SHA" --prerelease \
+            --title "Монитор · Funnel $FVERSION" \
+            --notes "Сборка для Tailscale Funnel (без Tailscale на телефоне). Ставится рядом с основным приложением «Монитор»."
+          echo "$FVERSION" > funnel-version.txt
+          cp "$APK" monitor-funnel.apk
+          if ! gh release view funnel-latest >/dev/null 2>&1; then
+            gh release create funnel-latest --target "$GITHUB_SHA" --prerelease --title "Монитор · Funnel — последняя версия" \
+              --notes "Постоянная ссылка на последнюю сборку Funnel: monitor-funnel.apk. funnel-version.txt — её номер."
+          fi
+          gh release upload funnel-latest monitor-funnel.apk funnel-version.txt --clobber

@@ -249,6 +249,108 @@ class ApiTest(unittest.TestCase):
         self.assertIsNone(api.find_device("Планшет"))
 
 
+FUNNEL = {"listen": "100.64.0.1", "funnel_url": "https://srv.tail1234.ts.net:8443/"}
+
+
+def fcall(target, token=None, xff="203.0.113.5", method="GET", now=NOW):
+    """Запрос через Tailscale Funnel: tailscaled подключается сам (адрес сервера) и ставит заголовки."""
+    headers = {"tailscale-funnel-request": "?1", "x-forwarded-for": xff}
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+    with mock.patch.object(api, "broadcast", mock.AsyncMock()):
+        return asyncio.run(api.route(method, target, headers, "100.64.0.1", now=now))
+
+
+class ApiFunnelTest(unittest.TestCase):
+    # conf() подменяется, а не CFG: запись в settings.json (S.set) пересобирает CFG из config.yaml
+    def setUp(self):
+        i18n.set_lang("ru")
+        S.unset("api_devices")
+        api.FAILS.clear()
+        api.BANNED.clear()
+        api.SEEN.clear()
+        api.RATE.clear()
+        api.STATE.qr_pending = []
+        self.qr = api.add_device("Телефон", now=NOW)
+
+    def tearDown(self):
+        S.unset("api_devices")
+
+    def test_disabled_without_funnel_url(self):
+        with mock.patch.object(api, "conf", return_value={"listen": "100.64.0.1"}):
+            self.assertEqual(fcall("/api/v1/ping", self.qr)[0], 403)
+            self.assertEqual(api.funnel_url(), "")
+        with mock.patch.object(api, "conf", return_value=dict(FUNNEL, funnel_url="http://plain")):
+            self.assertEqual(api.funnel_url(), "")  # только https
+        # Через Tailscale токен из QR работает как раньше (старые версии приложения)
+        self.assertEqual(call("/api/v1/ping", self.qr)[0], 200)
+
+    def test_qr_token_only_for_link(self):
+        app = mock.MagicMock()
+        app.bot.delete_message = mock.AsyncMock()
+        api.set_qr_msg("Телефон", 42, 7)
+        api.STATE.qr_pending = [[42, 7, NOW + 300]]
+        with mock.patch.object(api, "conf", return_value=FUNNEL), mock.patch.object(api, "APP", app):
+            self.assertEqual(api.funnel_url(), "https://srv.tail1234.ts.net:8443")
+            self.assertEqual(fcall("/api/v1/servers", self.qr)[0], 401)
+            self.assertEqual(fcall("/api/v1/link", self.qr)[0], 405)  # только POST
+            status, _ct, body = fcall("/api/v1/link", self.qr, method="POST")
+            self.assertEqual(status, 200)
+            new = json.loads(body)["token"]
+            self.assertNotEqual(new, self.qr)
+            app.bot.delete_message.assert_awaited_once_with(42, 7)  # QR-код удалён сразу
+            self.assertEqual(api.STATE.qr_pending, [])
+            dev = api.find_device("Телефон")
+            self.assertNotIn("qr_until", dev)
+            self.assertNotIn("qr_msg", dev)
+            self.assertEqual(dev["scope"], "read")
+            self.assertEqual(fcall("/api/v1/ping", new)[0], 200)
+            self.assertEqual(fcall("/api/v1/ping", self.qr)[0], 401)  # старый больше не годится нигде
+            self.assertEqual(call("/api/v1/ping", self.qr)[0], 401)
+            # Повторный /link с постоянным токеном возвращает его же
+            self.assertEqual(json.loads(fcall("/api/v1/link", new, method="POST")[2])["token"], new)
+
+    def test_qr_link_expires(self):
+        with mock.patch.object(api, "conf", return_value=FUNNEL):
+            late = NOW + api.QR_LINK_TTL + 1
+            self.assertEqual(fcall("/api/v1/link", self.qr, method="POST", now=late)[0], 401)
+        # через Tailscale обмен работает и позже
+        status, _ct, body = call("/api/v1/link", self.qr, method="POST")
+        self.assertEqual(status, 200)
+
+    def test_real_ip_for_limits(self):
+        with mock.patch.object(api, "conf", return_value=FUNNEL):
+            for _i in range(api.FAIL_LIMIT):
+                fcall("/api/v1/ping", "mb_wrong_token_123", xff="198.51.100.9")
+            self.assertEqual(fcall("/api/v1/ping", "mb_wrong_token_123", xff="198.51.100.9")[0], 429)
+            # другие люди через тот же Funnel не заблокированы
+            self.assertEqual(fcall("/api/v1/link", self.qr, xff="203.0.113.5", method="POST")[0], 200)
+            api.RATE.clear()
+            codes = [fcall("/api/v1/ping", "mb_x_0123456789", xff="192.0.2.1")[0] for _i in range(api.FUNNEL_RATE + 1)]
+            self.assertEqual(codes[-1], 429)
+        self.assertEqual(api.funnel_ip({"x-forwarded-for": "1.2.3.4, 5.6.7.8"}), "funnel:1.2.3.4")
+        self.assertEqual(api.funnel_ip({"x-forwarded-for": "<script>"}), "funnel:?")
+
+    def test_uri_and_caption(self):
+        uri = api.connect_uri("http://100.64.0.1:8787", "mb_a-b", "https://srv.ts.net")
+        self.assertEqual(uri, "monitorbot://connect?url=http%3A%2F%2F100.64.0.1%3A8787&token=mb_a-b"
+                              "&f=https%3A%2F%2Fsrv.ts.net")
+        upd = mock.MagicMock()
+        upd.effective_chat.type = "private"
+        upd.effective_message.reply_text = mock.AsyncMock(return_value=mock.MagicMock(chat_id=42, message_id=9))
+        upd.effective_message.reply_photo = mock.AsyncMock(return_value=mock.MagicMock(chat_id=42, message_id=9))
+        ctx = mock.MagicMock()
+        ctx.args = ["add", "Funnel"]
+        with mock.patch.object(api, "conf", return_value=FUNNEL), mock.patch.object(api, "allowed", return_value=True):
+            asyncio.run(api.cmd_app(upd, ctx))
+            self.assertIn("Funnel", api.devices_text())
+        sent = upd.effective_message.reply_photo if HAS_QR else upd.effective_message.reply_text
+        caption = sent.await_args.kwargs.get("caption") or sent.await_args.args[0]
+        self.assertIn("&amp;f=https%3A%2F%2Fsrv.tail1234.ts.net%3A8443", caption)
+        self.assertLessEqual(len(caption), 1024)
+        self.assertEqual(api.find_device("Funnel")["qr_msg"], [42, 9])
+
+
 class ApiActionsTest(unittest.TestCase):
     def setUp(self):
         i18n.set_lang("ru")

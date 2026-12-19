@@ -111,16 +111,38 @@ enum class Tab(val icon: String, val label: String) {
 @Composable
 fun App(store: Store, link: String?, linkUsed: () -> Unit) {
     var conn by remember { mutableStateOf(store.load()) }
+    var linkError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val fromLink = link?.let { parseConnectUri(it) }
+    LaunchedEffect(link) {
+        if (link != null && fromLink == null && BuildConfig.FUNNEL && lacksFunnel(link)) {
+            linkError = NO_FUNNEL
+            linkUsed()
+        }
+    }
     if (fromLink != null && fromLink != conn) {
         // Новый QR-код из бота: спросим, прежде чем заменить подключение
         AlertDialog(
             onDismissRequest = linkUsed,
             title = { Text("Подключиться?") },
             text = { Text("Сервер ${fromLink.url}") },
-            confirmButton = { TextButton(onClick = { store.save(fromLink); conn = fromLink; linkUsed() }) { Text("Да") } },
+            confirmButton = { TextButton(onClick = {
+                linkUsed()
+                scope.launch {
+                    try {
+                        val c = connect(fromLink)
+                        store.save(c); conn = c
+                    } catch (e: ApiError) {
+                        linkError = e.message
+                    }
+                }
+            }) { Text("Да") } },
             dismissButton = { TextButton(onClick = linkUsed) { Text("Отмена") } },
         )
+    }
+    linkError?.let {
+        AlertDialog(onDismissRequest = { linkError = null }, title = { Text("Не подключилось") }, text = { Text(it) },
+            confirmButton = { TextButton(onClick = { linkError = null }) { Text("OK") } })
     }
     val c = conn
     if (c == null) {
@@ -128,6 +150,23 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
     } else {
         MainScreen(Api(c), c) { store.clear(); conn = null }
     }
+}
+
+const val NO_FUNNEL = "В QR-коде нет адреса Funnel: в config.yaml бота не задан api.funnel_url (или бот не обновлён)."
+
+/** Подключение по токену из QR-кода: сразу меняем его на постоянный (POST /link; бот удаляет сообщение с QR).
+ *  Через Funnel токен из QR годится только для обмена. Старый бот без /link (404) — оставляем токен и проверяем /ping. */
+suspend fun connect(c: Connection): Connection {
+    val api = Api(c)
+    val linked = try {
+        api.link().token.takeIf { validToken(it) }?.let { Connection(c.url, it) }
+    } catch (e: ApiError) {
+        if (e.code != 404) throw e
+        null
+    }
+    if (linked != null) return linked
+    api.ping()
+    return c
 }
 
 /** Разделы вкладки «Ещё», куда ведут уведомления. */
@@ -151,8 +190,7 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
         error = null
         scope.launch {
             try {
-                Api(c).ping()
-                onDone(c)
+                onDone(connect(c))
             } catch (e: ApiError) {
                 error = e.message
             } finally {
@@ -161,10 +199,29 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
         }
     }
 
+    fun fromText(text: String?) {
+        val raw = text?.let { findConnectLink(it) ?: it.trim() }
+        val c = raw?.let { parseConnectUri(it) }
+        when {
+            c != null -> tryConnect(c)
+            raw != null && BuildConfig.FUNNEL && lacksFunnel(raw) -> error = NO_FUNNEL
+            else -> error = "Это не QR-код и не ссылка из бота (/app add)."
+        }
+    }
+
+    val ctx = LocalContext.current
     val scan = androidx.activity.compose.rememberLauncherForActivityResult(ScanContract()) { res ->
-        val text = res.contents ?: return@rememberLauncherForActivityResult
-        val c = parseConnectUri(text)
-        if (c == null) error = "Это не QR-код из бота (/app add)." else tryConnect(c)
+        res.contents?.let { fromText(it) }
+    }
+    // Снимок экрана с QR-кодом (бот прислал его на этот же телефон): системный выбор фото, без разрешений
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val text = qrFromImage(ctx, uri)
+            if (text == null) error = "На картинке не нашёлся QR-код. Обрежьте снимок до QR-кода или вставьте ссылку."
+            else fromText(text)
+        }
     }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Подключение к боту") }) }) { pad ->
@@ -172,9 +229,17 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
             Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("1. На телефоне включите Tailscale (та же сеть, что у сервера).")
-            Text("2. В Telegram отправьте боту /app add Телефон — придёт QR-код.")
-            Text("3. Отсканируйте его здесь или обычной камерой телефона.")
+            if (BuildConfig.FUNNEL) {
+                Text("Эта сборка ходит к боту через Tailscale Funnel (HTTPS из интернета): Tailscale на телефоне не нужен.")
+                Text("1. В Telegram отправьте боту /app add Имя — придёт QR-код. Если на телефоне стоит и основное " +
+                    "приложение «Монитор», дайте этому другое имя (например, /app add Телефон-Funnel).")
+            } else {
+                Text("1. На телефоне включите Tailscale (та же сеть, что у сервера).")
+                Text("2. В Telegram отправьте боту /app add Телефон — придёт QR-код.")
+            }
+            Text("${if (BuildConfig.FUNNEL) 2 else 3}. Отсканируйте его здесь или обычной камерой. Бот прислал QR на этот же " +
+                "телефон — нажмите в Telegram на ссылку под QR-кодом (она скопируется) и «📋 Вставить ссылку», " +
+                "или сохраните снимок экрана и «🖼 QR из фото».")
             Button(
                 onClick = {
                     scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -182,16 +247,35 @@ fun SetupScreen(onDone: (Connection) -> Unit) {
                 },
                 enabled = !busy, modifier = Modifier.fillMaxWidth()
             ) { Text("📷 Сканировать QR-код") }
+            OutlinedButton(
+                onClick = {
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                    if (text.isNullOrBlank()) error = "Буфер обмена пуст: нажмите в Telegram на ссылку под QR-кодом."
+                    else fromText(text)
+                },
+                enabled = !busy, modifier = Modifier.fillMaxWidth()
+            ) { Text("📋 Вставить ссылку") }
+            OutlinedButton(
+                onClick = {
+                    pick.launch(androidx.activity.result.PickVisualMediaRequest(
+                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                enabled = !busy, modifier = Modifier.fillMaxWidth()
+            ) { Text("🖼 QR из фото") }
             Text("Или вручную:", style = MaterialTheme.typography.titleSmall)
-            OutlinedTextField(url, { url = it }, label = { Text("Адрес, например http://100.64.0.1:8787") },
+            OutlinedTextField(url, { url = it },
+                label = { Text(if (BuildConfig.FUNNEL) "Адрес Funnel, например https://сервер.tailnet.ts.net"
+                               else "Адрес, например http://100.64.0.1:8787") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(token, { token = it }, label = { Text("Токен") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
             OutlinedButton(
                 onClick = {
-                    val u = normalizeUrl(url)
+                    val u = normalizeUrl(url, httpsOnly = BuildConfig.FUNNEL)
                     when {
-                        u == null -> error = "Адрес должен начинаться с http:// или https://"
+                        u == null -> error = if (BuildConfig.FUNNEL) "Адрес Funnel начинается с https://"
+                                             else "Адрес должен начинаться с http:// или https://"
                         !validToken(token) -> error = "Токен не похож на токен из бота"
                         else -> tryConnect(Connection(u, token.trim()))
                     }

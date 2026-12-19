@@ -46,7 +46,8 @@ fun UpdateSection() {
             release = r?.takeIf { versionNewer(it.version, installed) && it.apkReady }
             status = when {
                 r == null -> "Не удалось проверить обновления: нет связи с GitHub. APK можно скачать вручную: " +
-                    "github.com/$GITHUB_REPO/releases/latest (ставится поверх, настройки сохранятся)."
+                    "github.com/$GITHUB_REPO/releases/" + (if (BuildConfig.FUNNEL) "tag/funnel-latest" else "latest") +
+                    " (ставится поверх, настройки сохранятся)."
                 release != null -> "Установлена $installed, доступна ${r.version}."
                 // Выпуск только что создан, APK ещё собирается (3–5 минут) — не «последняя версия».
                 versionNewer(r.version, installed) ->
@@ -76,7 +77,7 @@ fun UpdateSection() {
         if (r != null) {
             Button(enabled = !loading, onClick = {
                 if (!ctx.packageManager.canRequestPackageInstalls()) {
-                    status = "Разрешите приложению «Монитор» установку приложений и нажмите кнопку ещё раз."
+                    status = "Разрешите приложению «${ctx.getString(R.string.app_name)}» установку приложений и нажмите кнопку ещё раз."
                     ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.packageName)))
                     return@Button
                 }

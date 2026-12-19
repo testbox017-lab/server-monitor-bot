@@ -175,6 +175,11 @@ class PushTest(unittest.TestCase):
         self.assertEqual(data["options"]["api_key"], "KEY-APP")
         self.assertFalse(data["registered"])
         self.assertEqual(self.call("/api/v1/push", "PUT")[0], 405)
+        # Сборка «Монитор · Funnel»: своего клиента в google-services.json нет — push для неё выключен
+        status, _ct, body = self.call("/api/v1/push?pkg=" + push.PACKAGE + ".funnel")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["enabled"])
+        self.assertEqual(self.call("/api/v1/push?pkg=com.evil")[0], 400)
 
     def test_send_all(self):
         if not self.has_crypto:

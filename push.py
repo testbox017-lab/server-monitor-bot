@@ -30,6 +30,8 @@ from tgcore import CFG, S, log
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 FCM_URL = "https://fcm.googleapis.com/v1/projects/{project}/messages:send"
 PACKAGE = "io.github.testbox017lab.monitor"
+# Сборки приложения: основная (Tailscale) и «Монитор · Funnel» — у каждой свой клиент в google-services.json
+PACKAGES = (PACKAGE, PACKAGE + ".funnel")
 TIMEOUT = 15
 TITLE_MAX = 120
 BODY_MAX = 1500          # FCM принимает до 4 КБ данных на сообщение
@@ -170,13 +172,14 @@ def available() -> bool:
     return True
 
 
-def options() -> dict | None:
-    """Настройки Firebase для приложения или None, если push не настроен."""
+def options(package: str = PACKAGE) -> dict | None:
+    """Настройки Firebase для сборки приложения package или None, если push не настроен (или в google-services.json
+    нет такого приложения: для «Монитор · Funnel» его добавляют в тот же проект Firebase)."""
     c = conf()
     if c is None or not available():
         return None
     try:
-        return app_options(_load(str(c["google_services"])))
+        return app_options(_load(str(c["google_services"])), package)
     except (OSError, ValueError, PushError) as e:
         log.error("Push: не прочитать google_services: %s", e)
         return None

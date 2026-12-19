@@ -27,10 +27,28 @@
 тревога — сразу) и по нажатию на строку «🔄 обновлено ЧЧ:ММ». На Xiaomi/POCO он в списке «Android-виджеты»,
 ниже виджетов Xiaomi.
 
+## «Монитор · Funnel» — без Tailscale на телефоне
+
+Вторая сборка того же кода (product flavor `funnel`): пакет `io.github.testbox017lab.monitor.funnel`, имя
+«Монитор · Funnel», фиолетовая иконка. Ставится **рядом** с основным «Монитором» и с ним не смешивается: свои
+настройки, токен, уведомления и виджет. Ходит к боту по HTTPS через Tailscale Funnel (адрес `api.funnel_url` бота,
+см. README бота), открытый HTTP ей запрещён.
+
+- Подключение: тот же `/app add Имя` — в QR-коде оба адреса, каждая сборка берёт свой. Если стоят обе, второй дайте
+  другое имя (`/app add Телефон-Funnel`): то же имя заменяет устройство. Токен из QR приложение сразу меняет на
+  постоянный (через Funnel токен из QR действует 10 минут и только для обмена), бот тут же удаляет сообщение с QR.
+- Если QR пришёл на этот же телефон: нажмите в Telegram на ссылку под QR-кодом (скопируется) → «📋 Вставить ссылку»,
+  или снимок экрана → «🖼 QR из фото». Ссылка `monitorbot://connect…` при двух сборках спросит, каким приложением открыть.
+- Push: в проекте Firebase нужно второе Android-приложение `….funnel` и новый `google-services.json` на сервере.
+- Обновления: выпуски `funnel-vX.Y.Z` (своя нумерация, prerelease) и постоянная ссылка на последний APK —
+  [funnel-latest](https://github.com/testbox017-lab/server-monitor-bot/releases/tag/funnel-latest) (`monitor-funnel.apk`).
+  «🔄 Проверить обновления» в этой сборке смотрит `funnel-latest/funnel-version.txt`.
+- Проверять при **выключенном** Tailscale на телефоне: с включённым MagicDNS адрес `.ts.net` идёт через tailnet.
+
 ## Сборка
 
 Собирает GitHub Actions (`.github/workflows/android.yml`):
-- на каждый PR с изменениями в `android/` и на push в `main` — тесты и debug-APK (артефакт `monitor-debug-apk`
+- на каждый PR с изменениями в `android/` и на push в `main` — тесты и debug-APK обеих сборок (артефакт `monitor-debug-apk`
   на странице запуска, хранится 14 дней). Debug-APK каждой сборки подписан своим ключом: следующую сборку
   можно поставить только после удаления прежней;
 - на тег `app-vX.Y.Z` — release-APK (сжат R8, в несколько раз меньше debug), подписанный вашим ключом, в GitHub Releases. Такие версии ставятся поверх
@@ -65,4 +83,5 @@ Choose a tag → ввести `app-v0.1.0` (Create new tag, ветка main) →
 
 ## Локально
 
-Android Studio → Open → папка `android/`. Или `./gradlew assembleDebug` (нужен Android SDK).
+Android Studio → Open → папка `android/` (сборку выбрать в Build Variants: tailnetDebug / funnelDebug). Или
+`./gradlew assembleDebug` — обе сборки (нужен Android SDK); APK в `app/build/outputs/apk/<сборка>/<тип>/`.

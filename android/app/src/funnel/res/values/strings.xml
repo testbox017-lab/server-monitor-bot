@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Сборка «Монитор · Funnel»: своё имя, чтобы не путать с основным приложением на том же телефоне -->
+<resources>
+    <string name="app_name">Монитор · Funnel</string>
+    <string name="widget_title">🖥 Серверы · Funnel</string>
+</resources>

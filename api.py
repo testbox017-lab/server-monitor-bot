@@ -5,6 +5,13 @@
       listen: 100.101.102.103   # адрес, на котором слушать: Tailscale-адрес сервера (tailscale ip -4)
       port: 8787
       url: http://100.101.102.103:8787   # как к нему обращается телефон (по умолчанию http://listen:port)
+      funnel_url: https://сервер.tailnet.ts.net   # публичный адрес Tailscale Funnel для приложения «Монитор · Funnel»
+
+Tailscale Funnel (приложение без Tailscale на телефоне): tailscaled принимает HTTPS из интернета и передаёт запрос
+сюда с заголовком Tailscale-Funnel-Request (подделку снаружи он стирает) и настоящим IP в X-Forwarded-For. Такие
+запросы без funnel_url в config.yaml — 403 (выключатель), лимит — FUNNEL_RATE запросов в минуту на IP, неверные токены
+считаются по настоящему IP. Токен из QR-кода через Funnel годится только для обмена на постоянный (POST /link) и
+QR_LINK_TTL секунд; через Tailscale он работает как раньше (старые версии приложения).
 
 Доступ — по токену устройства: /app add Телефон в Telegram выдаёт QR-код с адресом и токеном, в settings.json
 хранится только SHA-256 токена (api_devices). /app — список, /app revoke Телефон — отозвать.
@@ -22,6 +29,8 @@
   GET /api/v1/report?period=d           отчёт (d, w, m, pm) — список HTML-сообщений
   GET /api/v1/servers/ID/actions        что можно сделать на сервере (контейнеры, службы)
   GET /api/v1/hosting?what=billing|stock|news[&refresh=1]  «💰 Оплата», «📦 Тарифы», «📣 Хостинги»: HTML и ссылки
+  POST /api/v1/link                     обменять токен из QR-кода на постоянный: {"token", "device"}; сообщение
+                                        с QR-кодом сразу удаляется. Постоянный токен возвращается как есть.
 Действия — только с токеном «с действиями» (/app full Имя), всегда в два шага, как кнопки бота:
   POST /api/v1/logout — «Выйти» в приложении: токен этого устройства отзывается (как /app revoke)
   POST /api/v1/actions/prepare?server=ID&kind=ctr|svc|ban|unban|reboot|clean|img&arg=…  → token и текст подтверждения
@@ -31,7 +40,7 @@
 Алерты (токен «с действиями»), как кнопки бота:
   POST /api/v1/alerts/ack?key=K | snooze?key=K&sec=3600 | ackall | mute?sec=N|off|morning | maint?sec=N|off
 Push-уведомления (push.py, секция push: в config.yaml):
-  GET  /api/v1/push                   включены ли и настройки Firebase для приложения
+  GET  /api/v1/push[?pkg=ПАКЕТ]      включены ли и настройки Firebase для приложения (pkg — сборка: основная или .funnel)
   POST /api/v1/push?mode=alerts|all  какие push получать: только тревоги или все сообщения
   POST /api/v1/push?token=FCM         токен устройства для push (пустой — выключить)
 
@@ -81,6 +90,9 @@ FAIL_BAN = 600                  # на 10 мин
 RETRY_SEC = 60                  # не удалось занять адрес — повтор через минуту
 TEST_KEY = "app:test"            # пробный push (/app test): приложение показывает его всегда, даже с выключенными видами
 QR_TTL = 300                    # сообщение с QR-кодом удаляется через 5 мин
+QR_LINK_TTL = 600               # через Funnel токен из QR-кода годится для обмена (POST /link) 10 мин
+FUNNEL_RATE = 120               # запросов в минуту с одного IP через Funnel
+FUNNEL_HEADER = "tailscale-funnel-request"
 DEVICE_RE = re.compile(r"^[\w.\- ]{1,32}$")
 REPORT_KINDS = ("d", "w", "m", "pm")
 SCOPE_ACTIONS = "actions"       # токен, которому можно действия (/app full); обычный — только чтение
@@ -92,6 +104,7 @@ SERVER: asyncio.base_events.Server | None = None
 FAILS: dict[str, list[float]] = {}   # IP → время неверных попыток
 BANNED: dict[str, float] = {}        # IP → до какого времени 429
 SEEN: dict[str, str] = {}            # устройство → IP последнего запроса (в памяти)
+RATE: dict[str, list[float]] = {}    # IP → время запросов через Funnel за последнюю минуту
 APP = None                           # telegram Application — чтобы написать о новом IP устройства
 
 
@@ -113,6 +126,13 @@ def base_url(c: dict) -> str:
     return f"http://{listen}:{int(c.get('port') or DEFAULT_PORT)}"
 
 
+def funnel_url(c: dict | None = None) -> str:
+    """Публичный адрес Funnel из api.funnel_url (https://…ts.net[:порт]) или "" — Funnel выключен."""
+    c = c if c is not None else conf()
+    url = str((c or {}).get("funnel_url") or "").strip().rstrip("/")
+    return url if url.startswith("https://") else ""
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -130,10 +150,28 @@ def add_device(name: str, now: float | None = None, scope: str = "read") -> str:
     """Новое устройство (старое с тем же именем заменяется). Возвращает токен — он больше нигде не хранится.
     scope: read — только смотреть, actions — ещё и действия с подтверждением."""
     token = "mb_" + secrets.token_urlsafe(32)
+    now = now or time.time()
     rest = [d for d in devices() if d["name"].lower() != name.lower()]
+    # Токен из QR-кода: qr_until — до какого времени его можно обменять через Funnel (POST /link)
     S.set("api_devices", rest + [{"name": name, "hash": token_hash(token), "scope": scope,
-                                  "created": int(now or time.time())}])
+                                  "created": int(now), "qr_until": int(now + QR_LINK_TTL)}])
     return token
+
+
+def set_qr_msg(name: str, chat_id: int, msg_id: int) -> None:
+    """Запомнить сообщение с QR-кодом: после обмена токена (POST /link) бот сразу его удалит."""
+    S.set("api_devices", [dict(d, qr_msg=[int(chat_id), int(msg_id)]) if d["name"] == name else d for d in devices()])
+
+
+def link_device(dev: dict, now: float | None = None) -> tuple[str, list | None]:
+    """Обмен токена из QR-кода на постоянный: запись переносится под хеш нового токена, поля qr_* убираются.
+    Возвращает (новый токен, [chat_id, msg_id] сообщения с QR или None)."""
+    token = "mb_" + secrets.token_urlsafe(32)
+    msg = dev.get("qr_msg")
+    new = {k: v for k, v in dev.items() if not k.startswith("qr_")}
+    new.update(hash=token_hash(token), linked=int(now or time.time()))
+    S.set("api_devices", [new if d["name"] == dev["name"] else d for d in devices()])
+    return token, (list(msg) if isinstance(msg, list) and len(msg) == 2 else None)
 
 
 def revoke_device(name: str) -> bool:
@@ -174,6 +212,25 @@ def note_fail(ip: str, now: float) -> None:
     if len(FAILS) > 1000:  # память не растёт от перебора с разных адресов
         for k in list(FAILS)[:500]:
             FAILS.pop(k, None)
+
+
+def rate_ok(ip: str, now: float) -> bool:
+    """Не больше FUNNEL_RATE запросов в минуту с одного IP через Funnel."""
+    hits = [t for t in RATE.get(ip, []) if now - t < 60]
+    if len(hits) >= FUNNEL_RATE:
+        RATE[ip] = hits
+        return False
+    RATE[ip] = hits + [now]
+    if len(RATE) > 2000:
+        for k in list(RATE)[:1000]:
+            RATE.pop(k, None)
+    return True
+
+
+def funnel_ip(headers: dict[str, str]) -> str:
+    """Настоящий IP запроса через Funnel: tailscaled перезаписывает X-Forwarded-For."""
+    xff = headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return "funnel:" + (xff if re.fullmatch(r"[0-9A-Fa-f:.]{2,45}", xff) else "?")
 
 
 # ---------- данные ----------
@@ -550,6 +607,13 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 now: float | None = None) -> tuple[int, str, bytes]:
     """Ответ на запрос: (код, Content-Type, тело). Отдельно от сокета — для тестов."""
     now = now or time.time()
+    funnel = FUNNEL_HEADER in headers
+    if funnel:
+        if not funnel_url():
+            return _err(403, "funnel is disabled on the server")
+        ip = funnel_ip(headers)
+        if not rate_ok(ip, now):
+            return _err(429, "too many requests")
     if banned(ip, now):
         return _err(429, "too many attempts")
     if method not in ("GET", "POST"):
@@ -565,11 +629,16 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     if not dev:
         note_fail(ip, now)
         return _err(401, "bad token")
-    FAILS.pop(ip, None)
-    await _seen(dev["name"], ip)
     path = path[2:]
+    qr = "qr_until" in dev
+    if funnel and qr and (path != ["link"] or now > float(dev.get("qr_until") or 0)):
+        # Через интернет токен из QR-кода — только для обмена, и недолго: снимок чата не даёт доступа
+        note_fail(ip, now)
+        return _err(401, "QR token expired: /app add again" if path == ["link"] else "exchange the QR token first")
+    FAILS.pop(ip, None)
+    await _seen(dev["name"], ip, funnel)
     post_only = ((path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
-                 or path == ["logout"])
+                 or path in (["logout"], ["link"]))
     both = path == ["push"] or (len(path) == 3 and path[0] == "servers" and path[2] == "speed")
     if not both and (method == "POST") != post_only:
         return _err(405, "POST only for actions, alert operations and push")
@@ -577,6 +646,13 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
         if path == ["ping"]:
             return _json(200, {"ok": True, "api": API_VERSION, "server": host(), "device": dev["name"],
                                "version": updater.current().get("sha")})
+        if path == ["link"]:
+            if not qr:
+                return _json(200, {"token": token, "device": dev["name"]})
+            new, msg = link_device(dev, now)
+            if msg and APP is not None:
+                await _delete_qr(APP.bot, msg[0], msg[1])
+            return _json(200, {"token": new, "device": dev["name"]})
         if path == ["servers"]:
             return _json(200, await asyncio.to_thread(servers_data, now))
         if len(path) in (2, 3) and path[0] == "servers":
@@ -630,7 +706,10 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                         return _err(400, "bad FCM token")
                 d = find_device(dev["name"]) or {}
                 return _json(200, {"ok": True, "registered": bool(d.get("fcm")), "mode": push.mode(d)})
-            opts = await asyncio.to_thread(push.options)
+            pkg = query.get("pkg", push.PACKAGE)
+            if pkg not in push.PACKAGES:
+                return _err(400, "pkg: " + ", ".join(push.PACKAGES))
+            opts = await asyncio.to_thread(push.options, pkg)
             return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm")),
                                "mode": push.mode(dev)})
         if path == ["logout"]:
@@ -694,8 +773,9 @@ async def logout(name: str) -> dict:
     return {"ok": True}
 
 
-async def _seen(name: str, ip: str) -> None:
-    """Устройство пришло с нового IP (или впервые после запуска бота с другого) — пишем в Telegram."""
+async def _seen(name: str, ip: str, funnel: bool = False) -> None:
+    """Устройство пришло с нового IP (или впервые после запуска бота с другого) — пишем в Telegram.
+    Через Funnel IP мобильного интернета меняется часто: пишем только о первом таком подключении устройства."""
     if SEEN.get(name) == ip:
         return
     first = name not in SEEN
@@ -704,8 +784,11 @@ async def _seen(name: str, ip: str) -> None:
     if first and dev.get("ip") == ip:
         return  # тот же адрес, что и до перезапуска бота
     log.info("API: устройство %s с %s", name, ip)
+    was_funnel = str(dev.get("ip") or "").startswith("funnel:")
     if dev and dev.get("ip") != ip:
         S.set("api_devices", [dict(d, ip=ip) if d["name"] == name else d for d in devices()])
+    if funnel and was_funnel:
+        return
     if APP is not None:
         await broadcast(APP.bot, _('📱 Приложение «{name}» подключилось с {ip}', name=html.escape(name),
                                    ip=html.escape(ip)), silent=True)
@@ -802,9 +885,11 @@ async def stop(app=None) -> None:
 
 # ---------- /app в Telegram ----------
 
-def connect_uri(url: str, token: str) -> str:
-    """Что зашито в QR-код: приложение берёт отсюда адрес и токен."""
-    return f"monitorbot://connect?url={quote(url, safe='')}&token={quote(token, safe='')}"
+def connect_uri(url: str, token: str, funnel: str = "") -> str:
+    """Что зашито в QR-код: приложение берёт отсюда адрес и токен. url — адрес в сети Tailscale (под прежним ключом:
+    старые версии приложения читают и новый QR), f — адрес Funnel для приложения «Монитор · Funnel»."""
+    uri = f"monitorbot://connect?url={quote(url, safe='')}&token={quote(token, safe='')}"
+    return uri + (f"&f={quote(funnel, safe='')}" if funnel else "")
 
 
 def qr_png(text: str) -> bytes | None:
@@ -826,6 +911,8 @@ def devices_text() -> str:
                        'и перезапустите бота.'))
     else:
         lines.append(_('Адрес API: <code>{url}</code>', url=html.escape(base_url(c))))
+        if funnel_url(c):
+            lines.append(_('Адрес Funnel (из интернета, без Tailscale): <code>{url}</code>', url=html.escape(funnel_url(c))))
         lines.append(_('Push-уведомления: включены.') if push.conf() is not None else
                      _('Push-уведомления: выключены (секция push в config.yaml, см. README).'))
     devs = devices()
@@ -833,12 +920,16 @@ def devices_text() -> str:
         lines.append(_('Устройства:'))
         for d in devs:
             ip = SEEN.get(d["name"]) or d.get("ip")
+            if ip and ip.startswith("funnel:"):
+                ip = "🌐 " + ip[7:]
             lines.append(f"• {html.escape(d['name'])}" + (f" · {html.escape(ip)}" if ip else "")
                          + (" · " + _('🔓 с действиями') if can_act(d) else "")
                          + (" · " + _('🔔 push') if d.get("fcm") else ""))
     else:
         lines.append(_('Устройств пока нет.'))
     lines.append(_('/app add Имя — подключить телефон (QR-код), /app revoke Имя — отозвать доступ.'))
+    lines.append(_('Второе приложение на том же телефоне («Монитор · Funnel») подключайте под другим именем: '
+                   '/app add с тем же именем заменяет устройство.'))
     lines.append(_('/app test — пробный push на телефоны.'))
     lines.append(_('/app full Имя — подключить с правом действий (перезапуск, бан, очистка, перезагрузка; '
                    'каждое — с подтверждением в приложении, итог приходит и сюда).'))
@@ -909,15 +1000,21 @@ async def cmd_app(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await send(update, _('Имя устройства: буквы, цифры, пробел, . _ - (до 32 знаков). Пример: /app add Телефон'))
             return
         token = add_device(name, scope=SCOPE_ACTIONS if sub == "full" else "read")
-        uri = connect_uri(base_url(c), token)
+        uri = connect_uri(base_url(c), token, funnel_url(c))
         caption = _('📱 Отсканируйте QR-код в приложении. Или введите вручную:\nадрес <code>{url}</code>\n'
                     'токен <tg-spoiler><code>{token}</code></tg-spoiler>\nСообщение удалится через 5 мин.',
                     url=html.escape(base_url(c)), token=token)
+        if funnel_url(c):
+            caption += "\n" + _('🌐 Funnel: <code>{url}</code>', url=html.escape(funnel_url(c)))
+        # Подключение с этого же телефона: нажатие на ссылку копирует её, в приложении — «📋 Вставить ссылку»
+        caption += "\n" + _('С этого телефона: нажмите на ссылку (скопируется), в приложении — «📋 Вставить ссылку»:') \
+            + f"\n<code>{html.escape(uri)}</code>"
         png = qr_png(uri)
         if png:
             msg = await update.effective_message.reply_photo(png, caption=caption, parse_mode=ParseMode.HTML)
         else:
             msg = await update.effective_message.reply_text(caption, parse_mode=ParseMode.HTML)
+        set_qr_msg(name, msg.chat_id, msg.message_id)
         STATE.qr_pending.append([int(msg.chat_id), int(msg.message_id), time.time() + QR_TTL])
         STATE.save()
         if ctx.job_queue is not None:

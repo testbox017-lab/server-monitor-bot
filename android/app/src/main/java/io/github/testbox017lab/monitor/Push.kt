@@ -130,7 +130,10 @@ object Push {
     /** Включить: настройки с сервера → Firebase → токен устройства на сервер. Текст — для экрана. */
     suspend fun enable(ctx: Context, api: Api): String {
         val info = api.pushInfo()
-        if (!info.enabled) return "На сервере push не настроен (секция push в config.yaml бота)."
+        if (!info.enabled) return if (BuildConfig.FUNNEL)
+            "На сервере нет push для этой сборки: в Firebase нужно приложение ${BuildConfig.APPLICATION_ID} " +
+                "(новый google-services.json на сервер) или push не настроен вовсе."
+        else "На сервере push не настроен (секция push в config.yaml бота)."
         if (!init(ctx, info.options)) return "Сервер прислал неполные настройки Firebase."
         val token = try { fcmToken() } catch (e: Exception) {
             return "Firebase не выдал токен: ${e.message ?: e.javaClass.simpleName}. Есть ли на телефоне сервисы Google?"

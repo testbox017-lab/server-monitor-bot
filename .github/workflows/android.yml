@@ -152,6 +152,7 @@ jobs:
         if: steps.ver.outputs.skip != 'true' && steps.ver.outputs.funnel != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}   # gh вне папки репозитория (cd в RUNNER_TEMP) иначе не знает, куда выпускать
           FVERSION: ${{ steps.ver.outputs.funnel }}
         run: |
           cd "$RUNNER_TEMP"

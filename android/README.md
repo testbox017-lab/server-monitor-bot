@@ -44,6 +44,7 @@
   [funnel-latest](https://github.com/testbox017-lab/server-monitor-bot/releases/tag/funnel-latest) (`monitor-funnel.apk`).
   «🔄 Проверить обновления» в этой сборке смотрит `funnel-latest/funnel-version.txt`.
 - Проверять при **выключенном** Tailscale на телефоне: с включённым MagicDNS адрес `.ts.net` идёт через tailnet.
+- Первый выпуск Funnel — `funnel-v0.1.0`; дальше номер растёт сам с каждым изменением в `android/`.
 
 ## Сборка
 

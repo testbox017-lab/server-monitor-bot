@@ -269,6 +269,16 @@ def port_zones(text: str) -> dict[str, str]:
     return zones
 
 
+def confirm_new_ports(new: list[str], pending: list[str]) -> tuple[list[str], list[str]]:
+    """Новый порт считаем открытым, только если он есть и на второй проверке подряд.
+
+    Так не шумят сокеты, которые живут секунды (например, tailscaled на миг открывает случайные UDP-порты,
+    когда опрашивает роутер). Возвращает (подтверждённые, ждущие следующей проверки); порт, который успел
+    закрыться, просто выпадает из ожидания."""
+    was = set(pending)
+    return sorted(p for p in new if p in was), sorted(p for p in new if p not in was)
+
+
 def listening_ports() -> dict[str, str] | None:
     """Порты TCP/UDP, открытые не только на localhost, с группой: {"tcp/22": "public"}."""
     out = run(["ss", "-H", "-tuln"])
@@ -419,7 +429,8 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool,
             if not state.known_ports:
                 state.known_ports = sorted(ports)  # первый запуск: запоминаем как норму
             else:
-                new = sorted(set(ports) - set(state.known_ports))
+                new, state.pending_ports = confirm_new_ports(sorted(set(ports) - set(state.known_ports)),
+                                                             state.pending_ports)
                 for p in new:
                     text = port_alert_text(p, ports.get(p) if isinstance(ports, dict) else None)
                     if text:

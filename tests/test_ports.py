@@ -56,6 +56,11 @@ class PortZonesTest(unittest.TestCase):
         self.assertEqual(len(a), 3)
         self.assertEqual(a, shared(ROOT / "security.py"))
 
+    def test_confirm_new_ports(self):
+        self.assertEqual(security.confirm_new_ports(["udp/1", "udp/2"], []), ([], ["udp/1", "udp/2"]))
+        self.assertEqual(security.confirm_new_ports(["udp/2", "udp/3"], ["udp/1", "udp/2"]), (["udp/2"], ["udp/3"]))
+        self.assertEqual(security.confirm_new_ports([], ["udp/1"]), ([], []))
+
     def test_lines(self):
         self.assertEqual(checks.port_lines(ZONES), [
             "🚪 Порты из интернета: tcp/22, tcp/9000",
@@ -69,8 +74,10 @@ class PortZonesTest(unittest.TestCase):
         st = checks.AlertState()
         st.known_ports = list(known)
         cfg = {"ssh_alerts": False, "update_alerts": False}
-        out = security.events(cfg, st, T0, False, False, ssh_text_fn=lambda s: "", ports_fn=lambda: ports,
-                              updates_fn=lambda: [])
+        out = []
+        for t in (T0, T0 + 60):  # новый порт подтверждается второй проверкой подряд
+            out = security.events(cfg, st, t, False, False, ssh_text_fn=lambda s: "", ports_fn=lambda: ports,
+                                  updates_fn=lambda: [])
         return [a.text for a in out], st.known_ports
 
     def test_alerts_by_zone(self):
@@ -86,7 +93,9 @@ class PortZonesTest(unittest.TestCase):
             st.remote_ports["ovh"] = ["tcp/22", "tcp/8081", "tcp/40000"]
             data = {"ports": sorted(ZONES), "port_zones": zones}
             with mock.patch.dict(remote.LAST, {"ovh": {"ts": T0, "data": data, "new": True}}, clear=True):
-                out = remote.events(cfg, st, T0, False, False)
+                self.assertFalse(any("порт" in a.text for a in remote.events(cfg, st, T0, False, False)))
+            with mock.patch.dict(remote.LAST, {"ovh": {"ts": T0 + 60, "data": data, "new": True}}, clear=True):
+                out = remote.events(cfg, st, T0 + 60, False, False)  # вторая проверка подряд: порт подтверждён
             self.assertEqual(sum("порт" in a.text for a in out), want)
             self.assertEqual(st.remote_ports["ovh"], sorted(ZONES))
 

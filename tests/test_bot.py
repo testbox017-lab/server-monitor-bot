@@ -959,9 +959,21 @@ class SecurityTest(unittest.TestCase):
     def test_ports_baseline_and_new(self):
         self.assertEqual(self.ev(T0), [])
         self.ports = {"tcp/22", "tcp/8080"}
-        a = self.ev(T0 + 60)
+        self.assertEqual(self.ev(T0 + 60), [])      # первая проверка: ждём подтверждения
+        a = self.ev(T0 + 120)
         self.assertEqual([x.text for x in a], ["🚪 Новый открытый наружу порт: tcp/8080"])
+        self.assertEqual(self.ev(T0 + 180), [])
+
+    def test_ports_transient_ignored(self):
+        self.assertEqual(self.ev(T0), [])
+        self.ports = {"tcp/22", "udp/47373", "udp/57142"}   # сокеты на секунды
+        self.assertEqual(self.ev(T0 + 60), [])
+        self.ports = {"tcp/22"}
         self.assertEqual(self.ev(T0 + 120), [])
+        self.assertEqual(self.st.pending_ports, [])
+        self.assertNotIn("udp/47373", self.st.known_ports)
+        self.ports = {"tcp/22", "udp/47373"}                 # снова появился — опять ждём второй проверки
+        self.assertEqual(self.ev(T0 + 180), [])
 
     def test_updates_daily(self):
         self.updates = [pkgupdates.Pkg("openssl", "2", "1", "noble-security"),
@@ -3817,10 +3829,13 @@ class RemoteSecurityTest(unittest.TestCase):
         __, ev = self.poll(T0 + 60, ssh=bad, ports=["tcp/22", "tcp/8080"])
         texts = [e.text for e in ev]
         self.assertTrue(any("192.0.2.9 (6)" in t for t in texts), texts)
-        self.assertTrue(any("tcp/8080" in t for t in texts), texts)
-        self.assertTrue(all(e.server == "ovh" and e.key in (None, "ovh|brute:192.0.2.9") for e in ev), ev)
+        self.assertFalse(any("tcp/8080" in t for t in texts), texts)  # новый порт ждёт второй проверки
+        self.assertTrue(all(e.server == "ovh" and e.key == "ovh|brute:192.0.2.9" for e in ev), ev)
         __, ev = self.poll(T0 + 120, ssh=bad, ports=["tcp/22", "tcp/8080"])
-        self.assertEqual(ev, [])  # о подборе — не чаще раза в час, порт уже известен
+        self.assertEqual([(e.server, e.key) for e in ev], [("ovh", None)])  # о подборе — не чаще раза в час
+        self.assertIn("tcp/8080", ev[0].text)
+        __, ev = self.poll(T0 + 180, ports=["tcp/22", "tcp/8080"])
+        self.assertEqual(ev, [])  # порт уже известен
         t = remote.server_text(self.cfg["remote_servers"][0], self.cfg, T0 + 130, self.st)
         self.assertIn("за час: 12", t)
         self.assertIn("tcp/22, tcp/8080", t)

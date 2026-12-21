@@ -825,6 +825,7 @@ class AlertState:
     ssh_failed: list[list] = field(default_factory=list)       # [ts, ip, n] за 10 мин
     ssh_fail_alert_at: float = 0.0
     known_ports: list[str] = field(default_factory=list)
+    pending_ports: list[str] = field(default_factory=list)     # новые порты, ждущие второй проверки
     updates_checked: float = 0.0
     updates_alert_at: float = 0.0
     heartbeat_ok: bool | None = None
@@ -861,6 +862,7 @@ class AlertState:
     remote_ssh_failed: dict[str, list] = field(default_factory=dict)  # другой сервер → [[ts, ip, n]] за час
     remote_fail_alert_at: dict[str, float] = field(default_factory=dict)
     remote_ports: dict[str, list] = field(default_factory=dict)  # другой сервер → известные открытые порты
+    remote_pending_ports: dict[str, list] = field(default_factory=dict)  # другой сервер → порты на подтверждении
     remote_upd_alert_at: dict[str, float] = field(default_factory=dict)  # другой сервер → когда писали об обновлениях
     remote_deploy_at: dict[str, float] = field(default_factory=dict)  # другой сервер → последний вход ключом деплоя
     remote_ctr_started: dict[str, str] = field(default_factory=dict)  # «сервер|контейнер» → StartedAt

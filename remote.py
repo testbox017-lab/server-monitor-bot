@@ -570,7 +570,8 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
             if not known_p:
                 state.remote_ports[name] = sorted(ports)  # первый ответ: запоминаем как норму
             else:
-                new_p = sorted(set(ports) - set(known_p))
+                new_p, state.remote_pending_ports[name] = security.confirm_new_ports(
+                    sorted(set(ports) - set(known_p)), state.remote_pending_ports.get(name, []))
                 zones = data.get("port_zones") or {}
                 for p in new_p:
                     text = security.port_alert_text(p, zones.get(p))

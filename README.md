@@ -330,8 +330,8 @@ Push для Funnel: в тот же проект Firebase добавить вто
 тот же.
 
 **Push-уведомления** (`push.py`): всё, что бот присылает в Telegram, приходит и в приложение через Firebase Cloud
-Messaging (сообщения без звука в Telegram — в тихий канал уведомлений). Настройка один раз: При временном
-сбое Google или сети push повторяется до 5 раз за ~2 минуты.
+Messaging (сообщения без звука в Telegram — в тихий канал уведомлений). При временном
+сбое Google или сети push повторяется до 5 раз за ~2 минуты. Настройка один раз:
 1. В [консоли Firebase](https://console.firebase.google.com) создать проект (Google Analytics не нужен), добавить
    Android-приложение с именем пакета `io.github.testbox017lab.monitor` и скачать `google-services.json`
    (шаги про SDK пропустить).

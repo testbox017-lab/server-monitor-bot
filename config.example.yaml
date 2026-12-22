@@ -250,6 +250,7 @@ data_dir: null
 #   port: 8787
 #   # url: http://my-server.tail1234.ts.net:8787   # если телефону удобнее имя MagicDNS
 #   # funnel_url: https://my-server.tail1234.ts.net   # Tailscale Funnel для приложения «Монитор · Funnel» (см. README)
+#   # funnel_actions: false          # через Funnel (из интернета) только смотреть, без действий
 
 # Push-уведомления в приложение через Firebase (см. README): оба файла — из консоли Firebase, кладутся на сервер вручную.
 # push:

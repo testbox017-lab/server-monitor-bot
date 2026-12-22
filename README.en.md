@@ -294,6 +294,10 @@ Funnel the QR token only works for exchanging it for a permanent one (`POST /api
 the app exchanges it at once and the bot deletes the QR message right away. Over Tailscale the QR token works as
 before (older app versions). New device IPs over Funnel are not reported (mobile IPs change often), only the first
 connection; the last address shows in `/app` with 🌐.
+The main app, connected through Tailscale, is not let in through Funnel: its token is useless from the internet.
+`funnel_actions: false` in the `api:` section leaves Funnel view-only: no actions, acknowledging or muting alerts, speed
+test or update check (over Tailscale they work as usual). The speed test and the update check load the server, so they
+always need a token with actions (`/app full Name`).
 Push for Funnel: add a second Android app `io.github.testbox017lab.monitor.funnel` to the same Firebase project,
 download the new `google-services.json` (it lists both apps) and replace the file on the server; the service account
 key stays the same.

@@ -32,10 +32,17 @@ async def acall(target, token=None, ip="100.64.0.2", method="GET"):
     return await api.route(method, target, headers, ip, now=NOW)
 
 
+async def drained(coro):
+    """Ответ и всё, что API делает в фоне после него (сообщения в Telegram)."""
+    res = await coro
+    await asyncio.gather(*list(api.TASKS))
+    return res
+
+
 def call(target, token=None, ip="100.64.0.2", method="GET"):
     headers = {"authorization": f"Bearer {token}"} if token else {}
     with mock.patch.object(api, "broadcast", mock.AsyncMock()):
-        return asyncio.run(api.route(method, target, headers, ip, now=NOW))
+        return asyncio.run(drained(api.route(method, target, headers, ip, now=NOW)))
 
 
 class ApiTest(unittest.TestCase):
@@ -78,7 +85,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(call("/api/v1/logout", self.token)[0], 405)   # только POST
         sent = mock.AsyncMock()
         with mock.patch.object(api, "broadcast", sent), mock.patch.object(api, "APP", mock.MagicMock()):
-            st, _ctype, body = asyncio.run(acall("/api/v1/logout", self.token, method="POST"))
+            st, _ctype, body = asyncio.run(drained(acall("/api/v1/logout", self.token, method="POST")))
         self.assertEqual(st, 200)
         self.assertTrue(json.loads(body)["ok"])
         self.assertIsNone(api.find_device("Телефон"))
@@ -104,14 +111,17 @@ class ApiTest(unittest.TestCase):
     def test_bruteforce_ban(self):
         for _ in range(api.FAIL_LIMIT):
             call("/api/v1/ping", "mb_wrong", ip="100.64.0.9")
-        self.assertEqual(call("/api/v1/ping", self.token, ip="100.64.0.9")[0], 429)  # даже с верным токеном
+        self.assertEqual(call("/api/v1/ping", "mb_wrong", ip="100.64.0.9")[0], 429)
+        # верный токен проходит: старое приложение с отозванным токеном не мешает новому QR-коду
+        self.assertEqual(call("/api/v1/ping", self.token, ip="100.64.0.9")[0], 200)
+        self.assertEqual(call("/api/v1/ping", "mb_wrong", ip="100.64.0.9")[0], 429)  # блокировка не снялась
         self.assertEqual(call("/api/v1/ping", self.token, ip="100.64.0.3")[0], 200)  # другой IP — работает
 
     def test_new_ip_notifies(self):
         sent = mock.AsyncMock()
         with mock.patch.object(api, "broadcast", sent), mock.patch.object(api, "APP", mock.MagicMock()):
-            asyncio.run(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + self.token}, "100.64.0.5"))
-            asyncio.run(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + self.token}, "100.64.0.5"))
+            asyncio.run(drained(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + self.token}, "100.64.0.5")))
+            asyncio.run(drained(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + self.token}, "100.64.0.5")))
         self.assertEqual(sent.await_count, 1)
         self.assertIn("100.64.0.5", sent.await_args.args[1])
         self.assertEqual(api.find_device("Телефон")["ip"], "100.64.0.5")
@@ -258,7 +268,7 @@ def fcall(target, token=None, xff="203.0.113.5", method="GET", now=NOW):
     if token:
         headers["authorization"] = f"Bearer {token}"
     with mock.patch.object(api, "broadcast", mock.AsyncMock()):
-        return asyncio.run(api.route(method, target, headers, "100.64.0.1", now=now))
+        return asyncio.run(drained(api.route(method, target, headers, "100.64.0.1", now=now)))
 
 
 class ApiFunnelTest(unittest.TestCase):
@@ -270,6 +280,7 @@ class ApiFunnelTest(unittest.TestCase):
         api.BANNED.clear()
         api.SEEN.clear()
         api.RATE.clear()
+        api.LINKED.clear()
         api.STATE.qr_pending = []
         self.qr = api.add_device("Телефон", now=NOW)
 
@@ -309,6 +320,54 @@ class ApiFunnelTest(unittest.TestCase):
             self.assertEqual(call("/api/v1/ping", self.qr)[0], 401)
             # Повторный /link с постоянным токеном возвращает его же
             self.assertEqual(json.loads(fcall("/api/v1/link", new, method="POST")[2])["token"], new)
+
+    def test_link_repeat_after_lost_answer(self):
+        with mock.patch.object(api, "conf", return_value=FUNNEL):
+            new = json.loads(fcall("/api/v1/link", self.qr, method="POST")[2])["token"]
+            again = fcall("/api/v1/link", self.qr, method="POST", now=NOW + 30)
+            self.assertEqual((again[0], json.loads(again[2])["token"]), (200, new))
+            self.assertEqual(fcall("/api/v1/ping", self.qr)[0], 401)   # только для обмена
+            self.assertEqual(fcall("/api/v1/link", self.qr, xff="198.51.100.7", method="POST")[0], 401)  # чужой IP
+            self.assertEqual(fcall("/api/v1/link", self.qr, method="POST", now=NOW + api.LINK_REPEAT)[0], 401)
+            qr = api.add_device("Телефон", now=NOW)
+            fcall("/api/v1/link", qr, method="POST")
+            api.revoke_device("Телефон")
+            self.assertEqual(fcall("/api/v1/link", qr, method="POST")[0], 401)   # отозван — повтор не вернёт доступ
+
+    def test_link_does_not_wait_for_telegram(self):
+        async def go():
+            hang = asyncio.Event()
+            app = mock.MagicMock()
+            app.bot.delete_message = mock.AsyncMock(side_effect=lambda *a: hang.wait())
+            headers = {"authorization": "Bearer " + self.qr}
+            with mock.patch.object(api, "APP", app), \
+                    mock.patch.object(api, "broadcast", mock.AsyncMock(side_effect=lambda *a, **k: hang.wait())):
+                res = await asyncio.wait_for(api.route("POST", "/api/v1/link", headers, "100.64.0.2", now=NOW), 2)
+                hang.set()
+                await asyncio.gather(*list(api.TASKS))
+            return res
+        api.set_qr_msg("Телефон", 42, 7)
+        self.assertEqual(asyncio.run(go())[0], 200)
+
+    def test_switching_tailscale_is_not_news(self):
+        sent = mock.AsyncMock()
+        fun = {"tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.5", "authorization": "Bearer "}
+
+        async def go(token):
+            for i in range(3):
+                h = dict(fun, authorization="Bearer " + token)
+                h["x-forwarded-for"] = f"203.0.113.{i + 1}"
+                await drained(api.route("GET", "/api/v1/ping", h, "100.64.0.1", now=NOW))
+                await drained(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + token}, "100.64.0.1", now=NOW))
+        with mock.patch.object(api, "conf", return_value=FUNNEL):
+            token = json.loads(call("/api/v1/link", self.qr, ip="100.64.0.1", method="POST")[2])["token"]
+            api.SEEN.clear()
+            with mock.patch.object(api, "broadcast", sent), mock.patch.object(api, "APP", mock.MagicMock()):
+                asyncio.run(go(token))
+                self.assertEqual(sent.await_count, 1)   # первое подключение через Funnel; адрес Tailscale уже известен
+                asyncio.run(drained(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + token},
+                                              "100.64.0.77", now=NOW)))
+                self.assertEqual(sent.await_count, 2)   # новый адрес в сети Tailscale — по-прежнему сообщаем
 
     def test_qr_link_expires(self):
         with mock.patch.object(api, "conf", return_value=FUNNEL):
@@ -359,6 +418,7 @@ class ApiActionsTest(unittest.TestCase):
         api.BANNED.clear()
         api.SEEN.clear()
         api.JOBS.clear()
+        api.LINKED.clear()
         self.read = api.add_device("Смотрит", now=NOW)
         self.full = api.add_device("Телефон", now=NOW, scope="actions")
         self.bc = mock.patch.object(api, "broadcast", mock.AsyncMock())
@@ -495,15 +555,20 @@ class ApiActionsTest(unittest.TestCase):
         texts = [c.args[1] for c in api.broadcast.await_args_list]
         self.assertTrue(any("Из приложения «Телефон»" in t and "⏳" in t for t in texts))
         self.assertTrue(any("✅" in t for t in texts))
-        # повторно тем же токеном — уже нельзя
-        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}")[0], 410)
+        # повтор (ответ потерялся в сети) отдаёт ту же задачу, второй раз действие не запускается
+        with mock.patch.object(api.ACT, "execute", side_effect=AssertionError("второй запуск")):
+            st, _c, body = self.post(f"/api/v1/actions/confirm?token={prep['token']}")
+        self.assertEqual((st, json.loads(body)["job"]), (200, job))
+        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}", other)[0], 410)
 
     def test_reboot_two_steps(self):
         prep = json.loads(self.post("/api/v1/actions/prepare?server=local&kind=reboot")[2])
         self.assertTrue(prep["two_step"])
         st, _c, body = self.post(f"/api/v1/actions/confirm?token={prep['token']}")
         self.assertEqual((st, json.loads(body)["stage"]), (200, 2))
-        self.assertEqual(self.post(f"/api/v1/actions/confirm?token={prep['token']}")[0], 400)  # без step=2
+        with mock.patch.object(api.ACT, "execute", side_effect=AssertionError("без step=2")):
+            st, _c, body = self.post(f"/api/v1/actions/confirm?token={prep['token']}")   # повтор: тот же вопрос
+        self.assertEqual((st, json.loads(body)["stage"]), (200, 2))
         with mock.patch.object(api.ACT, "execute", return_value=(True, "")) as ex:
             async def go():
                 r = await acall(f"/api/v1/actions/confirm?token={prep['token']}&step=2", self.full, method="POST")

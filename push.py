@@ -34,7 +34,8 @@ PACKAGE = "io.github.testbox017lab.monitor"
 PACKAGES = (PACKAGE, PACKAGE + ".funnel")
 TIMEOUT = 15
 TITLE_MAX = 120
-BODY_MAX = 1500          # FCM принимает до 4 КБ данных на сообщение
+BODY_MAX = 1500          # знаков текста; главный предел — DATA_MAX
+DATA_MAX = 3800          # байт данных в сообщении: FCM принимает до 4096 (ключи и значения), русская буква — 2 байта
 TTL = "86400s"           # телефон был без сети — доставить в течение суток
 TOKEN_RE = re.compile(r"^[\w\-:.]{20,4096}$")
 
@@ -245,12 +246,32 @@ def plain(text: str) -> tuple[str, str]:
     return title, body
 
 
+def data_size(data: dict) -> int:
+    """Сколько байт данные займут в пределе FCM: ключи и значения в UTF-8."""
+    return sum(len(k.encode()) + len(v.encode()) for k, v in data.items())
+
+
+def cut_bytes(text: str, limit: int) -> str:
+    """Текст не длиннее limit байт в UTF-8 (буква не режется пополам), обрезанный — с «…»."""
+    raw = text.encode()
+    if len(raw) <= limit:
+        return text
+    return raw[:max(0, limit - len("…".encode()))].decode(errors="ignore") + "…"
+
+
 def message(fcm: str, title: str, body: str, silent: bool, now: float, extra: dict | None = None) -> dict:
     # Только data: приложение само показывает уведомление (канал по виду), и в фоне, и открытым.
-    # title/body — как раньше (их читает приложение до 0.4); extra: head/text (суть без имени сервера),
-    # server, cat, key (ключ алерта: «✅ Восстановлено» заменяет тревогу), links (JSON кнопок-ссылок).
-    data = {"title": title, "body": body, "silent": "1" if silent else "0", "ts": str(int(now))}
+    # extra: head/text (суть без имени сервера), server, cat, key (ключ алерта: «✅ Восстановлено» заменяет
+    # тревогу), links (JSON кнопок-ссылок). body — только без head: приложение с 0.3.8 читает head/text, а один
+    # и тот же текст дважды не влезал в предел FCM, и длинные сообщения (сводка «Сразу N событий») терялись.
+    data = {"title": title, "silent": "1" if silent else "0", "ts": str(int(now))}
     data.update({k: v for k, v in (extra or {}).items() if v})
+    if "head" not in data:
+        data["body"] = body
+    field = "text" if "head" in data else "body"
+    if data.get(field):
+        rest = data_size(data) - len(data[field].encode())
+        data[field] = cut_bytes(data[field], DATA_MAX - rest)
     return {"message": {"token": fcm, "android": {"priority": "normal" if silent else "high", "ttl": TTL},
                         "data": data}}
 

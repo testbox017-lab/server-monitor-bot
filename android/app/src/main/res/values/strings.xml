@@ -67,4 +67,15 @@
     <string name="upd_mb">%1$.1f МБ</string>
     <string name="upd_banner">⬆️ Вышла версия приложения %1$s</string>
     <string name="upd_open">Открыть</string>
+    <string name="quick_tile">Серверы</string>
+    <string name="quick_add">➕ Плитка в шторку</string>
+    <string name="quick_hint">На плитке видно состояние без запуска приложения. Долгое нажатие на значок приложения открывает быстрые переходы.</string>
+    <string name="quick_added">Плитка добавлена в шторку.</string>
+    <string name="quick_already">Плитка уже есть в шторке.</string>
+    <string name="quick_manual">Добавьте плитку вручную: откройте шторку, нажмите ✏️ и перетащите плитку приложения.</string>
+    <string name="quick_not_linked">не подключено</string>
+    <string name="quick_offline">нет связи</string>
+    <string name="quick_at">на %1$s</string>
+    <string name="quick_loading">%1$s, обновляю…</string>
+    <string name="quick_stale">⚠️ данные за %1$s</string>
 </resources>

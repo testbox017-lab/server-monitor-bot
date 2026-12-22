@@ -3,4 +3,5 @@
 <resources>
     <string name="app_name">Монитор · Funnel</string>
     <string name="widget_title">🖥 Серверы · Funnel</string>
+    <string name="quick_tile">Серверы · Funnel</string>
 </resources>

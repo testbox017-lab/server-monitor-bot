@@ -182,6 +182,41 @@ class PushTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(self.call("/api/v1/push?token=bad%20token", "POST")[0], 400)
 
+    def test_probe_from_app(self):
+        """«Проверить push» в приложении: только на это устройство, с меткой, не чаще раза в 5 с."""
+        def ask(query):
+            api.PROBES.clear()
+            return self.call("/api/v1/push/test" + query, "POST")[0]
+        with mock.patch.object(push, "send_all", return_value=1) as sent:
+            self.assertEqual(ask("?id=p1"), 409)   # телефон ещё не прислал токен FCM
+            push.register("Телефон", FCM)
+            for bad in ("", "?id=" + "x" * 65, "?id=p&delay=61", "?id=p&delay=a"):
+                self.assertEqual(ask(bad), 400)
+            self.assertEqual(self.call("/api/v1/push/test?id=p1")[0], 405)
+            sent.assert_not_called()
+            self.assertEqual(ask("?id=p1"), 200)
+            self.assertEqual(sent.call_args.kwargs, {"key": api.TEST_KEY, "only": ["Телефон"], "probe": "p1"})
+            self.assertEqual(self.call("/api/v1/push/test?id=p2", "POST")[0], 429)
+            sent.return_value = 0
+            self.assertEqual(ask("?id=p3"), 502)
+            sent.side_effect = lambda *a, **k: push.set_token_many(["Телефон"], "") or 0
+            self.assertEqual(ask("?id=p4"), 409)   # Google забыл телефон — приложение пришлёт новый токен
+
+    def test_probe_later(self):
+        push.register("Телефон", FCM)
+        api.PROBES.clear()
+
+        async def go():
+            with mock.patch.object(push, "send_all", return_value=1) as sent, \
+                    mock.patch.object(api.asyncio, "sleep", mock.AsyncMock()) as pause:
+                res = await api.push_probe(api.find_device("Телефон"), {"id": "p", "delay": "30"}, NOW)
+                self.assertEqual(res[0], 200)
+                sent.assert_not_called()   # ответ телефону — сразу
+                await asyncio.gather(*list(api.TASKS))
+                pause.assert_awaited_once_with(30)
+                sent.assert_called_once()
+        asyncio.run(go())
+
     def test_register_needs_config(self):
         with mock.patch.object(push, "conf", return_value=None):
             self.assertEqual(self.call("/api/v1/push?token=" + FCM, "POST")[0], 409)

@@ -47,6 +47,7 @@ Push-уведомления (push.py, секция push: в config.yaml):
   GET  /api/v1/push[?pkg=ПАКЕТ]      включены ли и настройки Firebase для приложения (pkg — сборка: основная или .funnel)
   POST /api/v1/push?mode=alerts|all  какие push получать: только тревоги или все сообщения
   POST /api/v1/push?token=FCM         токен устройства для push (пустой — выключить)
+  POST /api/v1/push/test?id=МЕТКА[&delay=30]  пробный push только на это устройство («Проверить push»)
 
 HTTP разбирается вручную (asyncio, без новых зависимостей): только GET, заголовки до 16 КБ, 10 с на запрос,
 соединение закрывается после ответа. 10 неверных токенов с одного IP за 10 мин — IP получает 429 на 10 мин."""
@@ -105,6 +106,9 @@ ACTION_KINDS = ("ctr", "svc", "ban", "unban", "reboot", "clean", "img", "apt")
 JOB_TTL = 3600                  # итог действия хранится час
 JOBS: dict[str, dict] = {}      # token → {"state": running|done, "ok", "html", "desc", "ts", "device"}
 TASKS: set = set()              # фоновые задачи действий (ссылка, чтобы их не собрал сборщик мусора)
+PROBE_EVERY = 5                 # с: проверка push из приложения — не чаще на одно устройство
+PROBE_DELAY_MAX = 60            # с: отложенная проверка (успеть заблокировать телефон)
+PROBES: dict[str, float] = {}   # устройство → время последней проверки push
 SERVER: asyncio.base_events.Server | None = None
 FAILS: dict[str, list[float]] = {}   # IP → время неверных попыток
 BANNED: dict[str, float] = {}        # IP → до какого времени 429
@@ -700,7 +704,7 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     locked = funnel and not funnel_actions()
     _seen(dev["name"], ip, funnel)
     post_only = ((path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
-                 or path in (["logout"], ["link"]))
+                 or path in (["logout"], ["link"], ["push", "test"]))
     both = path == ["push"] or (len(path) == 3 and path[0] == "servers" and path[2] == "speed")
     if not both and (method == "POST") != post_only:
         return _err(405, "POST only for actions, alert operations and push")
@@ -782,6 +786,8 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             opts = await asyncio.to_thread(push.options, pkg)
             return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm")),
                                "mode": push.mode(dev)})
+        if path == ["push", "test"]:
+            return _json(*await push_probe(dev, query, now))
         if path == ["logout"]:
             return _json(200, logout(dev["name"]))
         if path == ["alerts"]:
@@ -1045,6 +1051,39 @@ async def resume_qr(app, now: float | None = None) -> None:
             await _delete_qr(app.bot, chat_id, msg_id)
         else:
             jq.run_once(_delete_later, until - now, data=(chat_id, msg_id))
+
+
+async def push_probe(dev: dict, query: dict, now: float) -> tuple[int, dict]:
+    """«Проверить push» в приложении: пробный push только на это устройство. id — метка: телефон по ней считает,
+    за сколько push дошёл; delay — через сколько секунд слать (успеть заблокировать телефон)."""
+    probe = query.get("id", "")
+    try:
+        delay = int(query.get("delay") or 0)
+    except ValueError:
+        return 400, {"error": "delay: number"}
+    if not 1 <= len(probe) <= 64 or not 0 <= delay <= PROBE_DELAY_MAX:
+        return 400, {"error": "id or delay out of range"}
+    if push.conf() is None or not dev.get("fcm"):
+        return 409, {"error": "no push"}
+    name = dev["name"]
+    if now - PROBES.get(name, 0) < PROBE_EVERY:
+        return 429, {"error": "too many requests"}
+    PROBES[name] = now
+    text = _('<b>🔔 Проверка push</b>\nУведомления с «{host}» доходят.', host=html.escape(host()))
+
+    async def run() -> int:
+        return await asyncio.to_thread(push.send_all, text, False, key=TEST_KEY, only=[name], probe=probe)
+
+    if delay:
+        async def later() -> None:
+            await asyncio.sleep(delay)
+            await run()
+        _background(later())
+        return 200, {"ok": True}
+    if await run():
+        return 200, {"ok": True}
+    # Google больше не знает этот телефон — токен уже забыт: пусть приложение пришлёт новый
+    return (502, {"error": "push failed"}) if (find_device(name) or {}).get("fcm") else (409, {"error": "no push"})
 
 
 async def push_test() -> str:

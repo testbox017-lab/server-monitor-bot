@@ -69,6 +69,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Вкладка, которую надо открыть (нажатие на push-уведомление). */
@@ -169,7 +170,7 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
         ) { store.save(it); conn = it; denied = false }
         // Новое подключение — экран с нуля: свои данные и регистрация push на новом токене
         else -> key(c) {
-            val api = remember { Api(c) { denied = true } }
+            val api = remember { Api(c, Offline(Offline.dir(ctx.filesDir), c.token)) { denied = true; Offline.wipe(ctx.filesDir) } }
             MainScreen(api, c) { conn = null }
         }
     }
@@ -178,6 +179,7 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
 /** Стереть на телефоне всё о боте: подключение, историю, push, данные виджета. */
 fun wipe(ctx: android.content.Context) {
     Notes.clear(ctx)
+    Offline.wipe(ctx.filesDir)
     Push.cancelAll(ctx)
     Store(ctx).clear()     // сначала стереть подключение, потом FCM-токен (см. Push.forget)
     Push.forget(ctx)
@@ -563,7 +565,11 @@ fun HostingView(api: Api, what: String) {
     val ctx = LocalContext.current
     var refresh by remember(what) { mutableStateOf(false) }
     var reload by remember(what) { mutableStateOf(0) }
-    Loader(what to reload, load = { val r = refresh; refresh = false; api.hosting(what, r) }) { h ->
+    Loader(api, what to reload, load = { bot ->
+        val r = refresh
+        if (bot === api) refresh = false
+        bot.hosting(what, r)
+    }) { h ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             h.links.forEach { l ->
                 Button(onClick = { openUrl(ctx, l.url) }, modifier = Modifier.fillMaxWidth()) { Text(l.text) }
@@ -582,10 +588,11 @@ fun HostingView(api: Api, what: String) {
 private const val STALE_MS = 60_000L
 
 /** Загрузка с «потянуть вниз — обновить», временем обновления и текстом ошибки. key — другие данные (экран с нуля),
- *  reload — те же данные заново (прежние остаются на экране, пока не придут новые). */
+ *  reload — те же данные заново (прежние остаются на экране, пока не придут новые). На только что открытом экране
+ *  сразу показывается последний ответ бота, сохранённый на телефоне: он же остаётся, если связи нет. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> Loader(key: Any?, reload: Any? = null, load: suspend () -> T, content: @Composable (T) -> Unit) {
+fun <T> Loader(api: Api, key: Any?, reload: Any? = null, load: suspend (Api) -> T, content: @Composable (T) -> Unit) {
     var data by remember(key) { mutableStateOf<T?>(null) }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var refreshing by remember(key) { mutableStateOf(false) }
@@ -596,8 +603,17 @@ fun <T> Loader(key: Any?, reload: Any? = null, load: suspend () -> T, content: @
     }
     LaunchedEffect(key, tick, reload) {
         refreshing = true
+        if (data == null) {
+            val phone = api.saved()
+            try {
+                data = load(phone)
+                loadedAt = phone.savedAt
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { }   // ещё не сохраняли или формат уже другой — ждём бота
+        }
         try {
-            data = load()
+            data = load(api)
             loadedAt = System.currentTimeMillis()
             error = null
         } catch (e: ApiError) {
@@ -612,8 +628,9 @@ fun <T> Loader(key: Any?, reload: Any? = null, load: suspend () -> T, content: @
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             error?.let { e -> item { Text(e, color = MaterialTheme.colorScheme.error) } }
             if (loadedAt > 0) item {
-                Text("обновлено ${fmtTime(loadedAt / 1000.0)}", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text((if (error != null) "⚠️ " else "") + "обновлено ${fmtTime(loadedAt / 1000.0)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (d != null) item { content(d) }
             else if (error == null) item { Text("Загрузка…") }
@@ -623,7 +640,7 @@ fun <T> Loader(key: Any?, reload: Any? = null, load: suspend () -> T, content: @
 
 @Composable
 fun ServersScreen(api: Api, visit: Int, onOpen: (ServerItem) -> Unit) {
-    Loader(Unit, visit to Notes.tick, load = { api.servers() }) { resp ->
+    Loader(api, Unit, visit to Notes.tick, load = { it.servers() }) { resp ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             resp.servers.forEach { s -> ServerRow(s) { onOpen(s) } }
         }
@@ -683,7 +700,7 @@ fun ServerScreen(api: Api, s: ServerItem, initial: String = "card") {
 fun CardView(api: Api, s: ServerItem) {
     var period by remember { mutableStateOf("24h") }
     var gen by remember(s.id) { mutableStateOf(0) }   // карточка перечитана — перерисовать и график
-    Loader(s.id, load = { api.card(s.id).also { gen++ } }) { card ->
+    Loader(api, s.id, load = { bot -> bot.card(s.id).also { if (bot === api) gen++ } }) { card ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("1h" to "1 час", "24h" to "24 часа", "7d" to "7 дней").forEach { (p, name) ->
@@ -701,7 +718,7 @@ fun CardView(api: Api, s: ServerItem) {
 @Composable
 fun ProcsView(api: Api, id: String) {
     var by by remember(id) { mutableStateOf("cpu") }
-    Loader(id to by, load = { api.procs(id, by) }) { p ->
+    Loader(api, id to by, load = { it.procs(id, by) }) { p ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = by == "cpu", onClick = { by = "cpu" }, label = { Text("По CPU") })
@@ -722,7 +739,7 @@ fun LogsView(api: Api, id: String) {
     BackHandler(enabled = name != null) { name = null }
     val n = name
     if (n == null) {
-        Loader(id, load = { api.logTargets(id) }) { r ->
+        Loader(api, id, load = { it.logTargets(id) }) { r ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (r.targets.isEmpty()) Text("Логов для просмотра нет: бот не следит ни за одним контейнером или службой.")
                 r.targets.forEach { t ->
@@ -733,7 +750,7 @@ fun LogsView(api: Api, id: String) {
             }
         }
     } else {
-        Loader(Triple(id, n, tail), load = { api.logs(id, n, tail) }) { r ->
+        Loader(api, Triple(id, n, tail), load = { it.logs(id, n, tail) }) { r ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { name = null }) { Text("← Все логи") }
@@ -756,6 +773,10 @@ fun Chart(api: Api, id: String, period: String, gen: Int) {
     var img by remember(id, period) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var err by remember(id, period) { mutableStateOf<String?>(null) }
     LaunchedEffect(id, period, gen) {
+        if (img == null) try {
+            val b = api.saved().chart(id, period)
+            img = BitmapFactory.decodeByteArray(b, 0, b.size)
+        } catch (e: NotSaved) { }
         try {
             val b = api.chart(id, period)
             img = BitmapFactory.decodeByteArray(b, 0, b.size)
@@ -783,7 +804,7 @@ fun AlertsScreen(api: Api, visit: Int) {
             version++
         }
     }
-    Loader(Unit, Triple(version, visit, Notes.tick), load = { api.alerts() }) { r ->
+    Loader(api, Unit, Triple(version, visit, Notes.tick), load = { it.alerts() }) { r ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             r.mutedUntil?.let { Text("🔕 Уведомления выключены до ${fmtTime(it)}") }
@@ -823,7 +844,7 @@ fun AlertsScreen(api: Api, visit: Int) {
 
 @Composable
 fun IncidentsScreen(api: Api) {
-    Loader(Unit, load = { api.incidents() }) { r ->
+    Loader(api, Unit, load = { it.incidents() }) { r ->
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (r.incidents.isEmpty()) Text("Журнал пуст")
             r.incidents.forEach { i ->
@@ -846,7 +867,7 @@ fun ReportScreen(api: Api) {
                 FilterChip(selected = period == p, onClick = { period = p }, label = { Text(name) })
             }
         }
-        Loader(period, load = { api.report(period) }) { r ->
+        Loader(api, period, load = { it.report(period) }) { r ->
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 r.html.forEach { SelectionContainer { Text(tgHtml(it)) } }
             }

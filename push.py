@@ -345,11 +345,11 @@ def set_mode(name: str, m: str) -> bool:
 
 
 def send_all(text: str, silent: bool, now: float | None = None, kind: str = "alert", key: str | None = None,
-             markup=None, only: list[str] | None = None, failed: list[str] | None = None) -> int:
+             markup=None, only: list[str] | None = None, failed: list[str] | None = None, probe: str = "") -> int:
     """Разослать push всем устройствам с токеном FCM. Не тревоги (kind=info или вид из INFO_CATS: отчёт,
     сводка, итог действия) не уходят устройствам с режимом «только тревоги». Возвращает, сколько ушло.
     only — лишь эти устройства; failed — сюда складываются имена тех, кому стоит повторить (временный сбой).
-    Блокирующая — из потока."""
+    probe — метка проверки из приложения («Проверить push»). Блокирующая — из потока."""
     c = conf()
     failed = [] if failed is None else failed
     devs = [d for d in targets() if (not is_info(kind) or mode(d) == "all") and (only is None or d["name"] in only)]
@@ -360,6 +360,8 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
     if not title:
         return 0
     extra = extras(title, body, kind, key, markup)
+    if probe:
+        extra["probe"] = probe
     try:
         sa = _load(str(c["service_account"]))
         project = sa.get("project_id") or options().get("project_id")

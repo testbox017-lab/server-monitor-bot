@@ -272,6 +272,7 @@ class PushService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         if (Store(this).load() == null) return   // вышли из приложения — уведомлений нет
+        PushProbe.arrived(this, message.data["probe"])
         val note = Note.fromData(message.data) ?: return
         Push.show(this, note, message.data["silent"] == "1")
         ServersWidget.afterPush(this, note.category)
@@ -337,5 +338,6 @@ fun PushSection(api: Api) {
         off = Cat.entries.filterNot { Push.catOn(ctx, it) }.map { it.id }.toSet(),
         onOff = { off -> Cat.entries.forEach { Push.setCat(ctx, it, it.id !in off) } },
         sync = { try { Push.sync(ctx, api) } catch (e: ApiError) { ctx.getString(R.string.push_no_link) } },
+        probe = api::pushTest,
     )
 }

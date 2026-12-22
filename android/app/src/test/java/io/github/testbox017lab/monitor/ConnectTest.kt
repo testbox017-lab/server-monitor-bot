@@ -71,25 +71,16 @@ class ConnectTest {
 
     @Test
     fun versions() {
-        assertTrue(versionNewer("1.2.10", "1.2.9"))
-        assertTrue(versionNewer("0.2", "0.1.9"))
-        assertFalse(versionNewer("1.0.0", "1.0"))
-        assertFalse(versionNewer("0.9.9", "1.0.0"))
+        assertTrue(AppUpdate.newer("1.2.10", "1.2.9"))
+        assertTrue(AppUpdate.newer("0.2", "0.1.9"))
+        assertFalse(AppUpdate.newer("1.0.0", "1.0"))
+        assertFalse(AppUpdate.newer("0.9.9", "1.0.0"))
     }
 
     @Test
-    fun releaseTag() {
-        assertEquals("app-v0.3.9", tagFromLocation("https://github.com/o/r/releases/tag/app-v0.3.9"))
-        assertNull(tagFromLocation("https://github.com/o/r/releases"))
-        assertNull(tagFromLocation(null))
-        val r = GhRelease("app-v1.2.3", true, funnel = false)
-        assertEquals("https://github.com/$GITHUB_REPO/releases/download/app-v1.2.3/monitor-1.2.3.apk", r.apkUrl)
-        val f = GhRelease("funnel-v0.1.2", true, funnel = true)
-        assertEquals("0.1.2", f.version)
-        assertEquals("https://github.com/$GITHUB_REPO/releases/download/funnel-v0.1.2/monitor-funnel-0.1.2.apk", f.apkUrl)
-        assertEquals("0.1.3", parseVersionFile("0.1.3\n"))
-        assertNull(parseVersionFile("<html>"))
-        assertNull(parseVersionFile(null))
+    fun releaseUrl() {
+        val kind = if (BuildConfig.FUNNEL) "funnel-v1.2.3/monitor-funnel" else "app-v1.2.3/monitor"
+        assertEquals("https://github.com/testbox017-lab/server-monitor-bot/releases/download/$kind-1.2.3.apk", AppUpdate.apkUrl("1.2.3"))
     }
 
     @Test

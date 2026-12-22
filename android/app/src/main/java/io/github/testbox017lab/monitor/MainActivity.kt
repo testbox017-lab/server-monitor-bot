@@ -338,7 +338,7 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
     var banner by remember { mutableStateOf<Note?>(null) }
     var exit by remember { mutableStateOf(false) }
     PushAuto(api)
-    LaunchedEffect(Unit) { newVersion = newVersionDaily(ctx) }
+    LaunchedEffect(Unit) { newVersion = AppUpdate.daily(ctx) }
 
     /** Перейти туда, куда ведёт уведомление (из шторки или из истории). */
     fun go(n: Note) {
@@ -411,13 +411,7 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             banner?.let { NoteBanner(it) { banner = null } }
             newVersion?.let { v ->
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("⬆️ Вышла версия приложения $v", Modifier.weight(1f))
-                        TextButton(onClick = { newVersion = null; open = null; sub = null; tab = Tab.MORE }) { Text("Открыть") }
-                        TextButton(onClick = { newVersion = null }) { Text("✕") }
-                    }
-                }
+                UpdateBanner(v, onOpen = { newVersion = null; open = null; sub = null; tab = Tab.MORE }, onClose = { newVersion = null })
             }
             Box(Modifier.weight(1f)) {
                 val srv = open
@@ -889,7 +883,7 @@ fun MoreScreen(api: Api, conn: Connection, onOpen: (String) -> Unit, onExit: () 
             }
             PushSection(api)
             LockSection()
-            UpdateSection()
+            UpdateCard(ready = ping != null || error != null)
             Spacer(Modifier.height(12.dp))
             Button(onClick = onExit, modifier = Modifier.fillMaxWidth()) { Text("🚪 Выход") }
         }

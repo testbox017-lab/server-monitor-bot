@@ -127,6 +127,31 @@ class PushTest(unittest.TestCase):
         self.assertNotIn("key", msg)          # пустые поля не шлём
         self.assertEqual(msg["open"], "stock")
 
+    def test_long_text_fits_fcm_limit(self):
+        line = "🚨 Контейнер weather-bot: ошибка в логе, превышено время ожидания\n"
+        title, body = push.plain("<b>ubuntu-cx33</b>\nСразу 40 событий:\n" + line * 40)
+        links = json.dumps([{"text": "🛒" * 60, "url": "https://example.com/" + "a" * 480}] * 3, ensure_ascii=False)
+        for extra_links in ("", links):
+            e = dict(push.extras(title, body, "alert", "ovh|" + "k" * 300, None, {"ubuntu-cx33": "local"}), links=extra_links)
+            data = push.message("t", title, body, False, NOW, e)["message"]["data"]
+            self.assertLessEqual(push.data_size(data), 4096)
+            self.assertNotIn("body", data)            # один и тот же текст дважды не шлём
+            self.assertEqual(data["head"], "Сразу 40 событий:")
+            self.assertTrue(data["text"].startswith("🚨 Контейнер"))
+            self.assertTrue(data["text"].endswith("…"))
+        short = push.message("t", "a", "b", False, NOW, {"head": "a", "text": "коротко"})["message"]["data"]
+        self.assertEqual(short["text"], "коротко")
+        self.assertEqual(push.message("t", "a", "b", False, NOW)["message"]["data"]["body"], "b")
+        self.assertEqual(push.cut_bytes("приём", 7), "пр…")
+
+    def test_mode_survives_new_qr_but_token_does_not(self):
+        push.register("Телефон", FCM)
+        push.set_mode("Телефон", "alerts")
+        api.add_device("телефон", now=NOW, scope="actions")
+        d = api.find_device("Телефон")
+        self.assertEqual((d["push_mode"], d["scope"]), ("alerts", "actions"))
+        self.assertNotIn("fcm", d)   # прежний телефон с этим именем уведомлений больше не получает
+
     def test_push_kind_of_alerts(self):
         from checks import Alert
         self.assertEqual(bot.jobs.push_kind(Alert("✅ Восстановлено: cpu", "cpu", "recovered")), "ok")

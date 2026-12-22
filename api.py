@@ -91,6 +91,7 @@ RETRY_SEC = 60                  # не удалось занять адрес �
 TEST_KEY = "app:test"            # пробный push (/app test): приложение показывает его всегда, даже с выключенными видами
 QR_TTL = 300                    # сообщение с QR-кодом удаляется через 5 мин
 QR_LINK_TTL = 600               # через Funnel токен из QR-кода годится для обмена (POST /link) 10 мин
+LINK_REPEAT = 60                # с: повтор POST /link с того же IP получает тот же токен (ответ потерялся в сети)
 FUNNEL_RATE = 120               # запросов в минуту с одного IP через Funnel
 FUNNEL_HEADER = "tailscale-funnel-request"
 DEVICE_RE = re.compile(r"^[\w.\- ]{1,32}$")
@@ -105,6 +106,7 @@ FAILS: dict[str, list[float]] = {}   # IP → время неверных поп
 BANNED: dict[str, float] = {}        # IP → до какого времени 429
 SEEN: dict[str, str] = {}            # устройство → IP последнего запроса (в памяти)
 RATE: dict[str, list[float]] = {}    # IP → время запросов через Funnel за последнюю минуту
+LINKED: dict[str, dict] = {}         # хеш токена из QR → {"token", "ip", "until"} только что сделанного обмена (в памяти)
 APP = None                           # telegram Application — чтобы написать о новом IP устройства
 
 
@@ -151,10 +153,14 @@ def add_device(name: str, now: float | None = None, scope: str = "read") -> str:
     scope: read — только смотреть, actions — ещё и действия с подтверждением."""
     token = "mb_" + secrets.token_urlsafe(32)
     now = now or time.time()
+    old = find_device(name) or {}
     rest = [d for d in devices() if d["name"].lower() != name.lower()]
+    # Режим push («только тревоги») остаётся. FCM-токен — нет: имя мог получить другой телефон, а прежний
+    # (потерянный) не должен получать уведомления; приложение после подключения пришлёт свой токен само.
+    keep = {"push_mode": old["push_mode"]} if old.get("push_mode") else {}
     # Токен из QR-кода: qr_until — до какого времени его можно обменять через Funnel (POST /link)
     S.set("api_devices", rest + [{"name": name, "hash": token_hash(token), "scope": scope,
-                                  "created": int(now), "qr_until": int(now + QR_LINK_TTL)}])
+                                  "created": int(now), "qr_until": int(now + QR_LINK_TTL), **keep}])
     return token
 
 
@@ -167,11 +173,21 @@ def link_device(dev: dict, now: float | None = None) -> tuple[str, list | None]:
     """Обмен токена из QR-кода на постоянный: запись переносится под хеш нового токена, поля qr_* убираются.
     Возвращает (новый токен, [chat_id, msg_id] сообщения с QR или None)."""
     token = "mb_" + secrets.token_urlsafe(32)
+    dev = find_device(dev["name"]) or dev   # свежая запись: _seen только что дописал в неё IP
     msg = dev.get("qr_msg")
     new = {k: v for k, v in dev.items() if not k.startswith("qr_")}
     new.update(hash=token_hash(token), linked=int(now or time.time()))
     S.set("api_devices", [new if d["name"] == dev["name"] else d for d in devices()])
     return token, (list(msg) if isinstance(msg, list) and len(msg) == 2 else None)
+
+
+def linked_again(old_hash: str, ip: str, now: float) -> str | None:
+    """Повтор обмена: ответ на POST /link не дошёл, телефон прислал его ещё раз. Тот же постоянный токен — только
+    LINK_REPEAT секунд, с того же IP и пока устройство не отозвано."""
+    for h in [h for h, x in LINKED.items() if x["until"] <= now]:
+        LINKED.pop(h, None)
+    x = LINKED.get(old_hash)
+    return x["token"] if x and x["ip"] == ip and check_token(x["token"]) else None
 
 
 def revoke_device(name: str) -> bool:
@@ -547,27 +563,35 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
     return 200, {"token": token, "html": text, "two_step": kind == "reboot"}
 
 
+def _background(coro) -> None:
+    """Не держать ответ телефону: сообщения в Telegram и само действие — в фоне."""
+    task = asyncio.get_running_loop().create_task(coro)
+    TASKS.add(task)
+    task.add_done_callback(TASKS.discard)
+
+
 async def confirm(token: str, step: str, dev: dict) -> tuple[int, dict]:
+    job = JOBS.get(token)
+    if job is not None and job.get("device") == dev["name"]:
+        # Повтор запроса (ответ потерялся в сети): действие уже идёт — отдаём его же, второй раз не запускаем
+        return 200, {"job": token, "state": job["state"], "desc": job["desc"]}
     p = ACT.take(token, device_chat(dev))
     if p is None:
         return 410, {"error": _('⌛ Подтверждение устарело, начните заново')}
     if p.kind in ("reboot", "rreboot"):
-        if p.stage == 1:
-            p.stage = 2
-            p.expires = time.time() + 60
+        if p.stage == 1 or step != "2":   # без step=2 — ещё раз тот же вопрос (повтор первого запроса)
+            if p.stage == 1:
+                p.stage = 2
+                p.expires = time.time() + 60
             return 200, {"stage": 2, "html": _('⚠️ <b>Точно перезагрузить сервер?</b> Это второе и последнее '
                                                 'подтверждение.')}
-        if step != "2":
-            return 400, {"error": "step=2"}
     ACT.drop(token)
     desc = actions.describe(p)
     now = time.time()
     for k in [k for k, j in JOBS.items() if now - j["ts"] > JOB_TTL]:
         JOBS.pop(k, None)
     JOBS[token] = {"state": "running", "ok": None, "html": "", "desc": desc, "ts": now, "device": dev["name"]}
-    task = asyncio.create_task(_run(token, p, dev["name"]))
-    TASKS.add(task)
-    task.add_done_callback(TASKS.discard)
+    _background(_run(token, p, dev["name"]))
     return 200, {"job": token, "state": "running", "desc": desc}
 
 
@@ -614,8 +638,6 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
         ip = funnel_ip(headers)
         if not rate_ok(ip, now):
             return _err(429, "too many requests")
-    if banned(ip, now):
-        return _err(429, "too many attempts")
     if method not in ("GET", "POST"):
         return _err(405, "only GET and POST")
     parts = urlsplit(target)
@@ -626,17 +648,24 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     auth = headers.get("authorization", "")
     token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
     dev = check_token(token)
+    path = path[2:]
     if not dev:
+        # Верный токен проходит и с заблокированного IP: иначе приложение с отозванным токеном закрывало бы дорогу
+        # новому QR-коду с того же телефона, а перебору 256-битного токена это не помогает
+        if banned(ip, now):
+            return _err(429, "too many attempts")
+        again = linked_again(token_hash(token), ip, now) if path == ["link"] and method == "POST" else None
+        if again:
+            return _json(200, {"token": again, "device": check_token(again)["name"]})
         note_fail(ip, now)
         return _err(401, "bad token")
-    path = path[2:]
     qr = "qr_until" in dev
     if funnel and qr and (path != ["link"] or now > float(dev.get("qr_until") or 0)):
         # Через интернет токен из QR-кода — только для обмена, и недолго: снимок чата не даёт доступа
         note_fail(ip, now)
         return _err(401, "QR token expired: /app add again" if path == ["link"] else "exchange the QR token first")
     FAILS.pop(ip, None)
-    await _seen(dev["name"], ip, funnel)
+    _seen(dev["name"], ip, funnel)
     post_only = ((path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
                  or path in (["logout"], ["link"]))
     both = path == ["push"] or (len(path) == 3 and path[0] == "servers" and path[2] == "speed")
@@ -650,8 +679,9 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             if not qr:
                 return _json(200, {"token": token, "device": dev["name"]})
             new, msg = link_device(dev, now)
+            LINKED[token_hash(token)] = {"token": new, "ip": ip, "until": now + LINK_REPEAT}
             if msg and APP is not None:
-                await _delete_qr(APP.bot, msg[0], msg[1])
+                _background(_delete_qr(APP.bot, msg[0], msg[1]))
             return _json(200, {"token": new, "device": dev["name"]})
         if path == ["servers"]:
             return _json(200, await asyncio.to_thread(servers_data, now))
@@ -713,7 +743,7 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             return _json(200, {"enabled": opts is not None, "options": opts or {}, "registered": bool(dev.get("fcm")),
                                "mode": push.mode(dev)})
         if path == ["logout"]:
-            return _json(200, await logout(dev["name"]))
+            return _json(200, logout(dev["name"]))
         if path == ["alerts"]:
             return _json(200, alerts_data(now))
         if path[:1] == ["alerts"] and len(path) == 2:
@@ -763,35 +793,41 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
     return _err(404, "not found")
 
 
-async def logout(name: str) -> dict:
+def logout(name: str) -> dict:
     """«Выйти» в приложении: токен устройства отзывается (любой уровень, как /app revoke), в /app не остаётся
     мёртвого устройства; в Telegram — короткая запись."""
     revoke_device(name)
     if APP is not None:
-        await broadcast(APP.bot, _('📱 Приложение «{name}» вышло: доступ этого телефона отозван', name=html.escape(name)),
-                        silent=True, kind="action")
+        _background(broadcast(APP.bot, _('📱 Приложение «{name}» вышло: доступ этого телефона отозван',
+                                         name=html.escape(name)), silent=True, kind="action"))
     return {"ok": True}
 
 
-async def _seen(name: str, ip: str, funnel: bool = False) -> None:
-    """Устройство пришло с нового IP (или впервые после запуска бота с другого) — пишем в Telegram.
+def _seen(name: str, ip: str, funnel: bool = False) -> None:
+    """Устройство пришло с нового IP — пишем в Telegram. Последний IP помним отдельно для сети Tailscale и для Funnel
+    (`ips` у записи): приложение Funnel с включённым Tailscale на телефоне ходит то так, то так, и это не новость.
     Через Funnel IP мобильного интернета меняется часто: пишем только о первом таком подключении устройства."""
     if SEEN.get(name) == ip:
         return
-    first = name not in SEEN
     SEEN[name] = ip
-    dev = find_device(name) or {}
-    if first and dev.get("ip") == ip:
-        return  # тот же адрес, что и до перезапуска бота
-    log.info("API: устройство %s с %s", name, ip)
-    was_funnel = str(dev.get("ip") or "").startswith("funnel:")
-    if dev and dev.get("ip") != ip:
-        S.set("api_devices", [dict(d, ip=ip) if d["name"] == name else d for d in devices()])
-    if funnel and was_funnel:
+    dev = find_device(name)
+    if dev is None:
         return
+    way = "funnel" if funnel else "net"
+    ips = dict(dev.get("ips") or {})
+    last = str(dev.get("ip") or "")
+    if last and not ips:   # запись до появления ips
+        ips["funnel" if last.startswith("funnel:") else "net"] = last
+    before = ips.get(way)
+    if last != ip or before != ip:
+        ips[way] = ip
+        S.set("api_devices", [dict(d, ip=ip, ips=ips) if d["name"] == name else d for d in devices()])
+    if before == ip or (funnel and before):
+        return
+    log.info("API: устройство %s с %s", name, ip)
     if APP is not None:
-        await broadcast(APP.bot, _('📱 Приложение «{name}» подключилось с {ip}', name=html.escape(name),
-                                   ip=html.escape(ip)), silent=True)
+        _background(broadcast(APP.bot, _('📱 Приложение «{name}» подключилось с {ip}', name=html.escape(name),
+                                         ip=html.escape(ip)), silent=True))
 
 
 STATUS_TEXT = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",

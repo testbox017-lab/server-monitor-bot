@@ -569,6 +569,14 @@ python -m unittest discover tests      # сейчас 593 теста, ~2 мин 
   **На сервере — вручную по фразе:** `tailscale funnel --bg --https=443|8443 --set-path=/api/v1 http://<api.listen>:8787/api/v1`
   (сначала `tailscale serve status`/`funnel status`), `funnel_url` в config.yaml; для push — второе приложение в Firebase
   и новый `google-services.json`. Помощник и агент не менялись.
+- 2026-12-22 — ревью «Монитор · Funnel» (`https://claude.ai/artifact/QCAARJe1X7aXJ1Hazy2AWq`), часть 1 — бот. Push: текст идёт
+  один раз (`head`/`text`, `body` только без `head`) и режется по байтам (`push.DATA_MAX`, предел FCM 4096) — длинные
+  сообщения Google отклонял. `/app add|full` с тем же именем сохраняет `push_mode`, но не `fcm` (имя мог получить другой
+  телефон). Повторы запросов безопасны: `confirm` отдаёт уже идущую задачу, `/link` — тот же токен (60 с, тот же IP,
+  `api.LINKED`). Сообщения в Telegram из API — в фоне (`_background`), ответ телефону их не ждёт. Верный токен проходит и
+  с заблокированного IP. О подключении пишем раз на способ: последние IP — `ips` (`net`/`funnel`) у записи устройства.
+  Помощник и агент не менялись.
+
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`

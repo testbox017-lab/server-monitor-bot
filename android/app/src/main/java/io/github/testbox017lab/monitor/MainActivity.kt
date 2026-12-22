@@ -96,8 +96,10 @@ class MainActivity : FragmentActivity() {  // FragmentActivity — для окн
         if (!again) {
             pendingLink = intent?.dataString
             if (intent?.getStringExtra("tab") == "alerts") requestedTab = Tab.ALERTS
+            TileSource.tab(QuickAccess.screen(intent))?.let { requestedTab = it }
             takePush(intent)
         }
+        QuickAccess.publish(this)
         val store = Store(this)
         setContent {
             val ctx = LocalContext.current
@@ -113,6 +115,7 @@ class MainActivity : FragmentActivity() {  // FragmentActivity — для окн
         super.onNewIntent(intent)
         pendingLink = intent.dataString
         if (intent.getStringExtra("tab") == "alerts") requestedTab = Tab.ALERTS
+        TileSource.tab(QuickAccess.screen(intent))?.let { requestedTab = it }
         takePush(intent)
     }
 }
@@ -184,6 +187,7 @@ fun wipe(ctx: android.content.Context) {
     Store(ctx).clear()     // сначала стереть подключение, потом FCM-токен (см. Push.forget)
     Push.forget(ctx)
     ServersWidget.forget(ctx)
+    QuickAccess.wipe(ctx)
 }
 
 const val NO_FUNNEL = "В QR-коде нет адреса Funnel: в config.yaml бота не задан api.funnel_url (или бот не обновлён)."
@@ -903,6 +907,7 @@ fun MoreScreen(api: Api, conn: Connection, onOpen: (String) -> Unit, onExit: () 
                 OutlinedButton(onClick = { tries++ }) { Text("🔄 Проверить связь") }
             }
             PushSection(api)
+            QuickAccessCard()
             LockSection()
             UpdateCard(ready = ping != null || error != null)
             Spacer(Modifier.height(12.dp))

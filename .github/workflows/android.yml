@@ -133,7 +133,7 @@ jobs:
           notes() {  # $1 — префикс тега, $2 — номер этого выпуска
             local last
             last=$(git tag -l "$1[0-9]*" --sort=-v:refname | grep -vxF "$1$2" | head -1)
-            git log --no-merges -n 12 --format='• %s' ${last:+"$last.."}"$GITHUB_SHA" -- .
+            git log --no-merges -n 12 --format='• %s' ${last:+"$last.."}"$GITHUB_SHA" -- app/src
           }
           # У сборок своя нумерация — две команды с разными -PappVersion
           if [ -n "$VERSION" ]; then

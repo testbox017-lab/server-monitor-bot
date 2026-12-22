@@ -11,19 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.Settings
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,10 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -43,12 +30,15 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -98,12 +88,6 @@ object Push {
         listOf("alerts", "quiet").forEach { nm.deleteNotificationChannel(it) }
     }
 
-    /** Системные настройки уведомлений приложения: звук и важность по видам. */
-    fun openSettings(ctx: Context) {
-        ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
     /** Поднять Firebase с настройками сервера. Другие настройки (другой проект) — пересоздать. */
     fun init(ctx: Context, o: PushOptions): Boolean {
         if (o.appId.isEmpty() || o.apiKey.isEmpty() || o.projectId.isEmpty()) return false
@@ -147,27 +131,50 @@ object Push {
             .addOnFailureListener { cont.resumeWithException(it) }
     }
 
-    /** Включить: настройки с сервера → Firebase → токен устройства на сервер. Текст — для экрана. */
-    suspend fun enable(ctx: Context, api: Api): String {
+    private val syncLock = Mutex()
+
+    /** Сообщить боту о выборе на телефоне: включены — настройки с сервера → Firebase → токен на сервер,
+     *  выключены — токен убрать. Возвращает причину, по которой push не заработают, или null. */
+    suspend fun sync(ctx: Context, api: Api): String? = syncLock.withLock {
+        if (!wanted(ctx)) {
+            api.pushRegister("")
+            if (FirebaseApp.getApps(ctx).isNotEmpty()) {
+                try { FirebaseMessaging.getInstance().deleteToken() } catch (e: Exception) { }
+            }
+            return@withLock null
+        }
         val info = api.pushInfo()
-        if (!info.enabled) return offText()
-        if (!init(ctx, info.options)) return "Сервер прислал неполные настройки Firebase."
-        val token = try { fcmToken() } catch (e: Exception) {
-            return "Firebase не выдал токен: ${e.message ?: e.javaClass.simpleName}. Есть ли на телефоне сервисы Google?"
+        if (!info.enabled) return@withLock "⚪ " + offText()
+        if (!init(ctx, info.options)) return@withLock "⚠️ Сервер прислал неполные настройки Firebase."
+        val token = try { fcmToken() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            return@withLock "⚠️ Firebase не выдал токен: ${e.message ?: e.javaClass.simpleName}. Есть ли на телефоне сервисы Google?"
         }
         api.pushRegister(token)
         setTokenPending(ctx, false)
-        setWanted(ctx, true)
-        return "Push-уведомления включены."
+        null
     }
 
-    suspend fun disable(ctx: Context, api: Api): String {
-        api.pushRegister("")
-        setWanted(ctx, false)
-        if (FirebaseApp.getApps(ctx).isNotEmpty()) {
-            try { FirebaseMessaging.getInstance().deleteToken() } catch (e: Exception) { }
+    /** До общего раздела push «Только тревоги» хранил сервер, и переключатели видов ему не мешали: выбор
+     *  переносится в виды на телефоне, а сервер снова шлёт всё. */
+    private suspend fun moveMode(ctx: Context, api: Api, info: PushInfo) {
+        if (info.mode != "alerts") return
+        Cat.entries.filterNot { it.alarm }.forEach { setCat(ctx, it, false) }
+        api.pushMode("all")
+    }
+
+    /** При открытии приложения: дослать боту то, о чём он не знает. Возвращает true, если нужно разрешение. */
+    suspend fun catchUp(ctx: Context, api: Api): Boolean {
+        val info = api.pushInfo()
+        moveMode(ctx, api, info)
+        if (!wanted(ctx)) {
+            if (info.registered) sync(ctx, api)   // выключили без связи
+            return false
         }
-        return "Push-уведомления выключены."
+        if (!info.enabled) return false
+        if (saved(ctx) == null) init(ctx, info.options)
+        if (!permitted(ctx)) return true
+        if (!info.registered || tokenPending(ctx)) sync(ctx, api)
+        return false
     }
 
     /** Нажатие открывает нужный экран приложения (Note.open), а текст уведомления — карточкой сверху. */
@@ -183,7 +190,7 @@ object Push {
         val late = record && SnoozeReceiver.wanted(n) && SnoozeReceiver.resolved(Notes.all(ctx), n)
         if (record) Notes.add(ctx, n)
         if (late) return
-        if (!permitted(ctx)) return
+        if (!wanted(ctx) || !permitted(ctx)) return   // выключили без связи — сервер ещё шлёт
         val cat = n.category
         if (!catOn(ctx, cat) && n.key != TEST_KEY) return
         val id = nextId(ctx)
@@ -287,105 +294,48 @@ class PushService : FirebaseMessagingService() {
     }
 }
 
-/** При открытии приложения: push не выключали кнопкой, а сервер его ещё не знает — включить (с разрешением). */
+/** При открытии приложения: сообщить серверу выбор на телефоне, если он его ещё не знает (с разрешением Android). */
 @Composable
 fun PushAuto(api: Api) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) scope.launch { try { Push.enable(ctx, api) } catch (e: Exception) { } }
+        if (granted) scope.launch { try { Push.sync(ctx, api) } catch (e: Exception) { } }
     }
     LaunchedEffect(Unit) {
         ServersWidget.refresh(ctx)   // открыли приложение — виджет тоже свежий
-        if (!Push.wanted(ctx)) return@LaunchedEffect
-        val info = try { api.pushInfo() } catch (e: Exception) { return@LaunchedEffect }
-        if (!info.enabled) return@LaunchedEffect
-        if (Push.saved(ctx) == null) Push.init(ctx, info.options)
-        when {
-            !Push.permitted(ctx) -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-            !info.registered || Push.tokenPending(ctx) -> try { Push.enable(ctx, api) } catch (e: Exception) { }
-        }
+        val askPermission = try { Push.catchUp(ctx, api) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+        if (askPermission) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
 
-/** Раздел «Push-уведомления» на экране «Ещё»: состояние и кнопка включить/выключить. */
+/** Раздел «🔔 Push-уведомления» на экране «Ещё» (вид — общий PushCard). */
 @Composable
 fun PushSection(api: Api) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("Проверяю push-уведомления…") }
-    var on by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var onlyAlerts by remember { mutableStateOf(false) }
-
-    fun act(block: suspend () -> String) {
-        busy = true
-        scope.launch {
-            status = try { block() } catch (e: ApiError) { e.message ?: "Ошибка" }
-            on = try { api.pushInfo().registered && Push.permitted(ctx) } catch (e: Exception) { on }
-            busy = false
-        }
-    }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) act { Push.enable(ctx, api) }
-        else status = "Без разрешения на уведомления Android их не покажет. Его можно дать в настройках приложения."
-    }
-
+    var unavailable by remember { mutableStateOf<String?>(null) }
+    var trouble by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        val info = try { api.pushInfo() } catch (e: ApiError) { status = e.message ?: ""; return@LaunchedEffect }
-        on = info.registered && Push.permitted(ctx)
-        onlyAlerts = info.mode == "alerts"
-        // Строка состояния: по ней сразу видно, где обрыв (сервер, разрешение Android, Firebase)
-        status = when {
-            !info.enabled -> "⚪ " + Push.offText()
-            !Push.wanted(ctx) -> "⚪ Push выключены на этом телефоне."
-            !Push.permitted(ctx) -> "⚠️ Нет разрешения Android на уведомления — нажмите «Включить»."
-            FirebaseApp.getApps(ctx).isEmpty() -> "⚠️ Firebase не запустился — нажмите «Включить» (нужны сервисы Google)."
-            !info.registered -> "⚠️ Сервер не знает этот телефон — нажмите «Включить»."
-            else -> "✅ Push-уведомления включены."
+        // Строка состояния: по ней сразу видно, где обрыв (сервер, Firebase, регистрация)
+        val info = try { api.pushInfo() } catch (e: ApiError) {
+            trouble = ctx.getString(R.string.push_no_link)
+            return@LaunchedEffect
+        }
+        unavailable = if (info.enabled) null else "⚪ " + Push.offText()
+        trouble = when {
+            FirebaseApp.getApps(ctx).isEmpty() -> "⚠️ Firebase не запустился (нужны сервисы Google)."
+            !info.registered -> ctx.getString(R.string.push_off_server)
+            else -> null
         }
     }
-
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("🔔 Push-уведомления")
-        Text(status, style = MaterialTheme.typography.bodySmall)
-        if (on) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { act { Push.disable(ctx, api) } }, enabled = !busy) { Text("Выключить") }
-            OutlinedButton(onClick = { Push.openSettings(ctx) }) { Text("🔊 Звук по видам") }
-        }
-        else Button(onClick = {
-            if (Push.permitted(ctx)) act { Push.enable(ctx, api) } else ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }, enabled = !busy) { Text("Включить") }
-        if (on) Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Только тревоги")
-                Text("Без отчётов, сводок, новостей хостингов, тарифов и итогов действий.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(checked = onlyAlerts, enabled = !busy, onCheckedChange = { v ->
-                busy = true
-                scope.launch {
-                    try { api.pushMode(if (v) "alerts" else "all"); onlyAlerts = v }
-                    catch (e: ApiError) { status = e.message ?: "Ошибка" }
-                    busy = false
-                }
-            })
-        }
-        if (on) {
-            Text("Какие виды показывать на этом телефоне", style = MaterialTheme.typography.titleSmall)
-            Text("Выключенные не появляются в шторке, но остаются в истории «🔔 Уведомления». Пробный /app test " +
-                "приходит всегда. Звук каждого вида — кнопкой «🔊 Звук по видам».", style = MaterialTheme.typography.bodySmall)
-            Cat.entries.forEach { c -> CatSwitch(c) }
-        }
-    }
-}
-
-@Composable
-private fun CatSwitch(c: Cat) {
-    val ctx = LocalContext.current
-    var checked by remember { mutableStateOf(Push.catOn(ctx, c)) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("${c.icon} ${c.label}", Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = { v -> Push.setCat(ctx, c, v); checked = v })
-    }
+    PushCard(
+        unavailable = unavailable,
+        trouble = trouble,
+        wanted = Push.wanted(ctx),
+        onWanted = { Push.setWanted(ctx, it) },
+        kinds = Cat.entries.map { PushKind(it.id, "${it.icon} ${it.label}", it.alarm) },
+        off = Cat.entries.filterNot { Push.catOn(ctx, it) }.map { it.id }.toSet(),
+        onOff = { off -> Cat.entries.forEach { Push.setCat(ctx, it, it.id !in off) } },
+        sync = { try { Push.sync(ctx, api) } catch (e: ApiError) { ctx.getString(R.string.push_no_link) } },
+    )
 }

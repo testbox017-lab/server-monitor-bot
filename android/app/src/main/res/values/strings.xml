@@ -6,6 +6,22 @@
     <string name="widget_refresh_hint">нажмите, чтобы обновить</string>
     <string name="widget_description">Серверы: CPU, RAM, диск и алерты</string>
 
+    <!-- раздел «Push-уведомления» (PushCard.kt), одинаковый во всех приложениях -->
+    <string name="push_section">🔔 Push-уведомления</string>
+    <string name="push_on">✅ Push-уведомления включены.</string>
+    <string name="push_off_server">⚠️ Бот ещё не знает этот телефон. Нажмите «Повторить».</string>
+    <string name="push_no_perm">⚠️ Нет разрешения Android на уведомления. Нажмите «Включить».</string>
+    <string name="push_off_user">⚪ Push выключены на этом телефоне.</string>
+    <string name="push_enable">Включить</string>
+    <string name="push_disable">Выключить</string>
+    <string name="push_sound">🔊 Звук по видам</string>
+    <string name="push_retry">🔄 Повторить</string>
+    <string name="push_no_link">⚠️ Нет связи с ботом: он узнает о выборе позже. На телефоне выбор уже действует.</string>
+    <string name="push_only">Только тревоги</string>
+    <string name="push_only_hint">Без обновлений, отчётов, новостей хостингов, тарифов и итогов действий.</string>
+    <string name="push_kinds">Какие виды показывать на этом телефоне</string>
+    <string name="push_kinds_hint">Выключенные не появляются в шторке, но остаются в «🔔 Уведомлениях». Пробный /app test приходит всегда.</string>
+
     <!-- раздел «Обновление приложения» (AppUpdate.kt), одинаковый во всех приложениях -->
     <string name="upd_title">⬆️ Обновление приложения</string>
     <string name="upd_installed">Установлена версия %1$s</string>

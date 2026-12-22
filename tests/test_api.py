@@ -351,6 +351,7 @@ class ApiFunnelTest(unittest.TestCase):
 
     def test_switching_tailscale_is_not_news(self):
         sent = mock.AsyncMock()
+        web = {"x-forwarded-host": "srv.tail1234.ts.net"}   # tailscaled ставит его и на запросы из сети Tailscale
         fun = {"tailscale-funnel-request": "?1", "x-forwarded-for": "203.0.113.5", "authorization": "Bearer "}
 
         async def go(token):
@@ -358,9 +359,11 @@ class ApiFunnelTest(unittest.TestCase):
                 h = dict(fun, authorization="Bearer " + token)
                 h["x-forwarded-for"] = f"203.0.113.{i + 1}"
                 await drained(api.route("GET", "/api/v1/ping", h, "100.64.0.1", now=NOW))
-                await drained(api.route("GET", "/api/v1/ping", {"authorization": "Bearer " + token}, "100.64.0.1", now=NOW))
+                direct = dict(web, authorization="Bearer " + token)
+                await drained(api.route("GET", "/api/v1/ping", direct, "100.64.0.1", now=NOW))
         with mock.patch.object(api, "conf", return_value=FUNNEL):
-            token = json.loads(call("/api/v1/link", self.qr, ip="100.64.0.1", method="POST")[2])["token"]
+            token = json.loads(asyncio.run(drained(api.route(
+                "POST", "/api/v1/link", dict(web, authorization="Bearer " + self.qr), "100.64.0.1", now=NOW)))[2])["token"]
             api.SEEN.clear()
             with mock.patch.object(api, "broadcast", sent), mock.patch.object(api, "APP", mock.MagicMock()):
                 asyncio.run(go(token))
@@ -389,6 +392,49 @@ class ApiFunnelTest(unittest.TestCase):
             self.assertEqual(codes[-1], 429)
         self.assertEqual(api.funnel_ip({"x-forwarded-for": "1.2.3.4, 5.6.7.8"}), "funnel:1.2.3.4")
         self.assertEqual(api.funnel_ip({"x-forwarded-for": "<script>"}), "funnel:?")
+
+    def test_tailscale_device_is_refused_over_funnel(self):
+        direct, web = api.add_device("Основной", now=NOW), {"x-forwarded-host": "srv.tail1234.ts.net"}
+        with mock.patch.object(api, "conf", return_value=FUNNEL):
+            main = json.loads(call("/api/v1/link", direct, method="POST")[2])["token"]
+            self.assertEqual(api.find_device("Основной")["way"], "net")
+            self.assertEqual(fcall("/api/v1/ping", main)[0], 401)
+            self.assertEqual(call("/api/v1/ping", main)[0], 200)
+            # Сборка Funnel, подключённая при включённом Tailscale: tailscaled ставит X-Forwarded-Host и без Funnel
+            headers = dict(web, authorization="Bearer " + self.qr)
+            res = asyncio.run(drained(api.route("POST", "/api/v1/link", headers, "100.64.0.1", now=NOW)))
+            token = json.loads(res[2])["token"]
+            self.assertEqual(api.find_device("Телефон")["way"], "web")
+            self.assertEqual(fcall("/api/v1/ping", token)[0], 200)
+            # Устройство без пометки (подключено раньше): путь запоминается по первому запросу
+            for first, way, code in ((fcall, "web", 200), (call, "net", 401)):
+                S.set("api_devices", [{k: v for k, v in d.items() if k != "way"} for d in api.devices()])
+                self.assertEqual(first("/api/v1/ping", token)[0], 200)
+                self.assertEqual(api.find_device("Телефон")["way"], way)
+                self.assertEqual(fcall("/api/v1/ping", token)[0], code)
+
+    def test_funnel_actions_off(self):
+        qr = api.add_device("Полный", now=NOW, scope=api.SCOPE_ACTIONS)
+        with mock.patch.object(api, "conf", return_value=FUNNEL):
+            token = json.loads(fcall("/api/v1/link", qr, method="POST")[2])["token"]
+            self.assertTrue(json.loads(fcall("/api/v1/servers/local/actions", token)[2])["enabled"])
+            self.assertNotIn("только просмотр", api.devices_text())
+        posts = ("actions/prepare?server=local&kind=reboot", "actions/confirm?token=x", "alerts/ackall",
+                 "servers/local/speed?target=0")
+        with mock.patch.object(api, "conf", return_value=dict(FUNNEL, funnel_actions=False)), \
+                mock.patch.object(api.speedtest, "run") as run, mock.patch.object(api, "updates_data") as upd:
+            for p in posts:
+                status, _ct, body = fcall("/api/v1/" + p, token, method="POST")
+                self.assertEqual(status, 409, p)
+                self.assertIn("api.funnel_actions", json.loads(body)["error"])
+            self.assertEqual(fcall("/api/v1/servers/local/updates?refresh=1", token)[0], 409)
+            run.assert_not_called()
+            upd.assert_not_called()
+            self.assertFalse(json.loads(fcall("/api/v1/servers/local/actions", token)[2])["enabled"])
+            self.assertIn("только просмотр", api.devices_text())
+            self.assertEqual(fcall("/api/v1/alerts", token)[0], 200)                       # смотреть можно
+            self.assertEqual(call("/api/v1/alerts/ackall", token, method="POST")[0], 200)  # через Tailscale — всё
+            self.assertEqual(fcall("/api/v1/logout", token, method="POST")[0], 200)
 
     def test_uri_and_caption(self):
         uri = api.connect_uri("http://100.64.0.1:8787", "mb_a-b", "https://srv.ts.net")
@@ -444,8 +490,10 @@ class ApiActionsTest(unittest.TestCase):
         self.assertEqual(json.loads(body)["targets"][0]["name"], "Cloudflare")
         res = {"host": "speed.cloudflare.com", "ping_ms": 3, "down_bps": 9e8, "up_bps": 5e8}
         with mock.patch.object(api.speedtest, "run", return_value=(res, "")) as run:
-            st, _c, body = call("/api/v1/servers/local/speed?target=0", self.read, method="POST")
-            self.assertEqual(call("/api/v1/servers/local/speed?target=99", self.read, method="POST")[0], 400)
+            st, _c, body = call("/api/v1/servers/local/speed?target=0", self.full, method="POST")
+            self.assertEqual(call("/api/v1/servers/local/speed?target=99", self.full, method="POST")[0], 400)
+            # Токен только для просмотра не нагружает сервер
+            self.assertEqual(call("/api/v1/servers/local/speed?target=0", self.read, method="POST")[0], 403)
         self.assertEqual(st, 200)
         self.assertTrue(json.loads(body)["ok"])
         run.assert_called_once_with("", None)
@@ -457,7 +505,9 @@ class ApiActionsTest(unittest.TestCase):
                                        [Btn("⬆️ Установить все (5)", callback_data="pkg:go:all")]])
         with mock.patch("settings_menu.pkg_view", return_value=("<b>📦</b>", markup)), \
                 mock.patch.object(api.ACT, "_helper", return_value=(True, "")) as helper:
-            st, _c, body = call("/api/v1/servers/local/updates?refresh=1", self.read)
+            st, _c, body = call("/api/v1/servers/local/updates?refresh=1", self.full)
+            self.assertEqual(call("/api/v1/servers/local/updates?refresh=1", self.read)[0], 403)
+            self.assertEqual(call("/api/v1/servers/local/updates", self.read)[0], 200)
         data = json.loads(body)
         self.assertEqual((st, data["html"]), (200, "<b>📦</b>"))
         self.assertEqual([i["mode"] for i in data["install"]], ["security", "all"])

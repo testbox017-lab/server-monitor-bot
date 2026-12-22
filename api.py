@@ -6,11 +6,14 @@
       port: 8787
       url: http://100.101.102.103:8787   # как к нему обращается телефон (по умолчанию http://listen:port)
       funnel_url: https://сервер.tailnet.ts.net   # публичный адрес Tailscale Funnel для приложения «Монитор · Funnel»
+      funnel_actions: false     # через Funnel только смотреть (по умолчанию действия можно, с токеном /app full)
 
 Tailscale Funnel (приложение без Tailscale на телефоне): tailscaled принимает HTTPS из интернета и передаёт запрос
 сюда с заголовком Tailscale-Funnel-Request (подделку снаружи он стирает) и настоящим IP в X-Forwarded-For. Такие
 запросы без funnel_url в config.yaml — 403 (выключатель), лимит — FUNNEL_RATE запросов в минуту на IP, неверные токены
-считаются по настоящему IP. Токен из QR-кода через Funnel годится только для обмена на постоянный (POST /link) и
+считаются по настоящему IP. Устройство, которое ходит прямо по адресу Tailscale (основное приложение), через Funnel не
+пускаем (поле way, note_way): его токен из интернета бесполезен. api.funnel_actions: false — через Funnel только
+просмотр, без действий. Токен из QR-кода через Funnel годится только для обмена на постоянный (POST /link) и
 QR_LINK_TTL секунд; через Tailscale он работает как раньше (старые версии приложения).
 
 Доступ — по токену устройства: /app add Телефон в Telegram выдаёт QR-код с адресом и токеном, в settings.json
@@ -31,6 +34,7 @@ QR_LINK_TTL секунд; через Tailscale он работает как ра
   GET /api/v1/hosting?what=billing|stock|news[&refresh=1]  «💰 Оплата», «📦 Тарифы», «📣 Хостинги»: HTML и ссылки
   POST /api/v1/link                     обменять токен из QR-кода на постоянный: {"token", "device"}; сообщение
                                         с QR-кодом сразу удаляется. Постоянный токен возвращается как есть.
+Тест скорости (POST) и updates?refresh=1 (apt update) — тоже только с токеном «с действиями»: они нагружают сервер.
 Действия — только с токеном «с действиями» (/app full Имя), всегда в два шага, как кнопки бота:
   POST /api/v1/logout — «Выйти» в приложении: токен этого устройства отзывается (как /app revoke)
   POST /api/v1/actions/prepare?server=ID&kind=ctr|svc|ban|unban|reboot|clean|img&arg=…  → token и текст подтверждения
@@ -135,6 +139,11 @@ def funnel_url(c: dict | None = None) -> str:
     return url if url.startswith("https://") else ""
 
 
+def funnel_actions() -> bool:
+    """Можно ли действия через Funnel: api.funnel_actions (по умолчанию да)."""
+    return (conf() or {}).get("funnel_actions", True) is not False
+
+
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -188,6 +197,16 @@ def linked_again(old_hash: str, ip: str, now: float) -> str | None:
         LINKED.pop(h, None)
     x = LINKED.get(old_hash)
     return x["token"] if x and x["ip"] == ip and check_token(x["token"]) else None
+
+
+def note_way(dev: dict, web: bool) -> None:
+    """Каким путём устройство пришло впервые: web — через HTTPS-прокси Tailscale (сборка Funnel, и с включённым
+    Tailscale на телефоне тоже), net — прямо на адрес API (основное приложение). Записывается один раз; net
+    через Funnel больше не пускаем."""
+    if dev.get("way"):
+        return
+    way = "web" if web else "net"
+    S.set("api_devices", [dict(d, way=way) if d["name"] == dev["name"] else d for d in devices()])
 
 
 def revoke_device(name: str) -> bool:
@@ -496,9 +515,18 @@ def action_targets(sid: str) -> tuple[list[str], list[str]]:
     return remote.watched_containers(srv, data), [str(x) for x in data.get("allowed_services") or []]
 
 
-def actions_data(sid: str, dev: dict) -> dict:
+def denied(dev: dict, locked: bool) -> tuple[int, str, bytes] | None:
+    """Отказ в действии: токен только для просмотра или действия через Funnel выключены (locked)."""
+    if not can_act(dev):
+        return _err(403, "this token is read-only: /app full NAME")
+    if locked:   # 409, а не 403: этот текст приложение показывает как есть
+        return _err(409, _('Действия через интернет выключены на сервере (api.funnel_actions в config.yaml)'))
+    return None
+
+
+def actions_data(sid: str, dev: dict, locked: bool = False) -> dict:
     ctrs, svcs = action_targets(sid)
-    return {"id": sid, "enabled": actions_on(), "allowed": can_act(dev), "containers": ctrs, "services": svcs,
+    return {"id": sid, "enabled": actions_on() and not locked, "allowed": can_act(dev), "containers": ctrs, "services": svcs,
             "kinds": list(ACTION_KINDS)}
 
 
@@ -664,7 +692,12 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
         # Через интернет токен из QR-кода — только для обмена, и недолго: снимок чата не даёт доступа
         note_fail(ip, now)
         return _err(401, "QR token expired: /app add again" if path == ["link"] else "exchange the QR token first")
+    if funnel and dev.get("way") == "net":
+        note_fail(ip, now)
+        return _err(401, "this device is connected through Tailscale only")
     FAILS.pop(ip, None)
+    note_way(dev, funnel or "x-forwarded-host" in headers)   # заголовок ставит tailscaled на всё, что идёт через него
+    locked = funnel and not funnel_actions()
     _seen(dev["name"], ip, funnel)
     post_only = ((path[:1] == ["actions"] and path[1:2] != ["job"]) or (path[:1] == ["alerts"] and len(path) == 2)
                  or path in (["logout"], ["link"]))
@@ -692,19 +725,26 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             if len(path) == 2:
                 return _json(200, await asyncio.to_thread(card_data, sid))
             if path[2] == "actions":
-                return _json(200, actions_data(sid, dev))
+                return _json(200, actions_data(sid, dev, locked))
             if path[2] == "banned":
                 return _json(200, await asyncio.to_thread(banned_data, sid))
             if path[2] == "speed":
                 if method == "GET":
                     return _json(200, speed_targets())
+                no = denied(dev, locked)   # до 140 МБ трафика за тест
+                if no:
+                    return no
                 try:
                     idx = int(query.get("target", "0"))
                 except ValueError:
                     return _err(400, "target: number")
                 return _json(*await asyncio.to_thread(speed_run, sid, idx))
             if path[2] == "updates":
-                return _json(200, await asyncio.to_thread(updates_data, sid, query.get("refresh") == "1"))
+                refresh = query.get("refresh") == "1"
+                no = denied(dev, locked) if refresh else None   # apt update на сервере
+                if no:
+                    return no
+                return _json(200, await asyncio.to_thread(updates_data, sid, refresh))
             if path[2] == "procs":
                 by = query.get("by", "cpu")
                 if by not in ("cpu", "mem"):
@@ -747,8 +787,9 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
         if path == ["alerts"]:
             return _json(200, alerts_data(now))
         if path[:1] == ["alerts"] and len(path) == 2:
-            if not can_act(dev):
-                return _err(403, "this token is read-only: /app full NAME")
+            no = denied(dev, locked)
+            if no:
+                return no
             return _json(*alert_op(path[1], query, now))
         if path == ["incidents"]:
             try:
@@ -757,8 +798,9 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 return _err(400, "n: number")
             return _json(200, await asyncio.to_thread(incidents_data, n))
         if path[:1] == ["actions"] and len(path) == 2:
-            if not can_act(dev):
-                return _err(403, "this token is read-only: /app full NAME")
+            no = denied(dev, locked)
+            if no:
+                return no
             if not actions_on():
                 return _err(403, "actions are disabled in config.yaml")
             if path[1] == "prepare":
@@ -949,6 +991,8 @@ def devices_text() -> str:
         lines.append(_('Адрес API: <code>{url}</code>', url=html.escape(base_url(c))))
         if funnel_url(c):
             lines.append(_('Адрес Funnel (из интернета, без Tailscale): <code>{url}</code>', url=html.escape(funnel_url(c))))
+            if not funnel_actions():
+                lines.append(_('Через Funnel — только просмотр, действия выключены (api.funnel_actions).'))
         lines.append(_('Push-уведомления: включены.') if push.conf() is not None else
                      _('Push-уведомления: выключены (секция push в config.yaml, см. README).'))
     devs = devices()

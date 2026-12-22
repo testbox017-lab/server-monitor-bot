@@ -479,6 +479,10 @@ UK = {
         'З цього телефона: натисніть на посилання (скопіюється), у застосунку — «📋 Вставить ссылку»:',
     'Адрес Funnel (из интернета, без Tailscale): <code>{url}</code>':
         'Адреса Funnel (з інтернету, без Tailscale): <code>{url}</code>',
+    'Действия через интернет выключены на сервере (api.funnel_actions в config.yaml)':
+        'Дії через інтернет вимкнено на сервері (api.funnel_actions у config.yaml)',
+    'Через Funnel — только просмотр, действия выключены (api.funnel_actions).':
+        'Через Funnel — лише перегляд, дії вимкнено (api.funnel_actions).',
     'Второе приложение на том же телефоне («Монитор · Funnel») подключайте под другим именем: /app add с тем же именем заменяет устройство.':
         'Другий застосунок на тому ж телефоні («Монитор · Funnel») підключайте під іншим ім’ям: /app add з тим самим ім’ям замінює пристрій.',
     '🗑 Доступ устройства «{name}» отозван.':
@@ -1008,6 +1012,10 @@ EN = {
         'From this phone: tap the link (it gets copied), then tap the 📋 button in the app:',
     'Адрес Funnel (из интернета, без Tailscale): <code>{url}</code>':
         'Funnel address (from the internet, no Tailscale): <code>{url}</code>',
+    'Действия через интернет выключены на сервере (api.funnel_actions в config.yaml)':
+        'Actions over the internet are turned off on the server (api.funnel_actions in config.yaml)',
+    'Через Funnel — только просмотр, действия выключены (api.funnel_actions).':
+        'Funnel is view-only, actions are off (api.funnel_actions).',
     'Второе приложение на том же телефоне («Монитор · Funnel») подключайте под другим именем: /app add с тем же именем заменяет устройство.':
         'Connect the second app on the same phone (Monitor · Funnel) under a different name: /app add with the same name replaces the device.',
     '🗑 Доступ устройства «{name}» отозван.':

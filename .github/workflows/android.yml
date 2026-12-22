@@ -4,10 +4,11 @@ name: android
 # funnel («Монитор · Funnel», через Tailscale Funnel, пакет ….funnel — ставится рядом с основным).
 # На PR и push в main — тесты и debug-APK обеих сборок в артефактах.
 # Выпуск (release-APK, подписанный ключом из секретов, в GitHub Releases):
-#  - сам после мержа в main, если менялась папка android/: следующий номер (последний тег app-vX.Y.Z, Z+1),
+#  - сам после мержа в main, если менялась папка android/: следующий номер, общий для обеих сборок
+#    (.github/scripts/app-version.sh: мелкое обновление — Z+1, крупное — поднять X.Y в android/version.txt),
 #    тег и выпуск создаются здесь же (тег от GITHUB_TOKEN другие workflow не запускает — поэтому всё в одном job);
-#  - вручную — тегом app-vX.Y.Z (или выпуском на странице Releases с таким тегом), только основная сборка.
-# Funnel выпускается вместе с основной (автовыпуск), своя нумерация: prerelease funnel-vX.Y.Z (не «Latest» — по
+#  - вручную — тегом app-vX.Y.Z (или выпуском на странице Releases с таким тегом).
+# Funnel выпускается вместе с основной и с тем же номером: prerelease funnel-vX.Y.Z (не «Latest» — по
 # «Latest» проверяет обновления основное приложение) и постоянный prerelease funnel-latest: funnel-version.txt
 # (номер для «Проверить обновления») и monitor-funnel.apk по неизменной ссылке.
 on:
@@ -15,7 +16,7 @@ on:
     branches: [main]
     tags: ["app-v*"]
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", ".github/workflows/android.yml", ".github/scripts/app-version.sh"]
 
 permissions:
   contents: read
@@ -66,43 +67,34 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
+          # Один номер для обеих сборок, правила — в самом скрипте; VERSION пуст — более новый код уже выпущен
+          OUT=$(bash ../.github/scripts/app-version.sh)
+          VERSION=$(sed -n 's/^version=//p' <<< "$OUT")
+          if [ -z "$VERSION" ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Что уже выпущено под этим номером: при перезапуске упавшей сборки довыпускаем только недостающее
+          APP_DONE=$(git tag -l "app-v$VERSION")
+          FUNNEL_DONE=$(git tag -l "funnel-v$VERSION")
           if [[ "$GITHUB_REF" == refs/tags/app-v* ]]; then
-            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-            echo "version=${GITHUB_REF_NAME#app-v}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Что из этого коммита уже выпущено (тег на нём или на более новом): при перезапуске упавшей сборки
-          # довыпускаем только недостающее — раньше Funnel после сбоя ждал следующего изменения в android/
-          APP_DONE=$(git tag -l 'app-v*' --contains "$GITHUB_SHA" | head -1)
-          FUNNEL_DONE=$(git tag -l 'funnel-v*' --contains "$GITHUB_SHA" | head -1)
-          if [ -n "$APP_DONE" ] && [ -n "$FUNNEL_DONE" ]; then
-            echo "Уже выпущено: $APP_DONE, $FUNNEL_DONE"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
-              || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "Нет прежнего коммита — не с чем сравнить"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ; then
-            echo "Папка android/ не менялась — выпуск не нужен"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ -n "$APP_DONE" ]; then
-            echo "Основная сборка уже выпущена или выпускается по тегу: $APP_DONE"
+            APP_DONE=""       # выпуск создан вручную вместе с тегом — APK в него ещё надо положить
           else
-            LAST=$(git tag -l 'app-v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
-            LAST=${LAST#app-v}; LAST=${LAST:-0.0.0}
-            IFS=. read -r MA MI PA <<< "$LAST"
-            VERSION="$MA.$MI.$((PA + 1))"
-            echo "Выпуск $VERSION (прежний $LAST)"
+            if [ -n "$APP_DONE" ] && [ -n "$FUNNEL_DONE" ]; then
+              echo "Уже выпущено: $APP_DONE, $FUNNEL_DONE"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+                || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              echo "Нет прежнего коммита — не с чем сравнить"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ; then
+              echo "Папка android/ не менялась — выпуск не нужен"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          fi
+          if [ -n "$APP_DONE" ]; then echo "Основная сборка уже выпущена: $APP_DONE"; else
             echo "tag=app-v$VERSION" >> "$GITHUB_OUTPUT"
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           fi
-          if [ -n "$FUNNEL_DONE" ]; then echo "Funnel уже выпущен: $FUNNEL_DONE"; exit 0; fi
-          # Funnel — своя нумерация от последнего funnel-vX.Y.Z (первый выпуск — 0.1.0)
-          FLAST=$(git tag -l 'funnel-v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
-          FLAST=${FLAST#funnel-v}
-          if [ -z "$FLAST" ]; then FVERSION=0.1.0; else IFS=. read -r MA MI PA <<< "$FLAST"; FVERSION="$MA.$MI.$((PA + 1))"; fi
-          echo "Funnel $FVERSION (прежний ${FLAST:-нет})"
-          echo "funnel=$FVERSION" >> "$GITHUB_OUTPUT"
+          if [ -n "$FUNNEL_DONE" ]; then echo "Funnel уже выпущен: $FUNNEL_DONE"; else
+            echo "funnel=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v5
         if: steps.ver.outputs.skip != 'true'
         with:
@@ -133,9 +125,9 @@ jobs:
           notes() {  # $1 — префикс тега, $2 — номер этого выпуска
             local last
             last=$(git tag -l "$1[0-9]*" --sort=-v:refname | grep -vxF "$1$2" | head -1)
-            git log --no-merges -n 12 --format='• %s' ${last:+"$last.."}"$GITHUB_SHA" -- app/src
+            git log --no-merges -n 12 --format='• %s' ${last:+"$last.."}"$GITHUB_SHA" -- app/src version.txt
           }
-          # У сборок своя нумерация — две команды с разными -PappVersion
+          # Две команды: при перезапуске может не хватать только одной сборки
           if [ -n "$VERSION" ]; then
             ./gradlew --no-daemon testTailnetReleaseUnitTest assembleTailnetRelease -PappVersion="$VERSION"
             cp app/build/outputs/apk/tailnet/release/app-tailnet-release.apk "$RUNNER_TEMP/monitor-$VERSION.apk"

@@ -43,11 +43,10 @@
 - Если QR пришёл на этот же телефон: нажмите в Telegram на ссылку под QR-кодом (скопируется) → «📋 Вставить ссылку»,
   или снимок экрана → «🖼 QR из фото». Ссылка `monitorbot://connect…` при двух сборках спросит, каким приложением открыть.
 - Push: в проекте Firebase нужно второе Android-приложение `….funnel` и новый `google-services.json` на сервере.
-- Обновления: выпуски `funnel-vX.Y.Z` (своя нумерация, prerelease) и постоянная ссылка на последний APK —
+- Обновления: выпуски `funnel-vX.Y.Z` (номер тот же, что у основного, prerelease) и постоянная ссылка на последний APK —
   [funnel-latest](https://github.com/testbox017-lab/server-monitor-bot/releases/tag/funnel-latest) (`monitor-funnel.apk`).
   «🔄 Проверить обновления» в этой сборке смотрит `funnel-latest/funnel-version.txt`.
 - Проверять при **выключенном** Tailscale на телефоне: с включённым MagicDNS адрес `.ts.net` идёт через tailnet.
-- Первый выпуск Funnel — `funnel-v0.1.0`; дальше номер растёт сам с каждым изменением в `android/`.
 
 ## Сборка
 
@@ -77,14 +76,15 @@ keytool -genkeypair -v -keystore monitor-release.jks -alias monitor -keyalg RSA 
 `ANDROID_KEY_PASSWORD`. Файл `monitor-release.jks` сохраните в надёжном месте: без него обновления не встанут
 поверх установленной версии.
 
-**Выпуск сам:** после мержа в `main`, где менялась папка `android/`, сборка берёт следующий номер (последний тег
-`app-vX.Y.Z` → `Z+1`), создаёт тег и выпуск и прикладывает APK — через 5–7 минут «🔄 Проверить обновления» в приложении
-его увидит. Номер с новым X или Y (например `app-v0.4.0`) — вручную, как ниже.
+**Выпуск сам:** после мержа в `main`, где менялась папка `android/`, сборка берёт следующий номер, один для
+обеих сборок (`.github/scripts/app-version.sh`), создаёт теги и выпуски и прикладывает APK — через 5–7 минут «🔄 Проверить обновления» в приложении
+его увидит. Мелкое обновление — последняя цифра +1; крупное — поднять `X.Y` в `android/version.txt` в том же PR,
+выйдет `X.Y.0`.
 Если сборка упала на полпути, «Re-run failed jobs» довыпустит только недостающую сборку.
 
-Выпуск вручную: `git tag app-v0.1.0 && git push origin app-v0.1.0` — или на GitHub: Releases → Draft a new release →
-Choose a tag → ввести `app-v0.1.0` (Create new tag, ветка main) → Publish release. Сборка сама добавит APK
-`monitor-0.1.0.apk` к этому выпуску через 5–7 минут.
+Выпуск вручную: `git tag app-v1.2.0 && git push origin app-v1.2.0` — или на GitHub: Releases → Draft a new release →
+Choose a tag → ввести `app-v1.2.0` (Create new tag, ветка main) → Publish release. Сборка сама добавит APK
+`monitor-1.2.0.apk` к этому выпуску через 5–7 минут.
 
 ## Локально
 

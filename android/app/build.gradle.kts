@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Версия приходит из тега app-vX.Y.Z (у сборки funnel — funnel-vX.Y.Z, своя нумерация; workflow передаёт
-// -PappVersion=X.Y.Z для каждой сборки отдельно), локально — 0.1.0
+// Версия одна для обеих сборок: номер считает .github/scripts/app-version.sh, workflow передаёт
+// -PappVersion=X.Y.Z; локально — 0.1.0
 val appVersion = (findProperty("appVersion") as String?) ?: "0.1.0"
 val parts = appVersion.split(".").map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
 val appVersionCode = parts[0] * 10000 + parts[1] * 100 + parts[2]

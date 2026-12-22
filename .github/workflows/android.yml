@@ -71,8 +71,12 @@ jobs:
             echo "version=${GITHUB_REF_NAME#app-v}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -n "$(git tag --points-at "$GITHUB_SHA" 'app-v*')" ]; then
-            echo "У коммита уже есть тег app-v* — выпуск делается по нему"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          # Что из этого коммита уже выпущено (тег на нём или на более новом): при перезапуске упавшей сборки
+          # довыпускаем только недостающее — раньше Funnel после сбоя ждал следующего изменения в android/
+          APP_DONE=$(git tag -l 'app-v*' --contains "$GITHUB_SHA" | head -1)
+          FUNNEL_DONE=$(git tag -l 'funnel-v*' --contains "$GITHUB_SHA" | head -1)
+          if [ -n "$APP_DONE" ] && [ -n "$FUNNEL_DONE" ]; then
+            echo "Уже выпущено: $APP_DONE, $FUNNEL_DONE"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
               || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
@@ -81,13 +85,18 @@ jobs:
           if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ; then
             echo "Папка android/ не менялась — выпуск не нужен"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          LAST=$(git tag -l 'app-v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
-          LAST=${LAST#app-v}; LAST=${LAST:-0.0.0}
-          IFS=. read -r MA MI PA <<< "$LAST"
-          VERSION="$MA.$MI.$((PA + 1))"
-          echo "Выпуск $VERSION (прежний $LAST)"
-          echo "tag=app-v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ -n "$APP_DONE" ]; then
+            echo "Основная сборка уже выпущена или выпускается по тегу: $APP_DONE"
+          else
+            LAST=$(git tag -l 'app-v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+            LAST=${LAST#app-v}; LAST=${LAST:-0.0.0}
+            IFS=. read -r MA MI PA <<< "$LAST"
+            VERSION="$MA.$MI.$((PA + 1))"
+            echo "Выпуск $VERSION (прежний $LAST)"
+            echo "tag=app-v$VERSION" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "$FUNNEL_DONE" ]; then echo "Funnel уже выпущен: $FUNNEL_DONE"; exit 0; fi
           # Funnel — своя нумерация от последнего funnel-vX.Y.Z (первый выпуск — 0.1.0)
           FLAST=$(git tag -l 'funnel-v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
           FLAST=${FLAST#funnel-v}
@@ -121,10 +130,12 @@ jobs:
           FVERSION: ${{ steps.ver.outputs.funnel }}
         run: |
           # У сборок своя нумерация — две команды с разными -PappVersion
-          ./gradlew --no-daemon testTailnetReleaseUnitTest assembleTailnetRelease -PappVersion="$VERSION"
-          cp app/build/outputs/apk/tailnet/release/app-tailnet-release.apk "$RUNNER_TEMP/monitor-$VERSION.apk"
-          # Контрольная сумма: приложение сверяет с ней скачанный APK («🔄 Проверить обновления»)
-          (cd "$RUNNER_TEMP" && sha256sum "monitor-$VERSION.apk" > "monitor-$VERSION.apk.sha256")
+          if [ -n "$VERSION" ]; then
+            ./gradlew --no-daemon testTailnetReleaseUnitTest assembleTailnetRelease -PappVersion="$VERSION"
+            cp app/build/outputs/apk/tailnet/release/app-tailnet-release.apk "$RUNNER_TEMP/monitor-$VERSION.apk"
+            # Контрольная сумма: приложение сверяет с ней скачанный APK («🔄 Проверить обновления»)
+            (cd "$RUNNER_TEMP" && sha256sum "monitor-$VERSION.apk" > "monitor-$VERSION.apk.sha256")
+          fi
           if [ -n "$FVERSION" ]; then
             ./gradlew --no-daemon testFunnelReleaseUnitTest assembleFunnelRelease -PappVersion="$FVERSION"
             cp app/build/outputs/apk/funnel/release/app-funnel-release.apk "$RUNNER_TEMP/monitor-funnel-$FVERSION.apk"
@@ -132,7 +143,7 @@ jobs:
           fi
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Выпуск на GitHub
-        if: steps.ver.outputs.skip != 'true'
+        if: steps.ver.outputs.skip != 'true' && steps.ver.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}

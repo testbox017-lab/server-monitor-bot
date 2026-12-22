@@ -8,6 +8,20 @@ import org.junit.Test
 
 class ConnectTest {
     @Test
+    fun rejectsBadPort() {
+        // OkHttp на таком адресе бросил бы исключение, и приложение закрылось бы
+        assertNull(normalizeUrl("https://srv.ts.net:99999", httpsOnly = true))
+        assertEquals("https://srv.ts.net:8443", normalizeUrl("https://srv.ts.net:8443/", httpsOnly = true))
+    }
+
+    @Test
+    fun keepsTableColumns() {
+        val nb = "\u00A0"
+        assertEquals("<b>a  b</b><pre>$nb${nb}CPU%$nb${nb}Имя x\n${nb}1.0</pre>",
+            keepColumns("<b>a  b</b><pre>  CPU%  Имя x\n 1.0</pre>"))
+    }
+
+    @Test
     fun parsesBotQr() {
         // То же, что выдаёт api.connect_uri в боте (тест test_conf_and_uri)
         val c = parseConnectUri("monitorbot://connect?url=http%3A%2F%2F100.64.0.1%3A8787&token=mb_a-b_0123456789", funnel = false)

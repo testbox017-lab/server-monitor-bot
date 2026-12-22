@@ -17,10 +17,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -64,6 +66,7 @@ object Lock {
 fun LockSection() {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(Lock.enabled(ctx)) }
+    val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("🔒 Отпечаток перед действиями")
@@ -72,6 +75,14 @@ fun LockSection() {
                 else "На телефоне нет блокировки экрана — подтверждать нечем, действия выполняются без него.",
                 style = MaterialTheme.typography.bodySmall)
         }
-        Switch(checked = on, onCheckedChange = { on = it; Lock.setEnabled(ctx, it) })
+        Switch(checked = on, onCheckedChange = { v ->
+            scope.launch {
+                // Выключить защиту — тоже только с отпечатком, иначе её снимет любой, у кого телефон в руках
+                val activity = ctx as? FragmentActivity
+                if (!v && activity != null && !Lock.confirm(activity, "Выключить отпечаток перед действиями")) return@launch
+                on = v
+                Lock.setEnabled(ctx, v)
+            }
+        })
     }
 }

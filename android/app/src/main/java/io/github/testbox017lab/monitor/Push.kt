@@ -46,6 +46,7 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -121,6 +122,25 @@ object Push {
     fun permitted(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    /** Свой номер каждому уведомлению (и его PendingIntent, +1…+3 — кнопки-ссылки). По времени нельзя: бот шлёт
+     *  его с точностью до секунды, и две тревоги сразу открывали бы текст друг друга. Номера до 1000 — сводкам. */
+    @Synchronized
+    private fun nextId(ctx: Context): Int {
+        val p = ctx.getSharedPreferences("push_ids", Context.MODE_PRIVATE)
+        val id = nextNoteId(p.getInt("id", 0))
+        p.edit().putInt("id", id).apply()
+        return id
+    }
+
+    /** FCM сменил токен, а бот о нём ещё не знает. */
+    fun tokenPending(ctx: Context) = prefs(ctx).getBoolean("token_pending", false)
+    fun setTokenPending(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("token_pending", on).apply() }
+
+    fun offText() = if (BuildConfig.FUNNEL)
+        "На сервере нет push для этой сборки: в Firebase нужно приложение ${BuildConfig.APPLICATION_ID} " +
+            "(новый google-services.json на сервер) или push не настроен вовсе."
+    else "На сервере push не настроен (секция push в config.yaml бота)."
+
     private suspend fun fcmToken(): String = suspendCancellableCoroutine { cont ->
         FirebaseMessaging.getInstance().token
             .addOnSuccessListener { cont.resume(it) }
@@ -130,15 +150,13 @@ object Push {
     /** Включить: настройки с сервера → Firebase → токен устройства на сервер. Текст — для экрана. */
     suspend fun enable(ctx: Context, api: Api): String {
         val info = api.pushInfo()
-        if (!info.enabled) return if (BuildConfig.FUNNEL)
-            "На сервере нет push для этой сборки: в Firebase нужно приложение ${BuildConfig.APPLICATION_ID} " +
-                "(новый google-services.json на сервер) или push не настроен вовсе."
-        else "На сервере push не настроен (секция push в config.yaml бота)."
+        if (!info.enabled) return offText()
         if (!init(ctx, info.options)) return "Сервер прислал неполные настройки Firebase."
         val token = try { fcmToken() } catch (e: Exception) {
             return "Firebase не выдал токен: ${e.message ?: e.javaClass.simpleName}. Есть ли на телефоне сервисы Google?"
         }
         api.pushRegister(token)
+        setTokenPending(ctx, false)
         setWanted(ctx, true)
         return "Push-уведомления включены."
     }
@@ -161,11 +179,14 @@ object Push {
 
     @SuppressLint("MissingPermission")  // разрешение проверено в permitted()
     fun show(ctx: Context, n: Note, silent: Boolean, record: Boolean = true) {
+        // Тревога дошла позже своего «✅ Восстановлено» (телефон был без сети): в историю, но не в шторку
+        val late = record && SnoozeReceiver.wanted(n) && SnoozeReceiver.resolved(Notes.all(ctx), n)
         if (record) Notes.add(ctx, n)
+        if (late) return
         if (!permitted(ctx)) return
         val cat = n.category
         if (!catOn(ctx, cat) && n.key != TEST_KEY) return
-        val id = (n.ts % Int.MAX_VALUE).toInt()
+        val id = nextId(ctx)
         // У алерта с ключом — одно уведомление на проблему: «⏰ всё ещё», «✅ Восстановлено» заменяют прежнее.
         val tag = n.key.ifEmpty { null }?.let { "k:$it" }
         val nid = if (tag != null) 1 else id
@@ -182,7 +203,9 @@ object Push {
             .setGroup("cat:${cat.id}")
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
-        if (SnoozeReceiver.wanted(n)) b.addAction(0, "💤 На час", SnoozeReceiver.action(ctx, n))
+        if (SnoozeReceiver.wanted(n)) b.addAction(
+            NotificationCompat.Action.Builder(0, "💤 На час", SnoozeReceiver.action(ctx, n))
+                .setAuthenticationRequired(true).build())   // с заблокированного экрана — после разблокировки
         // Кнопки-ссылки бота (🛒 Заказать …) — прямо в уведомлении
         n.links.forEachIndexed { i, l ->
             val pi = PendingIntent.getActivity(ctx, id + 1 + i, Intent(Intent.ACTION_VIEW, Uri.parse(l.url)),
@@ -225,6 +248,9 @@ object Push {
     }
 }
 
+/** Следующий номер уведомления: 1000, 1010, … и снова с начала, не выходя за Int. */
+fun nextNoteId(last: Int): Int = if (last < 1000 || last > Int.MAX_VALUE - 100) 1000 else last + 10
+
 class MonitorApp : Application() {
     override fun onCreate() {
         super.onCreate()
@@ -247,7 +273,17 @@ class PushService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         val conn = Store(this).load() ?: return
         if (!Push.wanted(this)) return
-        scope.launch { try { Api(conn).pushRegister(token) } catch (e: Exception) { } }
+        Push.setTokenPending(this, true)   // не дойдёт сейчас — PushAuto отправит при открытии приложения
+        scope.launch {
+            for (pause in listOf(0L, 5_000L, 30_000L)) {
+                delay(pause)
+                try {
+                    Api(conn).pushRegister(token)
+                    Push.setTokenPending(this@PushService, false)
+                    return@launch
+                } catch (e: Exception) { }
+            }
+        }
     }
 }
 
@@ -267,7 +303,7 @@ fun PushAuto(api: Api) {
         if (Push.saved(ctx) == null) Push.init(ctx, info.options)
         when {
             !Push.permitted(ctx) -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-            !info.registered -> try { Push.enable(ctx, api) } catch (e: Exception) { }
+            !info.registered || Push.tokenPending(ctx) -> try { Push.enable(ctx, api) } catch (e: Exception) { }
         }
     }
 }
@@ -301,7 +337,7 @@ fun PushSection(api: Api) {
         onlyAlerts = info.mode == "alerts"
         // Строка состояния: по ней сразу видно, где обрыв (сервер, разрешение Android, Firebase)
         status = when {
-            !info.enabled -> "⚪ На сервере push не настроен (секция push в config.yaml бота)."
+            !info.enabled -> "⚪ " + Push.offText()
             !Push.wanted(ctx) -> "⚪ Push выключены на этом телефоне."
             !Push.permitted(ctx) -> "⚠️ Нет разрешения Android на уведомления — нажмите «Включить»."
             FirebaseApp.getApps(ctx).isEmpty() -> "⚠️ Firebase не запустился — нажмите «Включить» (нужны сервисы Google)."

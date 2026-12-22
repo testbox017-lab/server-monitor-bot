@@ -13,6 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** Адрес и токен. Токен зашифрован ключом из Android Keystore (ключ из телефона не извлекается). */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("connection", Context.MODE_PRIVATE)
+    private val files = context.filesDir
 
     fun load(): Connection? {
         val url = prefs.getString("url", null) ?: return null
@@ -22,6 +23,7 @@ class Store(context: Context) {
     }
 
     fun save(c: Connection) {
+        Offline.wipe(files)   // новое подключение — без данных прежнего
         prefs.edit().putString("url", c.url).putString("token", encrypt(c.token)).apply()
     }
 

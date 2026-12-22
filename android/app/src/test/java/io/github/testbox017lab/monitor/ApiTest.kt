@@ -34,7 +34,7 @@ class ApiTest {
     private fun http(code: String, body: String) =
         "HTTP/1.1 $code\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
 
-    private fun api(s: ServerSocket, denied: () -> Unit = {}) = Api(Connection("http://127.0.0.1:${s.localPort}", "mb_0123456789"), denied)
+    private fun api(s: ServerSocket, denied: () -> Unit = {}) = Api(Connection("http://127.0.0.1:${s.localPort}", "mb_0123456789"), onDenied = denied)
 
     @Test
     fun timeoutStopsRequest() = runBlocking {
@@ -62,6 +62,31 @@ class ApiTest {
         try { api(s).logout(); fail() } catch (e: ApiError) { assertEquals(0, e.code) }
         assertEquals(1, hits.get())
         s.close()
+    }
+
+    @Test
+    fun lastAnswersStayOnPhone() = runBlocking {
+        val files = java.nio.file.Files.createTempDirectory("offline").toFile()
+        val (s, hits) = server { n -> when (n) {
+            1 -> http("200 OK", """{"what":"billing","html":"one"}""")
+            2 -> http("200 OK", "<html>")          // чужая страница прежний ответ не портит
+            3 -> http("200 OK", """{"what":"billing","html":"two"}""")
+            else -> null
+        } }
+        val bot = Api(Connection("http://127.0.0.1:${s.localPort}", "mb_0123456789"), Offline(Offline.dir(files), "mb"))
+        try { bot.saved().hosting("billing"); fail() } catch (e: NotSaved) { }
+        bot.hosting("billing")
+        try { bot.hosting("billing"); fail() } catch (e: ApiError) { assertEquals(-1, e.code) }
+        assertEquals("one", bot.saved().hosting("billing").html)
+        bot.hosting("billing", refresh = true)     // «Обновить с сайта» — тот же экран
+        val phone = bot.saved()
+        assertEquals("two", phone.hosting("billing").html)
+        assertTrue(System.currentTimeMillis() - phone.savedAt < 60_000)
+        assertEquals(0, bot.pushTest("id", 0))     // нет связи
+        assertEquals(4, hits.get())
+        s.close()
+        files.deleteRecursively()
+        Unit
     }
 
     @Test

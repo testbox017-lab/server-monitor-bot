@@ -29,7 +29,11 @@ fun UpdatesView(api: Api, id: String) {
     var refresh by remember(id) { mutableStateOf(false) }
     val flow = rememberActionFlow(api, id) { reload++ }
     // refresh — один раз: следующая загрузка (после установки) уже без apt update
-    Loader(id to reload, load = { val r = refresh; refresh = false; api.updates(id, r) }) { u ->
+    Loader(api, id to reload, load = { bot ->
+        val r = refresh
+        if (bot === api) refresh = false
+        bot.updates(id, r)
+    }) { u ->
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SelectionContainer { Text(tgHtml(u.html)) }
             u.install.forEach { i ->
@@ -50,7 +54,7 @@ fun UpdatesView(api: Api, id: String) {
 fun BannedView(api: Api, id: String) {
     var reload by remember(id) { mutableStateOf(0) }
     val flow = rememberActionFlow(api, id) { reload++ }
-    Loader(id to reload, load = { api.banned(id) }) { b ->
+    Loader(api, id to reload, load = { it.banned(id) }) { b ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (b.source == "fail2ban") "🚫 Заблокировано fail2ban сейчас: ${b.ips.size}"
                  else "🚫 Заблокировано ботом (ufw): ${b.ips.size}", style = MaterialTheme.typography.titleMedium)
@@ -79,7 +83,7 @@ fun SpeedView(api: Api, id: String) {
     var result by remember(id) { mutableStateOf<String?>(null) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    Loader(id, load = { api.speedTargets(id) }) { t ->
+    Loader(api, id, load = { it.speedTargets(id) }) { t ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Пинг, загрузка и отдача с сервера до выбранной цели. Около 30 секунд, тратит до 140 МБ трафика.",
                 style = MaterialTheme.typography.bodySmall)

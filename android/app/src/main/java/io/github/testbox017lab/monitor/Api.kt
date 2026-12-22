@@ -143,9 +143,33 @@ suspend fun <T> retryNet(times: Int = 3, pause: Long = 1500, block: suspend () -
 }
 
 /** onDenied — бот не принял токен (отозван): пора показать экран подключения, а не слать запросы дальше. */
-class Api(private val conn: Connection, private val onDenied: () -> Unit = {}) {
+class Api(
+    private val conn: Connection,
+    private val offline: Offline? = null,       // куда складывать последние ответы для показа без связи
+    private val fromPhone: Boolean = false,     // отвечать только из них, без сети
+    private val onDenied: () -> Unit = {},
+) {
+    /** Для saved(): время самого старого из прочитанных ответов. */
+    var savedAt = Long.MAX_VALUE
+        private set
+
+    /** Тот же бот, но ответы — последние сохранённые на телефоне (нет такого — NotSaved). */
+    fun saved() = Api(conn, offline, fromPhone = true)
+
+    /** «Обновить с сайта» и обычная загрузка — один и тот же экран, поэтому и сохранённый ответ у них один. */
+    private fun name(path: String) = path.replace(Regex("[?&]refresh=1"), "")
+
+    /** Запомнить проверенный ответ на GET. */
+    suspend fun keep(path: String, body: ByteArray) {
+        if (!fromPhone) offline?.put(name(path), body)
+    }
 
     suspend fun bytes(path: String, post: Boolean = false, wait: Int = WAIT): ByteArray {
+        if (fromPhone) {
+            val r = if (!post && offline != null) offline.get(name(path)) else throw NotSaved()
+            savedAt = minOf(savedAt, r.at)
+            return r.body
+        }
         val b = Request.Builder().url(conn.url + "/api/v1" + path).header("Authorization", "Bearer " + conn.token)
         if (post) b.post(ByteArray(0).toRequestBody(null))
         // Без автоповтора POST: OkHttp слал бы его по другим адресам сервера ещё раз
@@ -169,11 +193,13 @@ class Api(private val conn: Connection, private val onDenied: () -> Unit = {}) {
 
     suspend inline fun <reified T> get(path: String, post: Boolean = false, wait: Int = 20): T {
         val b = bytes(path, post, wait)
-        return try {
+        val res = try {
             JSON.decodeFromString<T>(b.decodeToString())
         } catch (e: Exception) {
             throw ApiError("Непонятный ответ сервера: ${e.message}", -1)
         }
+        if (!post) keep(path, b)
+        return res
     }
 
     suspend fun ping(): Ping = get("/ping")
@@ -181,7 +207,12 @@ class Api(private val conn: Connection, private val onDenied: () -> Unit = {}) {
     suspend fun link(): LinkResp = get("/link", post = true)
     suspend fun servers(): ServersResp = get("/servers")
     suspend fun card(id: String): Card = get("/servers/${enc(id)}", wait = WAIT_PAGE)
-    suspend fun chart(id: String, period: String): ByteArray = bytes("/servers/${enc(id)}/chart?period=$period", wait = WAIT_PAGE)
+    suspend fun chart(id: String, period: String): ByteArray {
+        val path = "/servers/${enc(id)}/chart?period=$period"
+        val png = bytes(path, wait = WAIT_PAGE)
+        if (png.size > 8 && png[0] == 0x89.toByte()) keep(path, png)
+        return png
+    }
     suspend fun procs(id: String, by: String): Procs = get("/servers/${enc(id)}/procs?by=$by", wait = WAIT_AGENT)
     suspend fun logTargets(id: String): Logs = get("/servers/${enc(id)}/logs")
     suspend fun logs(id: String, name: String, tail: Int): Logs = get("/servers/${enc(id)}/logs?name=${enc(name)}&tail=$tail", wait = WAIT_AGENT)
@@ -231,6 +262,14 @@ suspend fun Api.logout() {
 }
 suspend fun Api.pushRegister(fcm: String) {
     bytes("/push?token=" + java.net.URLEncoder.encode(fcm, "UTF-8"), post = true)
+}
+
+/** Пробный push с меткой id только на этот телефон. -> код ответа, 0 — нет связи. */
+suspend fun Api.pushTest(id: String, delaySec: Int): Int = try {
+    bytes("/push/test?id=$id&delay=$delaySec", post = true)
+    200
+} catch (e: ApiError) {
+    e.code
 }
 
 /** Какие push получать: "alerts" — только тревоги, "all" — все сообщения бота. */

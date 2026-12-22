@@ -5,4 +5,34 @@
     <string name="widget_title">🖥 Серверы</string>
     <string name="widget_refresh_hint">нажмите, чтобы обновить</string>
     <string name="widget_description">Серверы: CPU, RAM, диск и алерты</string>
+
+    <!-- раздел «Обновление приложения» (AppUpdate.kt), одинаковый во всех приложениях -->
+    <string name="upd_title">⬆️ Обновление приложения</string>
+    <string name="upd_installed">Установлена версия %1$s</string>
+    <string name="upd_installed_info">%1$s · установлена %2$s</string>
+    <string name="upd_available">Доступна версия %1$s</string>
+    <string name="upd_released">выпущена %1$s</string>
+    <string name="upd_notes">Что нового</string>
+    <string name="upd_checking">Проверяю обновления…</string>
+    <string name="upd_latest">✅ Это последняя версия.</string>
+    <string name="upd_building">⏳ Новая версия ещё собирается на GitHub. Проверьте через 3–5 минут.</string>
+    <string name="upd_ready">✅ Скачано и проверено (SHA-256).</string>
+    <string name="upd_confirm">📦 Подтвердите установку в окне Android. Подключение и настройки сохранятся.</string>
+    <string name="upd_no_network">Нет связи с GitHub. Проверьте интернет и повторите или скачайте APK вручную:</string>
+    <string name="upd_bad_hash">Файл скачался с ошибкой: контрольная сумма не совпала. Скачайте ещё раз или вручную:</string>
+    <string name="upd_dl_failed">Не удалось скачать обновление. Попробуйте ещё раз или скачайте APK вручную:</string>
+    <string name="upd_allow">Разрешите этому приложению устанавливать приложения, вернитесь сюда и нажмите «Установить».</string>
+    <string name="upd_download">⬇️ Скачать и установить %1$s</string>
+    <string name="upd_install">📦 Установить %1$s</string>
+    <string name="upd_cancel">✖ Отменить загрузку</string>
+    <string name="upd_check">🔄 Проверить обновления</string>
+    <string name="upd_checked_at">Проверено: %1$s</string>
+    <string name="upd_debug">Это отладочная сборка: релизная версия встанет только после её удаления (и нового QR-кода).</string>
+    <string name="upd_progress">%1$s из %2$s · %3$d%%</string>
+    <string name="upd_speed">%1$s/с</string>
+    <string name="upd_left_s">осталось %1$d с</string>
+    <string name="upd_left_m">осталось %1$d мин</string>
+    <string name="upd_mb">%1$.1f МБ</string>
+    <string name="upd_banner">⬆️ Вышла версия приложения %1$s</string>
+    <string name="upd_open">Открыть</string>
 </resources>

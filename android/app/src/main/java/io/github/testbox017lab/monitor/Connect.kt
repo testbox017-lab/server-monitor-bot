@@ -46,18 +46,6 @@ fun normalizeUrl(raw: String, httpsOnly: Boolean = false): String? {
 
 fun validToken(t: String): Boolean = TOKEN_RE.matches(t.trim())
 
-/** true, если версия a новее b: «1.2.10» > «1.2.9». */
-fun versionNewer(a: String, b: String): Boolean {
-    val pa = a.split(".").map { it.toIntOrNull() ?: 0 }
-    val pb = b.split(".").map { it.toIntOrNull() ?: 0 }
-    for (i in 0 until maxOf(pa.size, pb.size)) {
-        val x = pa.getOrElse(i) { 0 }
-        val y = pb.getOrElse(i) { 0 }
-        if (x != y) return x > y
-    }
-    return false
-}
-
 /** Байты в «1.2 ГБ», как checks.fmt_bytes в боте. */
 fun fmtBytes(n: Long): String {
     var v = n.toDouble()

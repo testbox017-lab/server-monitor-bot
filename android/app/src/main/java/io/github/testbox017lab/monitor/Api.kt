@@ -1,15 +1,22 @@
 package io.github.testbox017lab.monitor
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 // Ответы API бота (api.py, /api/v1/…). Поля, которых приложение не знает, пропускаются.
 
@@ -113,27 +120,58 @@ fun tagPrefix(funnel: Boolean = BuildConfig.FUNNEL) = if (funnel) "funnel-v" els
 /** Постоянный выпуск-указатель сборки Funnel: файл с номером последней версии (его обновляет android.yml). */
 val FUNNEL_VERSION_URL: String get() = "https://github.com/$GITHUB_REPO/releases/download/funnel-latest/funnel-version.txt"
 
-/** Ошибка, понятная человеку. */
+/** Ошибка, понятная человеку. code — ответ сервера, 0 — ответа не было (нет связи). */
 class ApiError(message: String, val code: Int = 0) : Exception(message)
 
 val JSON = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
 private val HTTP = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS)
-    .readTimeout(200, TimeUnit.SECONDS)  // тест скорости через агента — до 150 с, apt update — до минуты-двух
+    .readTimeout(20, TimeUnit.SECONDS)
     .build()
 
-class Api(private val conn: Connection) {
+// Сколько ждать ответа, с: обычный запрос; карточка, график, отчёт; то, что идёт через агента другого сервера;
+// тест скорости (до 150 с), apt update и подсчёт мусора.
+private const val WAIT = 20
+private const val WAIT_PAGE = 60
+private const val WAIT_AGENT = 90
+private const val WAIT_LONG = 200
 
-    suspend fun bytes(path: String, post: Boolean = false): ByteArray = withContext(Dispatchers.IO) {
+/** Запрос, который прерывается вместе с корутиной: withTimeout и уход с экрана отменяют его сразу. */
+suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
+        override fun onResponse(call: Call, response: Response) {
+            val res = try { response.use { Result.success(read(it)) } } catch (e: Exception) { Result.failure(e) }
+            res.fold({ cont.resume(it) }, { cont.resumeWithException(it) })
+        }
+    })
+}
+
+/** Повторить, если ответа не было. Только для запросов, повтор которых бот узнаёт (подтверждение, обмен QR). */
+suspend fun <T> retryNet(times: Int = 3, pause: Long = 1500, block: suspend () -> T): T {
+    for (i in 1 until times) {
+        try { return block() } catch (e: ApiError) { if (e.code != 0) throw e }
+        delay(pause)
+    }
+    return block()
+}
+
+/** onDenied — бот не принял токен (отозван): пора показать экран подключения, а не слать запросы дальше. */
+class Api(private val conn: Connection, private val onDenied: () -> Unit = {}) {
+
+    suspend fun bytes(path: String, post: Boolean = false, wait: Int = WAIT): ByteArray {
         val b = Request.Builder().url(conn.url + "/api/v1" + path).header("Authorization", "Bearer " + conn.token)
         if (post) b.post(ByteArray(0).toRequestBody(null))
-        val req = b.build()
+        // Без автоповтора POST: OkHttp слал бы его по другим адресам сервера ещё раз
+        val http = HTTP.newBuilder().readTimeout(wait.toLong(), TimeUnit.SECONDS).retryOnConnectionFailure(!post).build()
         try {
-            HTTP.newCall(req).execute().use { r ->
+            return http.newCall(b.build()).await { r ->
                 val body = r.body?.bytes() ?: ByteArray(0)
                 if (!r.isSuccessful) {
                     val msg = try { JSON.decodeFromString<ErrorResp>(body.decodeToString()).error } catch (e: Exception) { "" }
+                    if (r.code == 401) onDenied()
                     throw ApiError(explain(r.code, msg), r.code)
                 }
                 body
@@ -145,12 +183,12 @@ class Api(private val conn: Connection) {
         }
     }
 
-    suspend inline fun <reified T> get(path: String, post: Boolean = false): T {
-        val b = bytes(path, post)
+    suspend inline fun <reified T> get(path: String, post: Boolean = false, wait: Int = 20): T {
+        val b = bytes(path, post, wait)
         return try {
             JSON.decodeFromString<T>(b.decodeToString())
         } catch (e: Exception) {
-            throw ApiError("Непонятный ответ сервера: ${e.message}")
+            throw ApiError("Непонятный ответ сервера: ${e.message}", -1)
         }
     }
 
@@ -158,17 +196,17 @@ class Api(private val conn: Connection) {
     /** Обменять токен из QR-кода на постоянный (сообщение с QR бот сразу удаляет). */
     suspend fun link(): LinkResp = get("/link", post = true)
     suspend fun servers(): ServersResp = get("/servers")
-    suspend fun card(id: String): Card = get("/servers/${enc(id)}")
-    suspend fun chart(id: String, period: String): ByteArray = bytes("/servers/${enc(id)}/chart?period=$period")
-    suspend fun procs(id: String, by: String): Procs = get("/servers/${enc(id)}/procs?by=$by")
+    suspend fun card(id: String): Card = get("/servers/${enc(id)}", wait = WAIT_PAGE)
+    suspend fun chart(id: String, period: String): ByteArray = bytes("/servers/${enc(id)}/chart?period=$period", wait = WAIT_PAGE)
+    suspend fun procs(id: String, by: String): Procs = get("/servers/${enc(id)}/procs?by=$by", wait = WAIT_AGENT)
     suspend fun logTargets(id: String): Logs = get("/servers/${enc(id)}/logs")
-    suspend fun logs(id: String, name: String, tail: Int): Logs = get("/servers/${enc(id)}/logs?name=${enc(name)}&tail=$tail")
+    suspend fun logs(id: String, name: String, tail: Int): Logs = get("/servers/${enc(id)}/logs?name=${enc(name)}&tail=$tail", wait = WAIT_AGENT)
     suspend fun alerts(): AlertsResp = get("/alerts")
     suspend fun incidents(n: Int = 50): IncidentsResp = get("/incidents?n=$n")
-    suspend fun report(period: String): ReportResp = get("/report?period=$period")
+    suspend fun report(period: String): ReportResp = get("/report?period=$period", wait = WAIT_PAGE)
     suspend fun actions(id: String): ActionsInfo = get("/servers/${enc(id)}/actions")
     suspend fun prepare(id: String, kind: String, arg: String = ""): Prepared =
-        get("/actions/prepare?server=${enc(id)}&kind=$kind&arg=${enc(arg)}", post = true)
+        get("/actions/prepare?server=${enc(id)}&kind=$kind&arg=${enc(arg)}", post = true, wait = WAIT_LONG)
     suspend fun confirm(token: String, step2: Boolean = false): Confirmed =
         get("/actions/confirm?token=${enc(token)}" + if (step2) "&step=2" else "", post = true)
     suspend fun cancel(token: String) { bytes("/actions/cancel?token=${enc(token)}", post = true) }
@@ -328,14 +366,14 @@ data class SpeedResult(val ok: Boolean = false, val html: String = "")
 
 private fun enc2(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 suspend fun Api.updates(id: String, refresh: Boolean = false): Updates =
-    get("/servers/${enc2(id)}/updates" + if (refresh) "?refresh=1" else "")
-suspend fun Api.banned(id: String): Banned = get("/servers/${enc2(id)}/banned")
+    get("/servers/${enc2(id)}/updates" + if (refresh) "?refresh=1" else "", wait = WAIT_LONG)
+suspend fun Api.banned(id: String): Banned = get("/servers/${enc2(id)}/banned", wait = WAIT_AGENT)
 suspend fun Api.speedTargets(id: String): SpeedTargets = get("/servers/${enc2(id)}/speed")
-suspend fun Api.speed(id: String, target: Int): SpeedResult = get("/servers/${enc2(id)}/speed?target=$target", post = true)
+suspend fun Api.speed(id: String, target: Int): SpeedResult = get("/servers/${enc2(id)}/speed?target=$target", post = true, wait = WAIT_LONG)
 
 @Serializable
 data class Hosting(val what: String = "", val html: String = "", val links: List<Link> = emptyList())
 
 /** «💰 Оплата», «📦 Тарифы», «📣 Хостинги»: what = billing | stock | news. */
 suspend fun Api.hosting(what: String, refresh: Boolean = false): Hosting =
-    get("/hosting?what=$what" + if (refresh) "&refresh=1" else "")
+    get("/hosting?what=$what" + if (refresh) "&refresh=1" else "", wait = WAIT_PAGE)

@@ -8,6 +8,23 @@ import org.junit.Test
 
 class NotesTest {
     @Test
+    fun noteIdsAreUnique() {
+        var id = 0
+        val ids = List(50) { id = nextNoteId(id); id }
+        assertEquals(50, ids.toSet().size)
+        assertTrue(ids.all { it >= 1000 })             // ниже — номера сводок групп
+        assertEquals(1000, nextNoteId(Int.MAX_VALUE - 5))
+    }
+
+    /** Тревога дошла позже своего «✅»: в истории уже есть более новое восстановление. */
+    @Test
+    fun lateAlertIsResolved() {
+        val alert = Note(ts = 1000, cat = "alert", key = "cpu")
+        assertTrue(SnoozeReceiver.resolved(listOf(Note(ts = 2000, cat = "ok", key = "cpu")), alert))
+        assertFalse(SnoozeReceiver.resolved(listOf(Note(ts = 500, cat = "ok", key = "cpu")), alert))
+    }
+
+    @Test
     fun newFormat() {
         val n = Note.fromData(mapOf(
             "title" to "ubuntu-cx33", "body" to "🟢 CX33 можно заказать\nFSN1", "ts" to "1800000000",

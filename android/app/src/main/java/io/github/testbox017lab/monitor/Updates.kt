@@ -26,6 +26,15 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** Раз в сутки при открытии приложения: номер новой версии, если APK уже готов (иначе null). */
+suspend fun newVersionDaily(ctx: Context, now: Long = System.currentTimeMillis()): String? {
+    val prefs = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE)
+    if (now - prefs.getLong("checked", 0) in 0 until 24 * 60 * 60 * 1000L) return null
+    val r = latestRelease() ?: return null
+    prefs.edit().putLong("checked", now).apply()
+    return r.version.takeIf { r.apkReady && versionNewer(it, BuildConfig.VERSION_NAME) }
+}
+
 /** «Проверить обновления»: новый выпуск app-vX.Y.Z на GitHub → скачать APK → сверить SHA-256 → системный установщик. */
 @Composable
 fun UpdateSection() {

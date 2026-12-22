@@ -1,5 +1,6 @@
 package io.github.testbox017lab.monitor
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URLDecoder
 
@@ -39,6 +40,7 @@ fun normalizeUrl(raw: String, httpsOnly: Boolean = false): String? {
     val s = raw.trim().trimEnd('/')
     val uri = try { URI(s) } catch (e: Exception) { return null }
     if (uri.scheme !in (if (httpsOnly) listOf("https") else listOf("http", "https")) || uri.host.isNullOrEmpty()) return null
+    if (s.toHttpUrlOrNull() == null) return null   // порт вне 1–65535 и прочее, на чём запрос упал бы
     return s
 }
 

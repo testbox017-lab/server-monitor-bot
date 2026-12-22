@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,7 +35,7 @@ class ServersWidget : AppWidgetProvider() {
         val pending = goAsync()
         scope.launch {
             try {
-                val views = render(ctx, load(ctx))
+                val views = render(ctx, load(ctx))   // не дольше LOAD_MS: иначе Android остановит обновление
                 ids.forEach { manager.updateAppWidget(it, views) }
             } finally {
                 pending.finish()
@@ -49,6 +50,7 @@ class ServersWidget : AppWidgetProvider() {
         /** После push виджет обновляется не чаще раза в 5 минут: серия уведомлений (ночные алерты, итоги
          *  действий) не будит связь ради виджета каждый раз. Тревога (не восстановление) — сразу. */
         const val PUSH_GAP_MS = 5 * 60 * 1000L
+        private const val LOAD_MS = 25_000L
 
         fun shouldRefresh(cat: Cat, last: Long, now: Long): Boolean =
             (cat.alarm && cat != Cat.OK) || now - last >= PUSH_GAP_MS || now < last
@@ -70,13 +72,36 @@ class ServersWidget : AppWidgetProvider() {
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
         }
 
-        private suspend fun load(ctx: Context): Pair<List<ServerItem>?, String?> {
-            val conn = Store(ctx).load() ?: return null to "Откройте приложение и подключите телефон"
-            return try {
-                Api(conn).servers().servers to null
+        /** Что показать: свежие строки, прежние со временем (нет связи) или только сообщение. */
+        private class View(val body: String, val alerts: Int, val note: String)
+
+        private fun saved(ctx: Context) = ctx.getSharedPreferences("widget", Context.MODE_PRIVATE)
+
+        /** «Выйти»: на виджете не остаётся данных серверов. */
+        fun forget(ctx: Context) {
+            saved(ctx).edit().clear().apply()
+            refresh(ctx)
+        }
+
+        private suspend fun load(ctx: Context): View {
+            val now = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            val conn = Store(ctx).load() ?: return View("Откройте приложение и подключите телефон", 0, "⚠️ не подключено")
+            val prefs = saved(ctx)
+            val err = try {
+                val list = withTimeoutOrNull(LOAD_MS) { Api(conn).servers().servers }
+                if (list != null) {
+                    val v = View(list.joinToString("\n") { line(it) }.ifEmpty { "Серверов нет" }, list.sumOf { it.alerts }, "🔄 обновлено $now")
+                    val time = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date())
+                    prefs.edit().putString("body", v.body).putInt("alerts", v.alerts).putString("time", time).apply()
+                    return v
+                }
+                "Нет связи с сервером"
             } catch (e: ApiError) {
-                null to (e.message ?: "Нет связи")
+                if (e.code == 401) prefs.edit().remove("body").apply()   // доступ отозван — прежние данные ни к чему
+                e.message ?: "Нет связи"
             }
+            val body = prefs.getString("body", null) ?: return View(err, 0, "⚠️ не удалось в $now")
+            return View(body, prefs.getInt("alerts", 0), "⚠️ нет связи, данные за ${prefs.getString("time", null) ?: "?"}")
         }
 
         private fun pct(v: Double?) = v?.let { "${it.toInt()}%" } ?: "—"
@@ -93,17 +118,13 @@ class ServersWidget : AppWidgetProvider() {
             return "$icon ${s.title}  CPU ${pct(s.cpu)} · RAM ${pct(s.ram)} · 💽 ${pct(s.disk)}$tail"
         }
 
-        private fun render(ctx: Context, data: Pair<List<ServerItem>?, String?>): RemoteViews {
+        private fun render(ctx: Context, data: View): RemoteViews {
             val v = RemoteViews(ctx.packageName, R.layout.widget_servers)
-            val (servers, error) = data
-            val alerts = servers?.sumOf { it.alerts } ?: 0
+            val alerts = data.alerts
             val title = ctx.getString(R.string.widget_title)
             v.setTextViewText(R.id.widget_title, if (alerts > 0) "$title · 🚨 $alerts" else title)
-            v.setTextViewText(R.id.widget_body, error ?: servers.orEmpty().joinToString("\n") { line(it) }
-                .ifEmpty { "Серверов нет" })
-            val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            v.setTextViewText(R.id.widget_time, (if (error != null) "⚠️ не удалось в $time" else "🔄 обновлено $time") +
-                " · нажмите, чтобы обновить")
+            v.setTextViewText(R.id.widget_body, data.body)
+            v.setTextViewText(R.id.widget_time, data.note + " · нажмите, чтобы обновить")
             v.setOnClickPendingIntent(R.id.widget_time, PendingIntent.getBroadcast(ctx, 2,
                 Intent(ctx, ServersWidget::class.java).setAction(ACTION_REFRESH),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

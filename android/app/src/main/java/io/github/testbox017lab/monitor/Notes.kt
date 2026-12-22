@@ -1,6 +1,9 @@
 package io.github.testbox017lab.monitor
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.serialization.Serializable
 
 /** Вид уведомления: свой канал Android (звук и важность настраиваются по видам), своя группа в шторке
@@ -65,6 +68,10 @@ data class Note(
 
 /** История полученных уведомлений на телефоне (последние MAX), для экрана «🔔 Уведомления». */
 object Notes {
+    /** Растёт с каждым новым уведомлением: открытый экран перечитывает данные. */
+    var tick by mutableIntStateOf(0)
+        private set
+
     private const val PREFS = "notes"
     private const val MAX = 300
 
@@ -76,12 +83,15 @@ object Notes {
 
     @Synchronized
     fun add(ctx: Context, n: Note) {
-        val list = (listOf(n) + all(ctx)).take(MAX)
+        val list = (listOf(n) + all(ctx)).sortedByDescending { it.ts }.take(MAX)   // push доходят не по порядку
         prefs(ctx).edit().putString("list", JSON.encodeToString(kotlinx.serialization.builtins.ListSerializer(Note.serializer()), list)).apply()
+        tick++
     }
 
+    @Synchronized
     fun clear(ctx: Context) {
         prefs(ctx).edit().clear().apply()
+        tick++
     }
 
     /** Последние заголовки вида — для сводки группы в шторке. */

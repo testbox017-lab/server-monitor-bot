@@ -69,7 +69,8 @@ class ActionFlow(private val api: Api, private val serverId: String, private val
             }
             step = Step.Busy("Отправляю…")
             try {
-                val c = api.confirm(s.token, step2 = s.stage2)
+                // Ответ потерялся — спрашиваем ещё раз: бот узнаёт повтор и второй раз действие не запускает
+                val c = retryNet { api.confirm(s.token, step2 = s.stage2) }
                 if (c.stage == 2) { step = Step.Ask(s.token, c.html, true); return@launch }
                 val job = c.job ?: run { step = Step.Error("Сервер не вернул задачу"); return@launch }
                 step = Step.Running(job, c.desc)
@@ -87,7 +88,10 @@ class ActionFlow(private val api: Api, private val serverId: String, private val
                         break
                     }
                 }
-            } catch (e: ApiError) { step = Step.Error(e.message ?: "") }
+            } catch (e: ApiError) {
+                step = Step.Error((e.message ?: "") + if (e.code == 0)
+                    "\n\nДействие могло уже начаться: итог придёт в Telegram, проверьте его, прежде чем повторять." else "")
+            }
         }
     }
 

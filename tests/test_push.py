@@ -255,6 +255,39 @@ class PushTest(unittest.TestCase):
                 self.assertLogs(tgcore.log, "ERROR"):
             self.assertEqual(push.send_all("<b>x</b>", False, now=NOW), 0)
 
+    def test_notify_retries_only_failed_devices(self):
+        push.register("Телефон", FCM)
+        api.add_device("Второй", now=NOW)
+        push.register("Второй", "second_" + "b" * 140)
+        calls = []
+
+        def run(answers):
+            calls.clear()
+
+            def fake_http(method, url, headers, body):
+                msg = json.loads(body)["message"]
+                calls.append((msg["token"][:6], msg["data"]["ts"]))
+                r = answers.pop(0) if msg["token"].startswith("second") and answers else (200, {})
+                if isinstance(r, Exception):
+                    raise r
+                return r
+
+            async def go():
+                push.notify("<b>Алерт</b>\nx")
+                await asyncio.gather(*push.TASKS)
+            with mock.patch.object(push, "RETRY_DELAYS", (0, 0)), \
+                    mock.patch.object(push, "_load", return_value={"project_id": "p"}), \
+                    mock.patch.object(push, "access_token", return_value="t"), \
+                    mock.patch.object(push, "http", fake_http), self.assertLogs(tgcore.log, "WARNING"):
+                asyncio.run(go())
+            return [t for t, _ts in calls].count("second")
+
+        self.assertEqual(run([(503, {}), push.PushError("network", temporary=True)]), 3)
+        self.assertEqual(len(calls), 4)                      # первому телефону — один раз
+        self.assertEqual(len({ts for _t, ts in calls}), 1)   # время сообщения у повторов прежнее
+        self.assertEqual(run([(503, {})] * 9), 3)            # попытки кончились
+        self.assertEqual(run([(400, {})]), 1)                # постоянная ошибка — без повторов
+
     def test_nothing_without_devices_or_config(self):
         with mock.patch.object(push, "http", side_effect=AssertionError("no network")):
             self.assertEqual(push.send_all("<b>x</b>", False, now=NOW), 0)   # нет токенов

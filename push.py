@@ -45,7 +45,18 @@ TASKS: set = set()
 
 
 class PushError(Exception):
-    pass
+    """temporary — сеть или Google временно не отвечают, стоит повторить."""
+
+    def __init__(self, msg: str, temporary: bool = False):
+        super().__init__(msg)
+        self.temporary = temporary
+
+
+RETRY_DELAYS = (2, 5, 15, 30, 60)   # паузы (с) между повторами при временном сбое
+
+
+def is_temporary(status: int) -> bool:
+    return status == 429 or status >= 500
 
 
 MODES = ("all", "alerts")
@@ -211,7 +222,7 @@ def http(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int,
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise PushError(f"network: {getattr(e, 'reason', e)}") from None
+        raise PushError(f"network: {getattr(e, 'reason', e)}", temporary=True) from None
     try:
         return status, json.loads(raw.decode("utf-8") or "{}")
     except ValueError:
@@ -226,7 +237,7 @@ def access_token(sa: dict, now: float) -> str:
     status, data = http("POST", sa.get("token_uri") or "https://oauth2.googleapis.com/token",
                         {"Content-Type": "application/x-www-form-urlencoded"}, body)
     if status != 200 or not data.get("access_token"):
-        raise PushError(f"Google OAuth: HTTP {status} {data.get('error', '')}".strip())
+        raise PushError(f"Google OAuth: HTTP {status} {data.get('error', '')}".strip(), is_temporary(status))
     _TOKEN.update(value=data["access_token"], exp=now + int(data.get("expires_in") or 3600),
                   email=sa.get("client_email"))
     return _TOKEN["value"]
@@ -334,12 +345,14 @@ def set_mode(name: str, m: str) -> bool:
 
 
 def send_all(text: str, silent: bool, now: float | None = None, kind: str = "alert", key: str | None = None,
-             markup=None) -> int:
+             markup=None, only: list[str] | None = None, failed: list[str] | None = None) -> int:
     """Разослать push всем устройствам с токеном FCM. Не тревоги (kind=info или вид из INFO_CATS: отчёт,
     сводка, итог действия) не уходят устройствам с режимом «только тревоги». Возвращает, сколько ушло.
+    only — лишь эти устройства; failed — сюда складываются имена тех, кому стоит повторить (временный сбой).
     Блокирующая — из потока."""
     c = conf()
-    devs = [d for d in targets() if not is_info(kind) or mode(d) == "all"]
+    failed = [] if failed is None else failed
+    devs = [d for d in targets() if (not is_info(kind) or mode(d) == "all") and (only is None or d["name"] in only)]
     if c is None or not devs or not available():
         return 0
     now = now or time.time()
@@ -352,6 +365,10 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
         project = sa.get("project_id") or options().get("project_id")
         token = access_token(sa, now)
     except (OSError, ValueError, KeyError, AttributeError, PushError) as e:
+        if isinstance(e, PushError) and e.temporary:
+            log.warning("Push не отправлен: %s", e)
+            failed.extend(d["name"] for d in devs)
+            return 0
         log.error("Push не отправлен: %s", e)
         return 0
     sent, gone = 0, []
@@ -362,6 +379,7 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
                                 json.dumps(message(d["fcm"], title, body, silent, now, extra)).encode())
         except PushError as e:
             log.warning("Push на «%s» не ушёл: %s", d["name"], e)
+            failed.append(d["name"])
             continue
         if status == 200:
             sent += 1
@@ -370,6 +388,8 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
         else:
             if status == 401:
                 _TOKEN.clear()
+            if status == 401 or is_temporary(status):
+                failed.append(d["name"])
             log.warning("Push на «%s»: HTTP %s %s", d["name"], status, (data.get("error") or {}).get("message", ""))
     if gone:
         log.info("Push: токены устройств %s больше не действуют — забыты", ", ".join(gone))
@@ -404,11 +424,29 @@ def register(name: str, fcm: str) -> bool:
     return True
 
 
-def _safe_send(text: str, silent: bool, kind: str = "alert", key: str | None = None, markup=None) -> None:
+def _safe_send(text: str, silent: bool, now: float, kind: str, key: str | None, markup,
+               only: list[str] | None) -> list[str]:
+    """Одна попытка; возвращает имена устройств, которым нужно повторить."""
+    failed: list[str] = []
     try:
-        send_all(text, silent, kind=kind, key=key, markup=markup)
+        send_all(text, silent, now, kind=kind, key=key, markup=markup, only=only, failed=failed)
     except Exception:
         log.exception("Push: сбой отправки")
+    return failed
+
+
+async def _send_retry(text: str, silent: bool, kind: str, key: str | None, markup) -> None:
+    """Отправка с повторами. Паузы — здесь, а не в потоке: иначе при сбое Google кончились бы потоки бота.
+    Время сообщения у повторов прежнее — по нему приложение не даёт опоздавшей тревоге заменить «✅»."""
+    now, only = time.time(), None
+    for delay in (*RETRY_DELAYS, None):
+        only = await asyncio.to_thread(_safe_send, text, silent, now, kind, key, markup, only)
+        if not only:
+            return
+        if delay is None:
+            log.warning("Push: на %s не ушло, попытки кончились", ", ".join(only))
+            return
+        await asyncio.sleep(delay)
 
 
 def notify(text: str, silent: bool = False, kind: str = "alert", key: str | None = None, markup=None) -> None:
@@ -416,8 +454,8 @@ def notify(text: str, silent: bool = False, kind: str = "alert", key: str | None
     if conf() is None or not targets():
         return
     try:
-        task = asyncio.get_running_loop().create_task(
-            asyncio.to_thread(_safe_send, text, silent, kind, key, markup))
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(_send_retry(text, silent, kind, key, markup))
     except RuntimeError:
         return
     TASKS.add(task)

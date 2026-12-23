@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,6 +112,16 @@ class MainActivity : FragmentActivity() {  // FragmentActivity — для окн
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        AppLock.onStart(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pendingLink = intent.dataString
@@ -131,12 +142,22 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
     var denied by remember { mutableStateOf(false) }   // бот больше не принимает токен этого телефона
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val screens = rememberSaveableStateHolder()   // после отпечатка — то же место, что и до него
     val fromLink = link?.let { parseConnectUri(it) }
     LaunchedEffect(link) {
         if (link != null && fromLink == null && BuildConfig.FUNNEL && lacksFunnel(link)) {
             linkError = NO_FUNNEL
             linkUsed()
         }
+    }
+    // Закрыто отпечатком (без подключения закрывать нечего). Новая ссылка подождёт: спросим о ней после входа
+    if (conn != null && !denied && AppLock.closed(ctx)) return AppLockScreen()
+    /** Подключили только что: владелец у экрана, отпечаток спросим в следующий раз. */
+    fun use(new: Connection) {
+        store.save(new)
+        AppLock.unlock()
+        conn = new
+        denied = false
     }
     if (fromLink != null && fromLink != conn) {
         // Новый QR-код из бота: спросим, прежде чем заменить подключение
@@ -148,8 +169,7 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
                 linkUsed()
                 scope.launch {
                     try {
-                        val c = connect(fromLink)
-                        store.save(c); conn = c; denied = false
+                        use(connect(fromLink))
                     } catch (e: ApiError) {
                         linkError = e.message
                     }
@@ -164,17 +184,17 @@ fun App(store: Store, link: String?, linkUsed: () -> Unit) {
     }
     val c = conn
     when {
-        c == null -> SetupScreen { store.save(it); conn = it }
+        c == null -> SetupScreen { use(it) }
         // История уведомлений и настройки остаются: нужен только новый QR-код
         denied -> SetupScreen(
             notice = "Бот не принимает токен этого телефона: доступ отозван или устройство с этим именем подключили заново. " +
                 "Отсканируйте новый QR-код — история и настройки сохранятся.",
             onForget = { wipe(ctx); conn = null; denied = false },
-        ) { store.save(it); conn = it; denied = false }
+        ) { use(it) }
         // Новое подключение — экран с нуля: свои данные и регистрация push на новом токене
         else -> key(c) {
             val api = remember { Api(c, Offline(Offline.dir(ctx.filesDir), c.token)) { denied = true; Offline.wipe(ctx.filesDir) } }
-            MainScreen(api, c) { conn = null }
+            screens.SaveableStateProvider(c.hashCode()) { MainScreen(api, c) { conn = null } }
         }
     }
 }
@@ -340,11 +360,11 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
     var serverView by rememberSaveable { mutableStateOf("card") }
     var sub by rememberSaveable { mutableStateOf<String?>(null) }
     var visit by remember { mutableStateOf(0) }   // переход по уведомлению: перечитать экран, даже если он уже открыт
-    var newVersion by remember { mutableStateOf<String?>(null) }
+    var newVersion by rememberSaveable { mutableStateOf<String?>(null) }
     var banner by remember { mutableStateOf<Note?>(null) }
     var exit by remember { mutableStateOf(false) }
     PushAuto(api)
-    LaunchedEffect(Unit) { newVersion = AppUpdate.daily(ctx) }
+    LaunchedEffect(Unit) { AppUpdate.daily(ctx)?.let { newVersion = it } }
 
     /** Перейти туда, куда ведёт уведомление (из шторки или из истории). */
     fun go(n: Note) {
@@ -884,16 +904,19 @@ fun ReportScreen(api: Api) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreScreen(api: Api, conn: Connection, onOpen: (String) -> Unit, onExit: () -> Unit) {
     // Без общей загрузки: история, настройки и обновление приложения нужны и тогда, когда сервер недоступен
     var ping by remember { mutableStateOf<Ping?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var tries by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
     LaunchedEffect(tries) {
-        error = null
-        try { ping = api.ping() } catch (e: ApiError) { error = e.message }
+        busy = true
+        try { ping = api.ping(); error = null } catch (e: ApiError) { error = e.message } finally { busy = false }
     }
+    PullToRefreshBox(isRefreshing = busy, onRefresh = { tries++ }, modifier = Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             MORE_SUBS.forEach { (k, name) ->
@@ -913,10 +936,13 @@ fun MoreScreen(api: Api, conn: Connection, onOpen: (String) -> Unit, onExit: () 
             }
             PushSection(api)
             QuickAccessCard()
+            AppLockCard()
             LockSection()
+            WidgetsCard()
             UpdateCard(ready = ping != null || error != null)
             Spacer(Modifier.height(12.dp))
             Button(onClick = onExit, modifier = Modifier.fillMaxWidth()) { Text("🚪 Выход") }
         }
+    }
     }
 }

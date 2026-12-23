@@ -93,7 +93,4 @@ object Notes {
         prefs(ctx).edit().clear().apply()
         tick++
     }
-
-    /** Последние заголовки вида — для сводки группы в шторке. */
-    fun recent(ctx: Context, cat: Cat, n: Int = 5): List<Note> = all(ctx).filter { it.category == cat }.take(n)
 }

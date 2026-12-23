@@ -44,6 +44,16 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <!-- Настройка виджета: её открывают и лаунчер (долгое нажатие на виджете), и «Ещё» (WidgetCard.kt) -->
+        <activity
+            android:name=".WidgetActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden|navigation|density|fontScale"
+            android:excludeFromRecents="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <!-- Плитка в шторке (QuickAccess.kt): спрашивает бота, только пока шторка открыта -->
         <service
             android:name=".InfoTile"

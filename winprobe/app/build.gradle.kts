@@ -15,7 +15,7 @@ compose.desktop { application {
     jvmArgs += listOf("-Xmx256m", "-Dfile.encoding=UTF-8")
     buildTypes.release.proguard { configurationFiles.from(project.file("rules.pro")) }
     nativeDistributions {
-        targetFormats(TargetFormat.Exe)
+        targetFormats(TargetFormat.Exe, TargetFormat.Msi)
         packageName = "MonitorProbe"; packageVersion = appVersion; vendor = "probe"
         windows { perUserInstall = true; dirChooser = false; shortcut = true; menuGroup = "MonitorProbe"
             upgradeUuid = "7b0e3f52-6a55-4a55-9b1c-0d3f1f0a9e11" }

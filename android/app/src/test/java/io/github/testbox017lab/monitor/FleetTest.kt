@@ -24,6 +24,14 @@ class FleetTest {
     }
 
     @Test
+    fun keptKernelIsNotUpdated() {
+        val s = JSON.decodeFromString<FleetServer>("""{"id":"local","held":1,"manual":1,"held_lines":["🐧 Новое ядро: x"]}""")
+        assertEquals("⚠️ Осталось поставить вручную: 1", fleetState(s))
+        assertEquals("Ставить вручную: 1", fleetSummary(Fleet(listOf(s))))
+        assertEquals(listOf("🐧 Новое ядро: x"), s.heldLines)
+    }
+
+    @Test
     fun allUpdated() {
         assertEquals("✅ Все серверы обновлены", fleetSummary(Fleet(listOf(FleetServer(id = "local")))))
     }

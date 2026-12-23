@@ -74,6 +74,7 @@ fun fleetSummary(f: Fleet): String {
     val waiting = f.servers.count { it.error == null && !it.busy && (it.all > 0 || it.security > 0) }
     val parts = listOfNotNull(
         if (waiting > 0) "ждут обновлений: $waiting из ${f.servers.size}" else null,
+        f.servers.count { it.error == null && it.manual > 0 }.takeIf { it > 0 }?.let { "ставить вручную: $it" },
         f.servers.count { it.busy }.takeIf { it > 0 }?.let { "идёт установка: $it" },
         f.servers.count { it.error != null }.takeIf { it > 0 }?.let { "нет связи: $it" },
     )
@@ -84,6 +85,7 @@ fun fleetSummary(f: Fleet): String {
 fun fleetState(s: FleetServer): String = when {
     s.error != null -> "📡 Нет связи: ${s.error}"
     s.busy -> "⏳ Идёт установка обновлений"
+    s.all == 0 && s.security == 0 && s.manual > 0 -> "⚠️ Осталось поставить вручную: ${s.manual}"
     s.all == 0 && s.security == 0 -> "✅ Все пакеты обновлены"
     else -> "Обновлений: ${maxOf(s.all, s.security)}, из них безопасности: ${s.security}"
 }
@@ -101,15 +103,17 @@ private fun FleetCard(s: FleetServer, onInstall: (String) -> Unit, onReboot: () 
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("🖥 ${s.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(fleetState(s))
-            val shown = if (full) s.packages else s.packages.take(5)
+            val named = if (s.heldLines.isEmpty()) s.packages else s.packages.filter { !it.held || it.security }   // отложенные — строками ниже
+            val shown = if (full) named else named.take(5)
             shown.forEach { p ->
                 val ver = if (p.new.isEmpty()) "" else if (p.old.isEmpty()) " ${p.new}" else " ${p.old} → ${p.new}"
                 Text((if (p.security) "🛡 " else if (p.held) "⏸ " else "• ") + p.name + ver,
                     style = MaterialTheme.typography.bodySmall)
             }
-            if (shown.size < s.packages.size) Text("…ещё ${s.packages.size - shown.size}, нажмите, чтобы показать",
+            if (shown.size < named.size) Text("…ещё ${named.size - shown.size}, нажмите, чтобы показать",
                 style = MaterialTheme.typography.bodySmall)
-            if (s.held > 0) Text("⏸ отложено Ubuntu или apt: ${s.held}", style = MaterialTheme.typography.bodySmall)
+            s.heldLines.forEach { Text(it) }
+            if (s.held > 0 && s.heldLines.isEmpty()) Text("⏸ отложено Ubuntu или apt: ${s.held}", style = MaterialTheme.typography.bodySmall)
             if (s.reboot) Text("♻️ Нужна перезагрузка")
             s.note?.let { Text("Не удалось обновить списки пакетов: $it", color = MaterialTheme.colorScheme.error) }
             s.listsAt?.let { Text("Списки пакетов обновлены: ${fmtTime(it)}", style = MaterialTheme.typography.bodySmall) }

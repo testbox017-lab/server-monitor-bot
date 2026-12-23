@@ -305,6 +305,7 @@ data class FleetServer(
     val reboot: Boolean = false, @SerialName("can_reboot") val canReboot: Boolean = false,
     @SerialName("lists_at") val listsAt: Double? = null, val note: String? = null,
     val security: Int = 0, val all: Int = 0, val held: Int = 0,
+    val manual: Int = 0, @SerialName("held_lines") val heldLines: List<String> = emptyList(),
     val packages: List<FleetPkg> = emptyList(), val install: List<Install> = emptyList(),
 )
 

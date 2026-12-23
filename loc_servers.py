@@ -267,6 +267,16 @@ UK = {
         '⬆️ Усе на всіх ({n})',
     '🔄 Перезагрузить {name}':
         '🔄 Перезавантажити {name}',
+    '🐧 Новое ядро: {names}':
+        '🐧 Нове ядро: {names}',
+    '⏸ apt держит: {names}':
+        '⏸ apt утримує: {names}',
+    'Кнопками это не ставится, нужно вручную: apt full-upgrade':
+        'Кнопками це не встановлюється, потрібно вручну: apt full-upgrade',
+    '⏸ Ubuntu пока отложила: {names}':
+        '⏸ Ubuntu поки відклала: {names}',
+    '⚠️ Осталось поставить вручную: {n}':
+        '⚠️ Залишилося встановити вручну: {n}',
     '🛡 Безопасность ({n})':
         '🛡 Безпека ({n})',
     '⬆️ Все ({n})':
@@ -558,6 +568,16 @@ EN = {
         '⬆️ Everything on all ({n})',
     '🔄 Перезагрузить {name}':
         '🔄 Reboot {name}',
+    '🐧 Новое ядро: {names}':
+        '🐧 New kernel: {names}',
+    '⏸ apt держит: {names}':
+        '⏸ Kept back by apt: {names}',
+    'Кнопками это не ставится, нужно вручную: apt full-upgrade':
+        'The buttons do not install this; run manually: apt full-upgrade',
+    '⏸ Ubuntu пока отложила: {names}':
+        '⏸ Phased by Ubuntu for now: {names}',
+    '⚠️ Осталось поставить вручную: {n}':
+        '⚠️ Left to install manually: {n}',
     '🛡 Безопасность ({n})':
         '🛡 Security ({n})',
     '⬆️ Все ({n})':

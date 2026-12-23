@@ -239,7 +239,8 @@ class Api(
         400, 409, 410, 502 -> msg.ifEmpty { "Ошибка $code" }
         429 -> if (msg.contains("requests")) "Слишком много запросов, подождите минуту."
                else "Слишком много неверных попыток с этого адреса, подождите 10 минут."
-        404 -> if (msg == "no history yet") "Истории для графика пока нет." else "Не найдено ($msg)."
+        404 -> if (msg == "no history yet") "Истории для графика пока нет." else if (msg == "not found") "Бот на сервере старой версии и этого ещё не умеет. Обновите его: в Telegram «Настройки → ⬆️ Обновление бота»."
+               else "Не найдено ($msg)."
         else -> "Ошибка сервера $code${if (msg.isNotEmpty()) ": $msg" else ""}"
     }
 }
@@ -294,6 +295,23 @@ data class Install(val mode: String = "", val label: String = "")
 data class Updates(val html: String = "", val install: List<Install> = emptyList())
 
 @Serializable
+data class FleetPkg(val name: String = "", val old: String = "", val new: String = "", val security: Boolean = false,
+                    val held: Boolean = false)
+
+/** Обновления одного сервера: security и all — сколько пакетов поставят «Безопасность» и «Все». */
+@Serializable
+data class FleetServer(
+    val id: String = "", val title: String = "", val error: String? = null, val busy: Boolean = false,
+    val reboot: Boolean = false, @SerialName("can_reboot") val canReboot: Boolean = false,
+    @SerialName("lists_at") val listsAt: Double? = null, val note: String? = null,
+    val security: Int = 0, val all: Int = 0, val held: Int = 0,
+    val packages: List<FleetPkg> = emptyList(), val install: List<Install> = emptyList(),
+)
+
+@Serializable
+data class Fleet(val servers: List<FleetServer> = emptyList(), val install: List<Install> = emptyList())
+
+@Serializable
 data class Banned(val ips: List<String> = emptyList(), val source: String = "", val error: String? = null)
 
 @Serializable
@@ -308,6 +326,9 @@ data class SpeedResult(val ok: Boolean = false, val html: String = "")
 private fun enc2(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 suspend fun Api.updates(id: String, refresh: Boolean = false): Updates =
     get("/servers/${enc2(id)}/updates" + if (refresh) "?refresh=1" else "", wait = WAIT_LONG)
+/** Обновления пакетов на всех серверах; установка на всех сразу — действие apt с сервером ALL_SERVERS. */
+suspend fun Api.fleet(refresh: Boolean = false): Fleet = get("/updates" + if (refresh) "?refresh=1" else "", wait = WAIT_LONG)
+const val ALL_SERVERS = "*"
 suspend fun Api.banned(id: String): Banned = get("/servers/${enc2(id)}/banned", wait = WAIT_AGENT)
 suspend fun Api.speedTargets(id: String): SpeedTargets = get("/servers/${enc2(id)}/speed")
 suspend fun Api.speed(id: String, target: Int): SpeedResult = get("/servers/${enc2(id)}/speed?target=$target", post = true, wait = WAIT_LONG)

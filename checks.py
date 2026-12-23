@@ -884,6 +884,7 @@ class AlertState:
     status_files: dict = field(default_factory=dict)           # файлы статуса: {путь: {ключ проблемы: текст}}
     status_files_last: list = field(default_factory=list)      # последний ответ status-files (для отчёта)
     err_digest: dict = field(default_factory=dict)             # сводка ошибок за сутки (errdigest.py)
+    remote_apt: dict = field(default_factory=dict)             # другой сервер → идущая установка пакетов (fleet.py)
     qr_pending: list = field(default_factory=list)             # сообщения с QR-кодом /app: [[chat_id, msg_id, удалить в]]
 
     path: Path | None = field(default=None, repr=False, compare=False)

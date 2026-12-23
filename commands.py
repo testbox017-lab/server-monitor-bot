@@ -9,6 +9,7 @@ from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, Update)
 from telegram.ext import ContextTypes
 
 import checks
+import fleet
 import history
 import incidents
 import probes
@@ -150,6 +151,8 @@ async def cmd_updates(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     name, _rest = split_server(ctx.args)
     if name:
         await send(update, *(await asyncio.to_thread(rupd_view, name)))
+    elif name is None and remote.servers(CFG):  # без имени — отчёт по всем серверам
+        await send(update, *(await asyncio.to_thread(fleet.view)))
     else:
         await send(update, *(await asyncio.to_thread(pkg_view)))
 

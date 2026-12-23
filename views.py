@@ -27,13 +27,14 @@ B_BILLING = N_('💰 Оплата')
 B_SERVERS = N_('🖥 Серверы')
 B_NEWS = N_('📣 Хостинги')
 B_STOCK = N_('📦 Тарифы')
+B_UPDATES = N_('⬆️ Обновления')
 
 def main_kb() -> ReplyKeyboardMarkup:
     """Клавиатура внизу чата на текущем языке. После смены языка её присылают заново."""
     return ReplyKeyboardMarkup(
         [[KeyboardButton(_(B_SERVERS)), KeyboardButton(_(B_ALERTS)), KeyboardButton(_(B_NEWS))],
          [KeyboardButton(_(B_REPORT)), KeyboardButton(_(B_BILLING)), KeyboardButton(_(B_STOCK))],
-         [KeyboardButton(_(B_SETTINGS))]],
+         [KeyboardButton(_(B_UPDATES)), KeyboardButton(_(B_SETTINGS))]],
         resize_keyboard=True, is_persistent=True)
 
 def all_servers_btn() -> Btn | None:
@@ -196,6 +197,7 @@ def alert_kb(key: str | None = None, ackable: bool = False) -> InlineKeyboardMar
             fix = act_btn(_('🚫 Заблокировать {key}', key=target), f"rs:{srv}:do:ban:{target}")
         elif k == "apt:updates":
             extra.append(Btn(_('📦 Показать и установить'), callback_data=f"rs:{srv}:upd:new"))
+            extra.append(Btn(_('⬆️ Все серверы'), callback_data="fu:view:new"))
         elif k.startswith("disk"):
             fix = act_btn(_('🧹 Очистка'), f"cl:{srv}:s")
     elif key and key.startswith("slog:"):  # служба из log_services: журнал и перезапуск через systemctl

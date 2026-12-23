@@ -139,6 +139,9 @@ class Actions:
             res = self._helper("unban-ip", p.arg, timeout=30)
         elif p.kind == "apt":
             res = self._helper("apt-upgrade", p.arg, timeout=30)
+        elif p.kind == "aptall":  # на всех серверах: каждый запуск — ещё и своей строкой в журнале
+            import fleet
+            res = fleet.install(p)
         elif p.kind == "img":  # «⬆️ Обновить» образ контейнера (помощник с image-update)
             import images
             ok, out = self._helper("image-update", p.arg, timeout=2500)
@@ -209,6 +212,9 @@ def describe(p: Pending) -> str:
         if p.kind == "rkill":
             target = target.split("-")[0]  # «PID-время запуска» → PID
         return describe(Pending(p.kind[1:], target, p.chat_id, p.expires, p.stage, p.extra)) + f" · {srv}"
+    if p.kind == "aptall":
+        return _('установка обновлений на всех серверах: {what} ({names})', what=pkgupdates.mode_text(p.arg),
+                 names=", ".join(p.extra.get("titles") or []))
     if p.kind == "clean" and p.arg not in ("", "-"):
         import cleanup
         return cleanup.describe(p.arg)

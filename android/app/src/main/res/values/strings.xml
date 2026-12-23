@@ -78,4 +78,23 @@
     <string name="quick_at">на %1$s</string>
     <string name="quick_loading">%1$s, обновляю…</string>
     <string name="quick_stale">⚠️ данные за %1$s</string>
+
+    <!-- вход по отпечатку (AppLock.kt), одинаковый во всех приложениях -->
+    <string name="lock_title">🔒 Вход по отпечатку</string>
+    <string name="lock_hint">Отпечаток, лицо или PIN телефона при открытии приложения. Уведомления и виджет видны без него.</string>
+    <string name="lock_missing">Сначала включите на телефоне блокировку экрана.</string>
+    <string name="lock_confirm">Подтвердите, что это вы</string>
+    <string name="lock_prompt">Подтвердите, что это вы, чтобы открыть приложение</string>
+    <string name="lock_open">Открыть</string>
+
+    <!-- раздел «Виджеты» (WidgetCard.kt), одинаковый во всех приложениях -->
+    <string name="widgets_title">🧩 Виджеты</string>
+    <string name="widgets_add">➕ Виджет на главный экран</string>
+    <string name="widgets_hint">Виджетов может быть несколько, у каждого свои серверы: нажмите на виджет в этом списке. Если кнопка не сработала: долгое нажатие на главном экране → «Виджеты» (на Xiaomi и POCO внизу списка, «Android-виджеты»).</string>
+    <string name="widgets_setup">Настройка виджета</string>
+    <string name="widgets_connect">📱 Подключите телефон к боту в приложении</string>
+    <string name="widget_no_link">нет связи</string>
+    <string name="widget_servers">Серверы в виджете</string>
+    <string name="widget_all">Все серверы</string>
+    <string name="widget_save">Сохранить</string>
 </resources>

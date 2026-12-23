@@ -66,7 +66,7 @@ class FleetTest(unittest.TestCase):
         self.assertIn("ovh-vps", text)
         self.assertIn("openssl", text)
         self.assertIn("✅ Все пакеты обновлены", text)          # contabo
-        self.assertNotIn("snapd", text)                          # отложенный — только числом
+        self.assertIn("⏸ Ubuntu пока отложила: snapd 1 → 2", text)
         self.assertEqual(cbs(markup), ["fu:go:security", "fu:go:all", "pkg:go:security", "pkg:go:all",
                                        "rs:ovh:do:apt:security", "rs:ovh:do:apt:all",
                                        "pkg:view:new", "rs:ovh:upd:new", "rs:contabo:upd:new", "fu:r"])
@@ -82,6 +82,22 @@ class FleetTest(unittest.TestCase):
         self.assertNotIn("rs:ovh:do:apt:all", cbs(markup))
         with mock.patch.dict(CFG, {"actions_enabled": False}):
             self.assertFalse([c for c in cbs(fleet.view()[1]) if "go:" in c or ":do:" in c])
+
+    def test_kept_kernel_is_named(self):
+        """Ядро, которое apt держит, названо в общем отчёте, а не спрятано за «✅ Все пакеты обновлены»."""
+        pkgs = [pkgupdates.Pkg("linux-image-virtual", "7.0.0-56.56", "7.0.0-48.48", "noble-updates", held="kept")]
+        remote.UPDATES["contabo"]["pkgs"] = [{"name": "libfoo", "security": False, "held": "kept"}]
+        with mock.patch.object(pkgupdates, "upgradable", return_value=pkgs):
+            text, markup = fleet.view()
+            data = fleet.api_data()["servers"]
+        own = text.split("🖥")[1]
+        self.assertIn("🐧 Новое ядро: linux-image-virtual 7.0.0-48.48 → 7.0.0-56.56", own)
+        self.assertIn("⚠️ Осталось поставить вручную: 1", own)
+        self.assertNotIn("✅", own)
+        self.assertIn("⏸ apt держит: libfoo", text)
+        self.assertNotIn("pkg:go:all", cbs(markup))
+        self.assertEqual([s["manual"] for s in data], [1, 0, 1])
+        self.assertIn("linux-image-virtual", data[0]["held_lines"][0])
 
     def test_reboot_button(self):
         remote.LAST["ovh"]["data"]["reboot_required"] = True

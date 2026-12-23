@@ -44,7 +44,32 @@ def _row(sid: str, title: str, pkgs: list[pkgupdates.Pkg] | None, busy: bool, re
     every = pkgupdates.installable(pkgs, "all")
     return {"id": sid, "title": title, "pkgs": pkgs, "error": None if ok else (error or "?"), "busy": busy,
             "reboot": reboot, "lists_at": lists_at, "security": sum(p.security for p in pkgs), "all": len(every),
-            "held": sum(bool(p.held) and not p.security for p in pkgs)}
+            "held": sum(bool(p.held) and not p.security for p in pkgs), "manual": len(kept(pkgs))}
+
+
+def kept(pkgs: list[pkgupdates.Pkg]) -> list[pkgupdates.Pkg]:
+    """Что apt держит (нужны новые пакеты, обычно ядро): кнопками не ставится, только apt full-upgrade."""
+    return [p for p in pkgs if p.held == "kept" and not p.security]
+
+
+def held_lines(pkgs: list[pkgupdates.Pkg]) -> list[str]:
+    """Отложенные пакеты по именам и причинам (без HTML): ядро, остальное вручную, поэтапный выпуск Ubuntu."""
+    def names(items):
+        return pkgupdates.names_short([p.name + (f" {p.old} → {p.new}" if p.old and p.new else "") for p in items],
+                                      NAMES_MAX)
+    manual = kept(pkgs)
+    kernel, other = [p for p in manual if p.kernel], [p for p in manual if not p.kernel]
+    phased = [p for p in pkgs if p.held and p.held != "kept" and not p.security]
+    out = []
+    if kernel:
+        out.append(_('🐧 Новое ядро: {names}', names=names(kernel)))
+    if other:
+        out.append(_('⏸ apt держит: {names}', names=names(other)))
+    if manual:
+        out.append(_('Кнопками это не ставится, нужно вручную: apt full-upgrade'))
+    if phased:
+        out.append(_('⏸ Ubuntu пока отложила: {names}', names=names(phased)))
+    return out
 
 
 def local_row(refresh: bool = False) -> dict:
@@ -93,7 +118,8 @@ def row_lines(row: dict) -> list[str]:
     if row["busy"]:
         lines.append(_('⏳ Сейчас идёт установка обновлений.'))
     if not row["all"] and not row["security"]:
-        lines.append(_('✅ Все пакеты обновлены'))
+        lines.append(_('⚠️ Осталось поставить вручную: {n}', n=row["manual"]) if row["manual"]
+                     else _('✅ Все пакеты обновлены'))
     else:
         lines.append(_('Доступно обновлений: {len}, из них безопасности: {sec}',
                        len=max(row["all"], row["security"]), sec=row["security"]))
@@ -101,8 +127,7 @@ def row_lines(row: dict) -> list[str]:
                             ("•", [p.name for p in row["pkgs"] if not p.security and not p.held])):
             if names:
                 lines.append(f"{icon} <code>{html.escape(pkgupdates.names_short(names, NAMES_MAX))}</code>")
-    if row["held"]:
-        lines.append(_('⏸ отложено: {n}', n=row["held"]))
+    lines += [html.escape(x) for x in held_lines(row["pkgs"])]
     if row["reboot"]:
         lines.append(_('♻️ Серверу нужна перезагрузка'))
     if row["lists_at"]:
@@ -167,7 +192,7 @@ def api_data(refresh: bool = False) -> dict:
     return {"servers": [{
         "id": r["id"], "title": r["title"], "error": r["error"], "busy": r["busy"], "reboot": r["reboot"],
         "can_reboot": can_reboot(r), "lists_at": r["lists_at"], "note": r.get("note"), "security": r["security"], "all": r["all"],
-        "held": r["held"], "packages": [{"name": p.name, "old": p.old, "new": p.new, "security": p.security,
+        "held": r["held"], "manual": r["manual"], "held_lines": held_lines(r["pkgs"]), "packages": [{"name": p.name, "old": p.old, "new": p.new, "security": p.security,
                                          "held": bool(p.held)} for p in r["pkgs"]],
         "install": [{"mode": m, "label": lab} for m, lab in row_labels(r)]} for r in data],
         "install": [{"mode": m, "label": lab} for m, lab in all_labels(data)]}

@@ -30,6 +30,10 @@ LIST_MAX = 40  # столько пакетов показываем в сооб�
 LINE_RE = re.compile(r"^(\S+?)/(\S+)\s+(\S+)\s+(\S+)(?:\s+\[[^\]:]*:\s*([^\]]+)\])?")
 
 
+KERNEL_PREFIXES = ("linux-image", "linux-headers", "linux-modules", "linux-generic", "linux-virtual", "linux-cloud",
+                   "linux-kvm", "linux-aws", "linux-azure", "linux-gcp", "linux-oracle", "linux-lowlatency")
+
+
 @dataclass
 class Pkg:
     name: str
@@ -41,6 +45,10 @@ class Pkg:
     @property
     def security(self) -> bool:
         return "-security" in self.suites
+
+    @property
+    def kernel(self) -> bool:
+        return self.name.startswith(KERNEL_PREFIXES)
 
 
 def parse(text: str) -> list[Pkg]:

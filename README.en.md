@@ -273,7 +273,9 @@ The same device can use the alert buttons: "✔️ Got it", "💤 1 h", "Ack all
 `/app test` sends a test push to every phone with notifications on. In the app, “Check push” (now, or in 30 s with the screen
 off) shows how many seconds a push took to reach this phone and what to allow in the battery settings if Android held it back
 (`POST /api/v1/push/test`). Without a connection the app shows the last data with its time. The "🖥 Servers" home screen widget shows a line
-per server (CPU/RAM/disk, alert count) and refreshes every 30 min, on every push and when the app opens.
+per server (CPU/RAM/disk, alert count) and refreshes every 30 min, when the app opens and after a push (at once after an
+alarm, otherwise at most every 5 min). Several widgets can show different servers: "More → 🧩 Widgets". "More → 🔒 Sign in with
+fingerprint" locks the app itself (off by default).
 "More → ➕ Плитка в шторку" (Android 13+) adds a quick settings tile with the alert count and unreachable servers; it asks the bot
 only while the shade is open. Long-press the app icon for shortcuts to Servers, Alerts and Report.
 Before running an action the app asks for a fingerprint (or the phone PIN); turn it off in "More → 🔒 Fingerprint before actions".

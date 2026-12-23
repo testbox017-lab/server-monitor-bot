@@ -32,6 +32,9 @@ ${'$'}t=New-Object Windows.UI.Notifications.ToastNotification ${'$'}x
 ${'$'}t.Tag='k1'; ${'$'}t.Group='alerts'
 ${'$'}n=[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('$AUMID')
 ${'$'}n.Show(${'$'}t); Start-Sleep 1
+${'$'}t2=New-Object Windows.UI.Notifications.ToastNotification ${'$'}x
+${'$'}t2.Tag='k1'; ${'$'}t2.Group='alerts'; ${'$'}t2.SuppressPopup=${'$'}true
+${'$'}n.Show(${'$'}t2); Start-Sleep 1
 'setting='+${'$'}n.Setting
 ${'$'}h=[Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('$AUMID')
 'history='+@(${'$'}h).Count

@@ -16,9 +16,10 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: "8.14.3" }
       - run: |
           foreach ($v in "0.1.0","0.1.1") {
-            ./gradlew.bat --no-daemon -q ":app:package${{ matrix.kind }}Exe" "-PappVersion=$v"
+            gradle --no-daemon -q ":app:package${{ matrix.kind }}Exe" "-PappVersion=$v"
             if ($LASTEXITCODE) { exit 1 }
             Get-ChildItem app/build/compose/binaries -Recurse -Filter *.exe | ? Name -like "*$v*" | % { "$($_.FullName) $([int]($_.Length/1MB)) MB"; Copy-Item $_.FullName "$env:RUNNER_TEMP/setup-$v.exe" }
           }

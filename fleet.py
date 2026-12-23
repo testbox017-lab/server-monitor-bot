@@ -179,7 +179,7 @@ def view(refresh: bool = False) -> tuple[str, InlineKeyboardMarkup]:
                              "act:reboot" if r["id"] == LOCAL else f"rs:{r['id']}:do:reboot:-")
             if reboot:
                 btns.append([reboot])
-    details = [Btn(f"📋 {r['title']}", callback_data="pkg:view:new" if r["id"] == LOCAL else f"rs:{r['id']}:upd:new")
+    details = [Btn(f"📋 {r['title']}", callback_data="pkg:view:all" if r["id"] == LOCAL else f"rs:{r['id']}:upd:all")
                for r in data]
     btns += rows_of(details, 2)
     btns.append([Btn(_('🔍 Проверить заново'), callback_data="fu:r")])

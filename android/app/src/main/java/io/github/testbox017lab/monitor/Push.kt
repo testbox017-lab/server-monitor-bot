@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ object Push {
     const val EXTRA_NOTE = "push_note"
     private const val GROUP_ALARMS = "alarms"
     private const val GROUP_INFO = "info"
+    private const val SEEN_MAX = 300
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -114,6 +116,19 @@ object Push {
         val id = nextNoteId(p.getInt("id", 0))
         p.edit().putInt("id", id).apply()
         return id
+    }
+
+    /** Не старше последнего показанного с тем же ключом. Повтор после «💤 На час» сюда не попадает: у него время
+     *  повтора, и «✅», отправленное чуть раньше, иначе не убрало бы его из шторки. */
+    @Synchronized
+    private fun inOrder(ctx: Context, n: Note): Boolean {
+        val p = ctx.getSharedPreferences("push_seen", Context.MODE_PRIVATE)
+        if (!newEnough(n.ts, p.getLong(n.key, 0))) return false
+        val e = p.edit().putLong(n.key, n.ts)
+        if (p.all.size > SEEN_MAX) p.all.entries.sortedBy { it.value as? Long ?: 0 }.take(SEEN_MAX / 2)
+            .forEach { if (it.key != n.key) e.remove(it.key) }
+        e.apply()
+        return true
     }
 
     /** FCM сменил токен, а бот о нём ещё не знает. */
@@ -189,13 +204,17 @@ object Push {
         // Тревога дошла позже своего «✅ Восстановлено» (телефон был без сети): в историю, но не в шторку
         val late = record && SnoozeReceiver.wanted(n) && SnoozeReceiver.resolved(Notes.all(ctx), n)
         if (record) Notes.add(ctx, n)
-        if (late) return
+        // Порядок — до выбора видов: опоздавшее не должно заменить в шторке более новое об этой же проблеме
+        if (late || record && n.key.isNotEmpty() && n.key != TEST_KEY && !inOrder(ctx, n)) return
         if (!wanted(ctx) || !permitted(ctx)) return   // выключили без связи — сервер ещё шлёт
         val cat = n.category
-        if (!catOn(ctx, cat) && n.key != TEST_KEY) return
-        val id = nextId(ctx)
         // У алерта с ключом — одно уведомление на проблему: «⏰ всё ещё», «✅ Восстановлено» заменяют прежнее.
         val tag = n.key.ifEmpty { null }?.let { "k:$it" }
+        if (!catOn(ctx, cat) && n.key != TEST_KEY) {
+            if (tag != null) NoteGroup.cancel(ctx, tag, 1)   // «✅» скрыто, а его тревога уже закончилась
+            return
+        }
+        val id = nextId(ctx)
         val nid = if (tag != null) 1 else id
         val b = NotificationCompat.Builder(ctx, cat.channel)
             .setSmallIcon(R.drawable.ic_notify)
@@ -210,6 +229,9 @@ object Push {
             .setGroup("cat:${cat.id}")
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
+            .addExtras(Bundle().apply {   // строка в общей сводке вида: чей это сервер
+                putString(NoteGroup.LINE, listOf(n.server, n.head).filter { it.isNotEmpty() }.joinToString(": "))
+            })
         if (SnoozeReceiver.wanted(n)) b.addAction(
             NotificationCompat.Action.Builder(0, "💤 На час", SnoozeReceiver.action(ctx, n))
                 .setAuthenticationRequired(true).build())   // с заблокированного экрана — после разблокировки
@@ -219,23 +241,9 @@ object Push {
                 PendingIntent.FLAG_IMMUTABLE)
             b.addAction(0, l.text, pi)
         }
-        // Сводка группы: уведомления одного вида собираются под одной строкой
-        val recent = Notes.recent(ctx, cat)
-        val summary = NotificationCompat.Builder(ctx, cat.channel)
-            .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("${cat.icon} ${cat.label}")
-            .setStyle(NotificationCompat.InboxStyle().also { st ->
-                recent.forEach { r -> st.addLine(listOf(r.server, r.head).filter { it.isNotEmpty() }.joinToString(": ")) }
-            })
-            .setGroup("cat:${cat.id}").setGroupSummary(true)
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-            .setSilent(true)
-            .setContentIntent(openIntent(ctx, Note(ts = n.ts, cat = cat.id, head = cat.label, open = "notes"), cat.ordinal))
-            .setAutoCancel(true)
+        val all = openIntent(ctx, Note(ts = n.ts, cat = cat.id, head = cat.label, open = "notes"), cat.ordinal)
         try {
-            val nm = NotificationManagerCompat.from(ctx)
-            nm.notify(tag, nid, b.build())
-            nm.notify("sum:${cat.id}", 0, summary.build())
+            NoteGroup.show(ctx, tag, nid, b.build(), R.drawable.ic_notify, "${cat.icon} ${cat.label}", all)
         } catch (e: SecurityException) { }
     }
 
@@ -251,9 +259,13 @@ object Push {
 
     /** «Выйти»: убрать все уведомления бота из шторки. */
     fun cancelAll(ctx: Context) {
+        ctx.getSharedPreferences("push_seen", Context.MODE_PRIVATE).edit().clear().apply()
         NotificationManagerCompat.from(ctx).cancelAll()
     }
 }
+
+/** Сообщение не старше [last] — времени последнего показанного о том же. Время бот шлёт с точностью до секунды. */
+fun newEnough(ts: Long, last: Long): Boolean = ts >= last
 
 /** Следующий номер уведомления: 1000, 1010, … и снова с начала, не выходя за Int. */
 fun nextNoteId(last: Int): Int = if (last < 1000 || last > Int.MAX_VALUE - 100) 1000 else last + 10

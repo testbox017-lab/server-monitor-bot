@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +27,7 @@ class SnoozeReceiver : BroadcastReceiver() {
     }
 
     private fun snooze(ctx: Context, n: Note) {
-        NotificationManagerCompat.from(ctx).cancel("k:${n.key}", 1)
+        NoteGroup.cancel(ctx, "k:${n.key}", 1)
         val conn = Store(ctx).load() ?: return
         val pending = goAsync()
         scope.launch {

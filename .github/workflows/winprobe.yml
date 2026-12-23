@@ -1,0 +1,45 @@
+name: winprobe
+on:
+  push:
+    branches: ["claude/project-thread-je2wyn"]
+permissions: { contents: read }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { kind: ["", Release] }
+    defaults: { run: { working-directory: winprobe, shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v5
+      - run: |
+          foreach ($v in "0.1.0","0.1.1") {
+            ./gradlew.bat --no-daemon -q ":app:package${{ matrix.kind }}Exe" "-PappVersion=$v"
+            if ($LASTEXITCODE) { exit 1 }
+            Get-ChildItem app/build/compose/binaries -Recurse -Filter *.exe | ? Name -like "*$v*" | % { "$($_.FullName) $([int]($_.Length/1MB)) MB"; Copy-Item $_.FullName "$env:RUNNER_TEMP/setup-$v.exe" }
+          }
+      - run: |
+          function Inst($v, $a) { $sw=[Diagnostics.Stopwatch]::StartNew(); $p = Start-Process "$env:RUNNER_TEMP/setup-$v.exe" -ArgumentList $a -PassThru; if (-not $p.WaitForExit(180000)) { "TIMEOUT $v $a"; $p.Kill() } else { "install $v [$a] exit=$($p.ExitCode) $($sw.Elapsed.TotalSeconds)s" } }
+          function Show { Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* , HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -EA 0 | ? DisplayName -like "MonitorProbe*" | % { "$($_.PSParentPath -replace '.*::','') $($_.DisplayName) $($_.DisplayVersion) loc=$($_.InstallLocation) un=$($_.UninstallString)" } }
+          Inst "0.1.0" "/qn"
+          Show
+          $exe = Get-ChildItem $env:LOCALAPPDATA,$env:ProgramFiles -Recurse -Filter MonitorProbe.exe -EA 0 | select -First 1 -Expand FullName
+          "exe=$exe"
+          if (-not $exe) { exit 1 }
+          "size=$([int]((Get-ChildItem (Split-Path $exe) -Recurse | measure Length -Sum).Sum/1MB)) MB"
+          $p = Start-Process $exe -ArgumentList "--selftest","$env:RUNNER_TEMP\out.txt" -PassThru; $p.WaitForExit(90000) | Out-Null
+          Get-Content "$env:RUNNER_TEMP\out.txt" -Encoding utf8
+          "--- shortcuts"; Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu","$env:USERPROFILE\Desktop" -Recurse -Filter MonitorProbe* | % FullName
+          "--- window + upgrade while running"
+          $w = Start-Process $exe -PassThru; Start-Sleep 12; "alive=$(-not $w.HasExited)"
+          Get-Process MonitorProbe -EA 0 | % { "proc $($_.Id) $([int]($_.WorkingSet64/1MB)) MB title=$($_.MainWindowTitle)" }
+          Inst "0.1.1" "/qn"
+          Show; "alive after=$(-not $w.HasExited)"
+          Get-Process MonitorProbe -EA 0 | Stop-Process -Force; Start-Sleep 2
+          "exe exists=$(Test-Path $exe)"
+          "--- same version again"; Inst "0.1.1" "/qn"; "exe exists=$(Test-Path $exe)"
+          "--- downgrade"; Inst "0.1.0" "/qn"; Show

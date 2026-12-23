@@ -100,6 +100,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `billing.py` | «💰 Оплата»: Hetzner Cloud API (тариф, цена, набежало за месяц) и OVH API (подпись запросов, срок продления, счета); кэш 30 мин |
 | `hzwatch.py` | Тревоги Hetzner Cloud API: сервер не running (2 опроса подряд), трафик тарифа 80/100%, выключенная защита от удаления, снимки старше 30 дн., действия с сервером в панели/API (`extra_step`); задача `hetzner` в `jobs.py`, состояние `STATE.hetzner_watch`. Заменяет hetzner-bot |
 | `stock.py` | Наличие тарифов: Hetzner `/server_types` (`locations[].available`), OVH публичный `/vps/order/rule/datacenter`; уведомления о появлении/исчезновении, тарифы для смены сервера Hetzner. Меню — в `stock_menu.py` (`stk:…`), задача `stock` в `jobs.py` |
+| `fleet.py` | «⬆️ Обновления»: пакеты Ubuntu на всех серверах — отчёт, установка на всех или на одном (`fu:…`), итог на других серверах |
 | `autoupd.py` | Автообновления (unattended-upgrades) всех серверов: выключены, давно не запускались, ошибка; помощник `uu-status`, агент v13 поле `uu`; задача `autoupd` раз в час, `STATE.autoupd`, строка в недельном отчёте |
 | `silence.py` | «Бот замолчал»: контейнер/служба из `silence_alerts` работает, но N ч нет строк в логе; помощник `last-log`, journalctl, агент v13 `lastlog`; задача `silence` |
 | `statusfiles.py` | Файлы статуса чужих скриптов (копия и проверка восстановления BankInfo): список `/etc/monitor-bot/status-watch`, помощник `status-files`; ошибка в строке или файл старше N ч — алерт, задача `statusfiles` раз в час, `STATE.status_files` |
@@ -125,7 +126,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
 | `android/` | Приложение (Kotlin, Compose): вкладки, push (`Push.kt`), виды уведомлений и история (`Notes.kt`); две сборки — `tailnet` («Монитор») и `funnel` («Монитор · Funnel», `src/funnel/res`) |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py`, `tests/test_fleet.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -135,7 +136,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 605 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 627 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -612,6 +613,16 @@ python -m unittest discover tests      # сейчас 605 тестов, ~2 ми�
   функции) — поднять `X.Y` в `android/version.txt` в том же PR, выйдет X.Y.0. Номер не уменьшается, Z не больше 99
   (versionCode = X·10000 + Y·100 + Z). Ручной тег `app-vX.Y.Z` теперь выпускает обе сборки. Бот, помощник и агент не менялись.
 
+- 2026-12-23 — «⬆️ Обновления» всех серверов (`fleet.py`): кнопка внизу чата, `/updates` без имени (если серверов несколько), кнопка
+  «⬆️ Все серверы» под алертом об обновлениях. Отчёт по каждому серверу, «🛡 Безопасность на всех» / «⬆️ Всё на всех» (`fu:go:MODE` →
+  `ACT.ask("aptall", …, targets=[…])`, список серверов закрепляется в подтверждении; другие серверы — потоками, свой последним,
+  каждый запуск ещё и строкой `apt`/`rapt` в журнале действий), на одном — прежние `pkg:go:` и `rs:ИМЯ:do:apt:`. Итог на других
+  серверах теперь приходит сам (`fleet.report_remote` в `monitor_job`): `STATE.remote_apt` помнит список до установки, после
+  неё сравнивается с новым; любой запуск `rapt` должен звать `fleet.started`. API: `GET /updates[?refresh=1]`, установка на всех —
+  `actions/prepare?server=*&kind=apt`. Приложение 1.2: экран `Fleet.kt` («Серверы» и «Ещё» → «⬆️ Обновления серверов»), пока идёт
+  установка, перечитывается раз в 15 с. «Проверить заново» на других серверах не делает `apt update` (агент его делает перед
+  установкой). Помощник и агент не менялись.
+
 ## Что осталось
 
 - Старые копии `/opt/monitor_bot.bak-*`, `/usr/local/sbin/monitor-bot-action.bak-*`, `/usr/local/sbin/monitor-agent.bak-*`
@@ -635,7 +646,7 @@ python -m unittest discover tests      # сейчас 605 тестов, ~2 ми�
 - `checks.py` (~1,5 тыс. строк), `loc_menus.py`/`loc_money.py` (~800–900), `buttons.py`, `settings_menu.py`, `stock_menu.py` —
   по 600–700: ищите по имени обработчика/строки, а не читайте целиком.
 - Части бота импортируют друг друга `from модуль import имя` строго по порядку `tgcore → views → settings_menu →
-  remote_menu → report_menu → stock_menu → commands → jobs → buttons → bot`; обратная ссылка — только импортом внутри функции
+  remote_menu → report_menu → stock_menu → commands → jobs → buttons → bot` (`fleet` — после `views`, до `commands`); обратная ссылка — только импортом внутри функции
   (так `report_menu.set_report_time` берёт `jobs.reschedule`). В тестах подменять имя там, где оно используется:
   `mock.patch.object(b.jobs, "broadcast")`, а не `b.broadcast`. Новые модули — только `*.py` в корне: помощник
   выкладывает из корня лишь `*.py` и известные папки.

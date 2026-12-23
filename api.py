@@ -25,6 +25,8 @@ QR_LINK_TTL секунд; через Tailscale он работает как ра
   GET /api/v1/servers/ID                карточка сервера (HTML как в Telegram); ID — local или имя другого сервера
   GET /api/v1/servers/ID/chart?period=24h   PNG-график (1h, 24h, 7d)
   GET /api/v1/servers/ID/updates[?refresh=1]  обновления пакетов (HTML) и какие установки можно запустить
+  GET /api/v1/updates[?refresh=1]       обновления пакетов на всех серверах (fleet.py); установка на всех —
+                                        prepare?server=*&kind=apt&arg=security|all
   GET /api/v1/servers/ID/procs?by=cpu    топ процессов (cpu или mem), HTML как в Telegram
   GET /api/v1/servers/ID/logs           чьи логи можно смотреть; ?name=…&tail=50 — сами строки (текст)
   GET /api/v1/alerts                    активные алерты, /mute, обслуживание, тихие часы
@@ -72,6 +74,7 @@ import actions
 import checks
 import cleanup
 import history
+import fleet
 import images
 import pkgupdates
 import push
@@ -538,6 +541,11 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
     """Проверить действие и выдать подтверждение. Блокирующая (очистка сначала считает мусор)."""
     if kind not in ACTION_KINDS:
         return 400, {"error": "kind: " + ", ".join(ACTION_KINDS)}
+    if sid == fleet.ALL:   # на всех серверах сразу — только установка обновлений
+        if kind != "apt" or arg not in pkgupdates.MODES:
+            return 400, {"error": "server=*: only kind=apt, arg: " + ", ".join(pkgupdates.MODES)}
+        token, text = fleet.ask_all(arg, device_chat(dev))
+        return (400, {"error": text}) if token is None else (200, {"token": token, "html": text, "two_step": False})
     title = server_title(sid)
     head = f"🖥 <b>{html.escape(title)}</b>\n"
     ctrs, svcs = action_targets(sid)
@@ -639,7 +647,7 @@ async def _run(token: str, p, device: str) -> None:
         log.exception("API: действие %s", p.kind)
         ok, out = False, str(e)
     if ok and p.kind == "rapt":
-        remote.updates_started(p.arg.split(remote.SEP, 1)[0])
+        fleet.started(*p.arg.split(remote.SEP, 1))
     if ok and p.kind in ("apt", "rapt"):
         out = _('Установка запущена, итог придёт отдельным сообщением (обычно через 1–5 минут).')
     out = out.strip()[-1500:] or (_('готово') if ok else _('ошибка без вывода'))
@@ -720,6 +728,12 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             if msg and APP is not None:
                 _background(_delete_qr(APP.bot, msg[0], msg[1]))
             return _json(200, {"token": new, "device": dev["name"]})
+        if path == ["updates"]:
+            refresh = query.get("refresh") == "1"
+            no = denied(dev, locked) if refresh else None   # apt update на сервере
+            if no:
+                return no
+            return _json(200, await asyncio.to_thread(fleet.api_data, refresh))
         if path == ["servers"]:
             return _json(200, await asyncio.to_thread(servers_data, now))
         if len(path) in (2, 3) and path[0] == "servers":
@@ -811,7 +825,7 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
                 return _err(403, "actions are disabled in config.yaml")
             if path[1] == "prepare":
                 sid = query.get("server", "")
-                if sid not in server_ids():
+                if sid != fleet.ALL and sid not in server_ids():
                     return _err(404, "no such server")
                 return _json(*await asyncio.to_thread(prepare, sid, query.get("kind", ""), query.get("arg", ""), dev))
             if path[1] == "confirm":

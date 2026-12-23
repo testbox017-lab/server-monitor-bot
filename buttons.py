@@ -17,6 +17,7 @@ import checks
 import history
 import images
 import incidents
+import fleet
 import network
 import pkgupdates
 import remote
@@ -25,7 +26,7 @@ import i18n
 from i18n import N_, _
 from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, allowed, edit, host, kb, local_dt, log, send
 from views import (
-    B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, B_STOCK, act_btn,
+    B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, B_STOCK, B_UPDATES, act_btn,
     action_services, actions_entry, actions_log_text, actions_menu, actions_on, active_key, alert_kb, alerts_kb,
     alerts_text, chart_kb, confirm_kb, is_service_log, logs_kb, make_chart, procs_kb, send_chart, servers_view,
     services_kb, settings_text, split_server, status_kb)
@@ -38,12 +39,13 @@ from report_menu import (
     WAIT_TIME, cmd_billing, cmd_news, cmd_report, cmd_settings, handle_billing, handle_report, news_kb, news_text, take_time_input)
 from stock_menu import cmd_stock, handle_stock
 from commands import (
-    cmd_alerts, cmd_procs, cmd_servers, cmd_services, cmd_status, inc_kb, set_maint, set_mute, status_text)
+    cmd_alerts, cmd_procs, cmd_servers, cmd_services, cmd_status, cmd_updates, inc_kb, set_maint, set_mute, status_text)
 from jobs import reschedule, run_verify, send_weekly
 
 TEXT_BUTTONS = {B_STATUS: cmd_status, B_PROCS: cmd_procs, B_SERVICES: cmd_services,
                 B_ALERTS: cmd_alerts, B_SETTINGS: cmd_settings, B_REPORT: cmd_report, B_BILLING: cmd_billing,
-                B_SERVERS: cmd_servers, B_NEWS: cmd_news, B_STOCK: cmd_stock}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
+                B_SERVERS: cmd_servers, B_NEWS: cmd_news, B_STOCK: cmd_stock,
+                B_UPDATES: cmd_updates}  # 📊 🔝 ⚙️ — со старой клавиатуры, пока её не сменили
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -351,6 +353,11 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 await q.answer(_('Обновляю списки пакетов, это может занять минуту…'))
                 answered = True
             note = await handle_pkg(update, parts)
+        elif cmd == "fu":
+            if parts[1:2] == ["r"]:  # apt-get update и опрос серверов — до минуты, кнопку отпускаем сразу
+                await q.answer(_('Обновляю списки пакетов, это может занять минуту…'))
+                answered = True
+            note = await fleet.handle_fleet(update, parts)
         elif cmd == "up":
             sub = parts[1]
             if sub == "check":
@@ -686,10 +693,10 @@ async def handle_confirm(update: Update, cmd: str, token: str, step: str = "") -
     await edit(update, _('⏳ Выполняю: {describe}…', describe=actions.describe(p)))
     ok, out = await asyncio.to_thread(ACT.execute, p)
     if p.kind == "rapt" and ok:
-        srv = p.arg.split(remote.SEP, 1)[0]
-        remote.updates_started(srv)
-        await edit(update, _("⏳ Установка обновлений на {name} запущена ({what}). Проверить: «📦 Обновления» в карточке сервера.",
-                             name=html.escape(srv), what=pkgupdates.mode_text(p.arg.split(remote.SEP, 1)[-1])))
+        srv, mode = p.arg.split(remote.SEP, 1)
+        fleet.started(srv, mode)
+        await edit(update, _("⏳ Установка обновлений на {name} запущена ({what}). Результат пришлю, когда закончится, обычно через 1–5 минут.",
+                             name=html.escape(remote.label(srv)), what=pkgupdates.mode_text(mode)))
         return None
     if p.kind == "apt" and ok:
         await edit(update, _('⏳ Установка обновлений запущена ({what}). Результат пришлю, когда закончится, '

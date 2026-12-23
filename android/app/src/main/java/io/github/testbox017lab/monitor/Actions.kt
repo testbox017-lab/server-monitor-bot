@@ -50,11 +50,11 @@ class ActionFlow(private val api: Api, private val serverId: String, private val
     var step by mutableStateOf<Step>(Step.Idle)
     var onDone: () -> Unit = {}
 
-    fun start(kind: String, arg: String = "") {
+    fun start(kind: String, arg: String = "", server: String = serverId) {
         step = Step.Busy("Готовлю…")
         scope.launch {
             step = try {
-                val p = api.prepare(serverId, kind, arg)
+                val p = api.prepare(server, kind, arg)
                 if (p.token == null) Step.Result(p.html) else Step.Ask(p.token, p.html, false)
             } catch (e: ApiError) { Step.Error(e.message ?: "") }
         }

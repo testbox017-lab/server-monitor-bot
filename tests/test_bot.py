@@ -4896,7 +4896,7 @@ class ReportBotTest(unittest.TestCase):
         b.S.reset()
         self.assertEqual([[x.text for x in r] for r in b.main_kb().keyboard],
                          [["🖥 Серверы", "🚨 Алерты", "📣 Хостинги"], ["📋 Отчёт", "💰 Оплата", "📦 Тарифы"],
-                          ["🛠 Настройки"]])
+                          ["⬆️ Обновления", "🛠 Настройки"]])
         # новая кнопка на любом языке и кнопки старой клавиатуры, которая ещё осталась у пользователя
         for text, key in (("🖥 Servers", b.B_SERVERS), ("📊 Статус", b.B_STATUS), ("🔝 Процессы", b.B_PROCS),
                           ("⚙️ Службы", b.B_SERVICES)):

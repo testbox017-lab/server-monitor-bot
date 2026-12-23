@@ -208,7 +208,7 @@ suspend fun connect(c: Connection): Connection {
 }
 
 /** Разделы вкладки «Ещё», куда ведут уведомления. */
-val MORE_SUBS = mapOf("notes" to "🔔 Уведомления", "billing" to "💰 Оплата", "stock" to "📦 Тарифы",
+val MORE_SUBS = mapOf("allupd" to "⬆️ Обновления серверов", "notes" to "🔔 Уведомления", "billing" to "💰 Оплата", "stock" to "📦 Тарифы",
     "news" to "📣 Хостинги")
 val SERVER_VIEWS = setOf("card", "procs", "logs", "updates", "banned", "speed")
 
@@ -424,10 +424,14 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
                 val s2 = sub
                 if (srv != null) {
                     key(visit) { ServerScreen(api, srv, serverView) }
-                } else if (tab == Tab.MORE && s2 != null) {
-                    if (s2 == "notes") NotesScreen { go(it) } else HostingView(api, s2)
+                } else if (s2 != null) {
+                    when (s2) {
+                        "notes" -> NotesScreen { go(it) }
+                        "allupd" -> FleetView(api)
+                        else -> HostingView(api, s2)
+                    }
                 } else when (tab) {
-                    Tab.SERVERS -> ServersScreen(api, visit) { serverView = "card"; open = it }
+                    Tab.SERVERS -> ServersScreen(api, visit, onUpdates = { sub = "allupd" }) { serverView = "card"; open = it }
                     Tab.ALERTS -> AlertsScreen(api, visit)
                     Tab.INCIDENTS -> IncidentsScreen(api)
                     Tab.REPORT -> ReportScreen(api)
@@ -643,10 +647,11 @@ fun <T> Loader(api: Api, key: Any?, reload: Any? = null, load: suspend (Api) -> 
 }
 
 @Composable
-fun ServersScreen(api: Api, visit: Int, onOpen: (ServerItem) -> Unit) {
+fun ServersScreen(api: Api, visit: Int, onUpdates: () -> Unit, onOpen: (ServerItem) -> Unit) {
     Loader(api, Unit, visit to Notes.tick, load = { it.servers() }) { resp ->
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             resp.servers.forEach { s -> ServerRow(s) { onOpen(s) } }
+            OutlinedButton(onClick = onUpdates, modifier = Modifier.fillMaxWidth()) { Text(MORE_SUBS.getValue("allupd")) }
         }
     }
 }

@@ -17,6 +17,7 @@ import backups
 import billing
 import checks
 import errdigest
+import fleet
 import history
 import hzwatch
 import images
@@ -92,6 +93,10 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await report_apt(ctx.bot)
     except Exception:
         log.exception("Не удалось сообщить результат установки пакетов")
+    try:
+        await fleet.report_remote(ctx.bot)
+    except Exception:
+        log.exception("Не удалось сообщить результат установки пакетов на другом сервере")
     alerts = [a for a in alerts if a.send != "journal"]  # деплой и т.п.: только в журнале инцидентов
     if CFG.get("group_alerts", True) and len(alerts) > 3:
         await broadcast(ctx.bot, group_text(alerts), group_kb())
@@ -99,7 +104,8 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     for a in alerts:
         markup = alert_kb(a.key, a.kind in ("alert", "remind")) if a.kind in ("alert", "remind") or checks.local_key(a.key or "").startswith(("log:", "slog:", "brute:", "apt:updates")) else None
         if a.key == "apt:updates":
-            markup = kb([Btn(_('📦 Показать и установить'), callback_data="pkg:view:new")])
+            markup = kb([Btn(_('📦 Показать и установить'), callback_data="pkg:view:new")],
+                        [Btn(_('⬆️ Все серверы'), callback_data="fu:view:new")] if remote.servers(CFG) else [])
         title = remote.label(a.server) if a.server else host()
         body = a.text.replace(f"[{title}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
         text = f"<b>{html.escape(title)}</b>\n{html.escape(body)}"

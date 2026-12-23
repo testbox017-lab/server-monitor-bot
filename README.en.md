@@ -8,7 +8,7 @@ Python 3, python-telegram-bot 22, psutil, SQLite, matplotlib. Interface in Russi
 
 ## Controls
 
-A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **📣 Hosting**, **Report**, **Billing**, **📦 Plans**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts, traffic in/out for the day and the month) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
+A persistent keyboard at the bottom of the chat: **🖥 Servers**, **Alerts**, **📣 Hosting**, **Report**, **Billing**, **📦 Plans**, **⬆️ Updates**, **Settings**. "🖥 Servers" shows one line per server (CPU, RAM, disk, alerts, traffic in/out for the day and the month) and a button for each; every server card has the same buttons: Refresh, Chart, Processes, Services and logs, Network and disk, Updates, Actions, Blocked IPs, All servers. Inline buttons under messages: "Refresh" (updates the message in place), sort processes by CPU/RAM, "Mute for 1 h" and "Until morning" under an alert.
 
 The **Settings** menu (saved to `settings.json`, previous version in `settings.json.bak`):
 - CPU / RAM / disk thresholds (±5%) and how long a breach must last (1 / 5 / 15 min);
@@ -236,7 +236,9 @@ Turn everything off with `actions_enabled: false` in `config.yaml`.
 
 ## Package updates
 
-`/updates`: available Ubuntu updates (security ones first) with old → new versions and whether a reboot is needed. Buttons to re-check (`apt-get update`), install security updates only, or install all (`apt-get upgrade`). Installation runs in a separate systemd unit, so restarting services (including the bot) does not interrupt it, and the bot reports what was upgraded and what still needs a reboot. The server never reboots on its own.
+With several servers, **⬆️ Updates** at the bottom of the chat (or `/updates`) shows one report for all of them: how many updates each server is waiting for, which are security ones, whether a reboot is needed. "🛡 Security on all" and "⬆️ Everything on all" install on every server at once after one confirmation (unreachable or busy servers are skipped); there are also buttons per server. The result for each server arrives as a separate message. On other servers "security" runs `unattended-upgrade`, i.e. whatever its settings allow there. The phone app has the same screen: Servers → Server updates.
+
+For a single server: `/updates`: available Ubuntu updates (security ones first) with old → new versions and whether a reboot is needed. Buttons to re-check (`apt-get update`), install security updates only, or install all (`apt-get upgrade`). Installation runs in a separate systemd unit, so restarting services (including the bot) does not interrupt it, and the bot reports what was upgraded and what still needs a reboot. The server never reboots on its own.
 
 ## Self-update
 

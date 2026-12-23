@@ -69,7 +69,7 @@ class FleetTest(unittest.TestCase):
         self.assertIn("⏸ Ubuntu пока отложила: snapd 1 → 2", text)
         self.assertEqual(cbs(markup), ["fu:go:security", "fu:go:all", "pkg:go:security", "pkg:go:all",
                                        "rs:ovh:do:apt:security", "rs:ovh:do:apt:all",
-                                       "pkg:view:new", "rs:ovh:upd:new", "rs:contabo:upd:new", "fu:r"])
+                                       "pkg:view:all", "rs:ovh:upd:all", "rs:contabo:upd:all", "fu:r"])
         self.assertIn("(4)", markup.inline_keyboard[1][0].text)  # 2 своих (без snapd) + 2 на ovh
         self.agent.assert_not_called()                           # списки ещё свежие
 
@@ -201,6 +201,24 @@ class FleetTest(unittest.TestCase):
         upd.effective_message.text = "⬆️ Обновления"
         asyncio.run(bot.on_text(upd, ctx))
         self.assertIn("Обновления серверов", upd.effective_message.reply_text.await_args.args[0])
+
+    def test_back_to_all_servers(self):
+        """Окно сервера, открытое из общего отчёта: «Назад» — к отчёту (и после «Проверить заново»), а не к карточке."""
+        self.agent.return_value = (True, json.dumps(OVH))
+        for start, title in (("rs:ovh:upd:all", "ovh-vps"), ("pkg:view:all", fleet.host())):
+            q = mock.MagicMock(data=start, answer=mock.AsyncMock(), edit_message_text=mock.AsyncMock())
+            upd = mock.MagicMock(callback_query=q)
+            upd.effective_chat.id, upd.effective_chat.type = 42, "private"
+            upd.effective_message.reply_text = mock.AsyncMock()
+            for _step in range(2):
+                asyncio.run(bot.on_button(upd, mock.MagicMock()))
+                call = q.edit_message_text.await_args
+                self.assertIn(f"<b>{title}</b>", call.args[0])
+                back = cbs(call.kwargs["reply_markup"])
+                self.assertIn("fu:view", back)
+                q.data = next(c for c in back if "refresh" in c)
+            upd.effective_message.reply_text.assert_not_awaited()   # всё в одном сообщении
+        self.assertNotIn("fu:view", cbs(bot.rupd_view("ovh")[1]) + cbs(bot.pkg_view()[1]))
 
     def test_api(self):
         S.unset("api_devices")

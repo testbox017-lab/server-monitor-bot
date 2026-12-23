@@ -405,9 +405,10 @@ async def report_update(bot) -> None:
     await broadcast(bot, f"<b>{html.escape(host())}</b>\n{html.escape(updater.result_text(res))}", kind="update")
 
 
-def pkg_view() -> tuple[str, InlineKeyboardMarkup]:
+def pkg_view(from_all: bool = False) -> tuple[str, InlineKeyboardMarkup]:
     """Доступные обновления пакетов Ubuntu и кнопки установки. Блокирующая (apt), вызывать в потоке.
-    Окно такое же, как у серверов с агентом (rupd_view)."""
+    Окно такое же, как у серверов с агентом (rupd_view). from_all — открыто из отчёта по всем серверам (fleet):
+    «Назад» ведёт туда."""
     pkgs = pkgupdates.upgradable()
     busy = pkgupdates.running()
     reboot = pkgupdates.reboot_info()
@@ -419,7 +420,8 @@ def pkg_view() -> tuple[str, InlineKeyboardMarkup]:
         extra.append(_('⏳ Сейчас идёт установка обновлений, результат придёт отдельным сообщением.'))
     age = pkgupdates.lists_age()
     text = pkgupdates.view_text(host(), pkgs, local_dt(age) if age else None, extra)
-    rows = [[Btn(_('🔍 Проверить заново'), callback_data="pkg:refresh"), Btn(_('⬅️ Назад'), callback_data="status")]]
+    rows = [[Btn(_('🔍 Проверить заново'), callback_data="pkg:refresh:all" if from_all else "pkg:refresh"),
+             Btn(_('⬅️ Назад'), callback_data="fu:view" if from_all else "status")]]
     if actions_on() and pkgs and not busy:
         sec = sum(p.security for p in pkgs)
         if sec:

@@ -555,12 +555,13 @@ async def handle_act(update: Update, parts: list[str]) -> None:
 
 async def handle_pkg(update: Update, parts: list[str]) -> str | None:
     sub = parts[1]
+    from_all = parts[-1] == "all" and sub in ("view", "refresh")   # из отчёта по всем серверам (pkg:go:all — другое)
     if sub == "view":
-        view = await asyncio.to_thread(pkg_view)
-        await (send if len(parts) > 2 else edit)(update, *view)
+        view = await asyncio.to_thread(pkg_view, from_all)
+        await (send if parts[-1] == "new" else edit)(update, *view)
     elif sub == "refresh":
         ok, out = await asyncio.to_thread(ACT._helper, "apt-refresh", timeout=600)
-        await edit(update, *(await asyncio.to_thread(pkg_view)))
+        await edit(update, *(await asyncio.to_thread(pkg_view, from_all)))
         if not ok:
             await send(update, _('Не удалось обновить списки пакетов: {escape}', escape=html.escape(out[-500:])))
     elif sub == "go":

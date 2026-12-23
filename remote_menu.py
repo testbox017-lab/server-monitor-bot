@@ -126,11 +126,12 @@ def rmenu(name: str) -> tuple[str, InlineKeyboardMarkup]:
     return text, InlineKeyboardMarkup(rows)
 
 
-def rupd_kb(name: str) -> InlineKeyboardMarkup:
+def rupd_kb(name: str, from_all: bool = False) -> InlineKeyboardMarkup:
     pkgs = (remote.UPDATES.get(name) or {}).get("pkgs") or []
     sec = sum(bool(x.get("security")) for x in pkgs)
     p = f"rs:{name}"
-    rows = [[Btn(_('🔍 Проверить заново'), callback_data=f"{p}:upd:refresh"), rback(name)]]
+    rows = [[Btn(_('🔍 Проверить заново'), callback_data=f"{p}:upd:refresh" + (":all" if from_all else "")),
+             Btn(_('⬅️ Назад'), callback_data="fu:view") if from_all else rback(name)]]
     busy = remote.last_data(name).get("apt_running")
     if sec and not busy:
         rows.append([b for b in [act_btn(_('🛡 Установить обновления безопасности ({n})', n=sec),
@@ -143,7 +144,7 @@ def rupd_kb(name: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([r for r in rows if r])
 
 
-def rupd_view(name: str, force: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+def rupd_view(name: str, force: bool = False, from_all: bool = False) -> tuple[str, InlineKeyboardMarkup]:
     """Окно обновлений другого сервера — в том же виде, что у своего (pkg_view). Блокирующая (ssh)."""
     items = remote.check_updates(name, force)
     s = remote.last_data(name)
@@ -155,8 +156,8 @@ def rupd_view(name: str, force: bool = False) -> tuple[str, InlineKeyboardMarkup
     lists_at = s.get("apt_lists_at")
     err = remote.ERRORS.get(name, "?") if items is None else None
     pkgs = None if items is None else pkgupdates.from_agent(items)
-    text = pkgupdates.view_text(name, pkgs, local_dt(lists_at) if lists_at else None, extra, err)
-    return text, rupd_kb(name)
+    text = pkgupdates.view_text(remote.label(name), pkgs, local_dt(lists_at) if lists_at else None, extra, err)
+    return text, rupd_kb(name, from_all)
 
 
 def rbanned_view(name: str) -> tuple[str, InlineKeyboardMarkup]:
@@ -337,7 +338,7 @@ async def handle_remote(update: Update, parts: list[str]) -> str | None:
                                                             rback(name)]))
     elif sub == "upd":
         force = len(parts) > 3 and parts[3] == "refresh"
-        await show(update, *(await asyncio.to_thread(rupd_view, name, force)))
+        await show(update, *(await asyncio.to_thread(rupd_view, name, force, parts[-1] == "all")))
     elif sub == "logs" and len(parts) > 4:
         await send_rlogs(update, name, parts[3], ":".join(parts[4:]))
     elif sub == "menu":

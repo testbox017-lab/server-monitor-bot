@@ -83,6 +83,21 @@ class FleetTest(unittest.TestCase):
         with mock.patch.dict(CFG, {"actions_enabled": False}):
             self.assertFalse([c for c in cbs(fleet.view()[1]) if "go:" in c or ":do:" in c])
 
+    def test_reboot_button(self):
+        remote.LAST["ovh"]["data"]["reboot_required"] = True
+        self.assertEqual([c for c in cbs(fleet.view()[1]) if "reboot" in c], ["rs:ovh:do:reboot:-"])
+        with mock.patch.object(pkgupdates, "reboot_info", return_value=[]):
+            _t, markup = fleet.view()
+            self.assertEqual([c for c in cbs(markup) if "reboot" in c], ["act:reboot", "rs:ovh:do:reboot:-"])
+            self.assertIn("🔄 Перезагрузить ovh-vps", [b.text for row in markup.inline_keyboard for b in row])
+            self.assertEqual([s["can_reboot"] for s in fleet.api_data()["servers"]], [True, True, False])
+            with mock.patch.dict(CFG, {"actions_enabled": False}):
+                self.assertFalse(any(s["can_reboot"] for s in fleet.api_data()["servers"]))
+            with mock.patch.object(pkgupdates, "running", return_value=True):   # установку не обрываем
+                self.assertNotIn("act:reboot", cbs(fleet.view()[1]))
+        remote.ERRORS["ovh"] = "timeout"
+        self.assertFalse([c for c in cbs(fleet.view()[1]) if "reboot" in c])
+
     def test_refresh(self):
         self.agent.return_value = (True, json.dumps(OVH))
         self.helper.return_value = (False, "нет прав")

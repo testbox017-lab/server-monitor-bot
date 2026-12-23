@@ -3,7 +3,8 @@
 
 Свой сервер — через помощник (apt-upgrade), другие — через агентов (apt-upgrade): те же команды, что у кнопок в
 карточке сервера, помощник и агент не меняются. Кнопки: fu:view[:new], fu:r (проверить заново), fu:go:security|all
-(подтверждение для всех); установка на одном — прежние pkg:go:… и rs:ИМЯ:do:apt:….
+(подтверждение для всех); на одном сервере — прежние кнопки: установка pkg:go:… и rs:ИМЯ:do:apt:…, перезагрузка
+(если система её просит) act:reboot и rs:ИМЯ:do:reboot:-.
 Итог установки: свой сервер — settings_menu.report_apt (файл помощника), другие — report_remote здесь: агент
 отдельного отчёта не пишет, поэтому сравниваем список обновлений до и после (STATE.remote_apt переживает перезапуск).
 """
@@ -129,6 +130,11 @@ def row_labels(row: dict) -> list[tuple[str, str]]:
             for mode, label in (("security", N_('🛡 Безопасность ({n})')), ("all", N_('⬆️ Все ({n})'))) if count(row, mode)]
 
 
+def can_reboot(row: dict) -> bool:
+    """Нужна ли кнопка перезагрузки: система её просит, сервер на связи и установка не идёт (её нельзя обрывать)."""
+    return bool(row["reboot"] and not row["busy"] and not row["error"] and actions_on())
+
+
 def view(refresh: bool = False) -> tuple[str, InlineKeyboardMarkup]:
     """Отчёт по всем серверам и кнопки. Блокирующая."""
     data = rows(refresh)
@@ -143,6 +149,11 @@ def view(refresh: bool = False) -> tuple[str, InlineKeyboardMarkup]:
         line = [act_btn(f"{icons[mode]} {r['title']} ({count(r, mode)})", f"{go}:{mode}") for mode, _l in row_labels(r)]
         if any(line):
             btns.append([b for b in line if b])
+        if can_reboot(r):   # дальше — обычное двойное подтверждение
+            reboot = act_btn(_('🔄 Перезагрузить {name}', name=r["title"]),
+                             "act:reboot" if r["id"] == LOCAL else f"rs:{r['id']}:do:reboot:-")
+            if reboot:
+                btns.append([reboot])
     details = [Btn(f"📋 {r['title']}", callback_data="pkg:view:new" if r["id"] == LOCAL else f"rs:{r['id']}:upd:new")
                for r in data]
     btns += rows_of(details, 2)
@@ -155,7 +166,7 @@ def api_data(refresh: bool = False) -> dict:
     data = rows(refresh)
     return {"servers": [{
         "id": r["id"], "title": r["title"], "error": r["error"], "busy": r["busy"], "reboot": r["reboot"],
-        "lists_at": r["lists_at"], "note": r.get("note"), "security": r["security"], "all": r["all"],
+        "can_reboot": can_reboot(r), "lists_at": r["lists_at"], "note": r.get("note"), "security": r["security"], "all": r["all"],
         "held": r["held"], "packages": [{"name": p.name, "old": p.old, "new": p.new, "security": p.security,
                                          "held": bool(p.held)} for p in r["pkgs"]],
         "install": [{"mode": m, "label": lab} for m, lab in row_labels(r)]} for r in data],

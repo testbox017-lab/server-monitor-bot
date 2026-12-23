@@ -56,7 +56,9 @@ fun FleetView(api: Api) {
             f.install.forEach { i ->
                 Button(onClick = { flow.start("apt", i.mode) }, modifier = Modifier.fillMaxWidth()) { Text(i.label) }
             }
-            f.servers.forEach { s -> FleetCard(s) { mode -> flow.start("apt", mode, s.id) } }
+            f.servers.forEach { s ->
+                FleetCard(s, onInstall = { mode -> flow.start("apt", mode, s.id) }, onReboot = { flow.start("reboot", server = s.id) })
+            }
             OutlinedButton(onClick = { refresh = true; reload++ }, modifier = Modifier.fillMaxWidth()) {
                 Text("🔍 Проверить заново")
             }
@@ -88,7 +90,7 @@ fun fleetState(s: FleetServer): String = when {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FleetCard(s: FleetServer, onInstall: (String) -> Unit) {
+private fun FleetCard(s: FleetServer, onInstall: (String) -> Unit, onReboot: () -> Unit) {
     var full by rememberSaveable(s.id) { mutableStateOf(false) }
     val color = when {
         s.error != null -> MaterialTheme.colorScheme.surfaceVariant
@@ -113,6 +115,7 @@ private fun FleetCard(s: FleetServer, onInstall: (String) -> Unit) {
             s.listsAt?.let { Text("Списки пакетов обновлены: ${fmtTime(it)}", style = MaterialTheme.typography.bodySmall) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.install.forEach { i -> OutlinedButton(onClick = { onInstall(i.mode) }) { Text(i.label) } }
+                if (s.canReboot) OutlinedButton(onClick = onReboot) { Text("🔄 Перезагрузить") }
             }
         }
     }

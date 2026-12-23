@@ -548,7 +548,8 @@ async def handle_act(update: Update, parts: list[str]) -> None:
                        InlineKeyboardMarkup(btns) if btns else None)
     elif sub == "reboot":
         token = ACT.ask("reboot", "", chat_id)
-        await send(update, _('🔄 <b>Перезагрузить сервер?</b>\nСервер и все контейнеры будут недоступны 1–2 минуты.'),
+        await send(update, f"🖥 <b>{html.escape(host())}</b>\n"
+                   + _('🔄 <b>Перезагрузить сервер?</b>\nСервер и все контейнеры будут недоступны 1–2 минуты.'),
                    confirm_kb(token, _('Да, перезагрузить')))
 
 

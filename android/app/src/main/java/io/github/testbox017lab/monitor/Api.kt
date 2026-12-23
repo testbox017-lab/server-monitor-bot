@@ -302,7 +302,8 @@ data class FleetPkg(val name: String = "", val old: String = "", val new: String
 @Serializable
 data class FleetServer(
     val id: String = "", val title: String = "", val error: String? = null, val busy: Boolean = false,
-    val reboot: Boolean = false, @SerialName("lists_at") val listsAt: Double? = null, val note: String? = null,
+    val reboot: Boolean = false, @SerialName("can_reboot") val canReboot: Boolean = false,
+    @SerialName("lists_at") val listsAt: Double? = null, val note: String? = null,
     val security: Int = 0, val all: Int = 0, val held: Int = 0,
     val packages: List<FleetPkg> = emptyList(), val install: List<Install> = emptyList(),
 )

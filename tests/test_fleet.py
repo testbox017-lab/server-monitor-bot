@@ -2,6 +2,7 @@
 import asyncio
 import json
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -98,6 +99,26 @@ class FleetTest(unittest.TestCase):
         self.assertNotIn("pkg:go:all", cbs(markup))
         self.assertEqual([s["manual"] for s in data], [1, 0, 1])
         self.assertIn("linux-image-virtual", data[0]["held_lines"][0])
+
+    def test_kernel_installed_by_button(self):
+        """Помощник новый — ядро не «вручную», а ставится кнопкой «Всё»."""
+        pkgs = [pkgupdates.Pkg("linux-image-virtual", "7.0.0-56.56", "7.0.0-48.48", "noble-updates")]
+        with mock.patch.object(pkgupdates, "upgradable", return_value=pkgs):
+            text, markup = fleet.view()
+        self.assertIn("🐧 <code>linux-image-virtual</code>", text.split("🖥")[1])
+        self.assertIn("pkg:go:all", cbs(markup))
+
+    def test_held_follows_helper(self):
+        """Симуляция — теми же ключами apt, что у установленного помощника."""
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "helper"
+            for text, new in (("old", False), ("--with-new-pkgs", True), (None, False)):
+                f.write_text(text) if text else f.unlink()
+                with mock.patch.object(pkgupdates, "HELPER", str(f)), mock.patch.object(pkgupdates, "_run") as run, \
+                        mock.patch.object(pkgupdates.shutil, "which", return_value="/usr/bin/apt-get"):
+                    run.return_value = mock.Mock(returncode=0, stdout="")
+                    pkgupdates.held()
+                self.assertEqual("--with-new-pkgs" in run.call_args.args[0], new)
 
     def test_reboot_button(self):
         remote.LAST["ovh"]["data"]["reboot_required"] = True

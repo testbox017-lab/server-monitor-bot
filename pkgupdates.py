@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from i18n import _
 
+HELPER = "/usr/local/sbin/monitor-bot-action"
 RESULT_FILE = Path("/run/monitor-bot-apt.json")
 LOCK_FILE = Path("/run/monitor-bot-apt.lock")
 # Отметка, которую ставит ежедневное обновление списков (apt.daily) и любое apt-get update
@@ -89,9 +90,19 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess | None:
         return None
 
 
+def helper_new_pkgs() -> bool:
+    """Умеет ли установленный помощник ставить обновления, которым нужны новые пакеты (ядро). Его ставят вручную,
+    поэтому он может быть старше бота, а кнопка не должна обещать лишнего."""
+    try:
+        return "--with-new-pkgs" in Path(HELPER).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+
+
 def held() -> dict[str, str]:
-    """Что apt-get upgrade сейчас не поставит. Симуляция (-s) работает без root."""
-    r = _run(["apt-get", "-s", "-q", "upgrade"]) if shutil.which("apt-get") else None
+    """Что установка «всех» через помощник сейчас не поставит. Симуляция (-s) работает без root."""
+    new = ["--with-new-pkgs"] if helper_new_pkgs() else []
+    r = _run(["apt-get", "-s", "-q", *new, "upgrade"]) if shutil.which("apt-get") else None
     return parse_held(r.stdout) if r and r.returncode == 0 else {}
 
 
@@ -211,8 +222,8 @@ def view_lines(pkgs: list[Pkg] | None) -> list[str]:
         lines.append(_('⏸ — Ubuntu выпускает это обновление поэтапно, до этого сервера очередь ещё не дошла. '
                        'Когда дойдёт (обычно за несколько дней), его поставит «Установить все».'))
     if any(p.held == "kept" for p in pkgs):
-        lines.append(_('⏸ — apt держит обновление: ему нужны новые пакеты (часто так бывает с ядром). Ставится '
-                       'вручную: apt full-upgrade.'))
+        lines.append(_('⏸ — apt держит обновление: для него пришлось бы удалить другие пакеты, или помощник (агент) на '
+                       'сервере старый и не умеет ставить ядра. Ставится вручную: apt full-upgrade.'))
     return lines
 
 

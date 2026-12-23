@@ -29,7 +29,7 @@
     unban-ip IP|NET        — снять запрет, поставленный ботом
     apt-refresh            — обновить списки пакетов (apt-get update)
     apt-upgrade MODE       — установить обновления пакетов: MODE = security (только из -security) или all
-                             (apt-get upgrade, без удаления пакетов). Идёт в отдельной службе systemd,
+                             (apt-get --with-new-pkgs upgrade: и новые ядра, без удаления пакетов). Идёт в отдельной службе systemd,
                              результат в /run/monitor-bot-apt.json, полный вывод в /var/log/monitor-bot-apt.log
     docker-poll            — docker ps -a, docker inspect и опубликованные порты всех контейнеров одним
                              вызовом (JSON)
@@ -1457,7 +1457,8 @@ def apt_upgrade_run(mode: str) -> None:
             if not names:
                 result["ok"] = True
                 return
-            cmd = ["apt-get", *APT_OPTS, "upgrade"]
+            # --with-new-pkgs: новое ядро — это новые пакеты, обычный upgrade его придерживает. Ничего не удаляет
+            cmd = ["apt-get", *APT_OPTS, "--with-new-pkgs", "upgrade"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, env=APT_ENV,
                            encoding="utf-8", errors="replace")
         log = (r.stdout or "") + (r.stderr or "")

@@ -48,7 +48,8 @@ def _row(sid: str, title: str, pkgs: list[pkgupdates.Pkg] | None, busy: bool, re
 
 
 def kept(pkgs: list[pkgupdates.Pkg]) -> list[pkgupdates.Pkg]:
-    """Что apt держит (нужны новые пакеты, обычно ядро): кнопками не ставится, только apt full-upgrade."""
+    """Что apt держит (пришлось бы удалить другие пакеты, а со старым помощником или агентом — и ядро):
+    кнопками не ставится, только apt full-upgrade."""
     return [p for p in pkgs if p.held == "kept" and not p.security]
 
 
@@ -124,7 +125,8 @@ def row_lines(row: dict) -> list[str]:
         lines.append(_('Доступно обновлений: {len}, из них безопасности: {sec}',
                        len=max(row["all"], row["security"]), sec=row["security"]))
         for icon, names in (("🛡", [p.name for p in row["pkgs"] if p.security]),
-                            ("•", [p.name for p in row["pkgs"] if not p.security and not p.held])):
+                            ("🐧", [p.name for p in row["pkgs"] if p.kernel and not p.security and not p.held]),
+                            ("•", [p.name for p in row["pkgs"] if not (p.kernel or p.security or p.held)])):
             if names:
                 lines.append(f"{icon} <code>{html.escape(pkgupdates.names_short(names, NAMES_MAX))}</code>")
     lines += [html.escape(x) for x in held_lines(row["pkgs"])]

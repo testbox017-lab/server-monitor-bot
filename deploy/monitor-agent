@@ -735,7 +735,7 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
     ctrs = containers()
     zones = ports()
     return {
-        "v": 18,
+        "v": 19,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
         "time": time.time(),
@@ -871,13 +871,13 @@ def parse_held(text: str) -> dict[str, str]:
 
 def upgradable() -> dict:
     """[{name, security, held?}]. held — phased (Ubuntu выпускает поэтапно, до сервера очередь не дошла) или
-    kept (apt держит): «Установить все» их не поставит, поэтому главный бот их не предлагает."""
+    kept (apt держит: пришлось бы удалить другие пакеты): «Установить все» их не поставит, поэтому главный бот их не предлагает."""
     r = _run(["apt", "list", "--upgradable"], 60)
     if not r["ok"]:
         return r
     pkgs = parse_upgradable(r["out"])
     if pkgs:
-        sim = _run(["apt-get", "-s", "-q", "upgrade"], 60)
+        sim = _run(["apt-get", "-s", "-q", "--with-new-pkgs", "upgrade"], 60)
         held = parse_held(sim["out"]) if sim["ok"] else {}
         for p in pkgs:
             if held.get(p["name"]):
@@ -905,7 +905,8 @@ def apt_running() -> bool:
 
 def apt_upgrade(mode: str) -> dict:
     """Установка обновлений в отдельной службе systemd (переживёт обрыв SSH). security — unattended-upgrade
-    (только обновления безопасности), all — apt-get upgrade без удаления пакетов."""
+    (только обновления безопасности), all — apt-get --with-new-pkgs upgrade: и новые ядра,
+    ничего не удаляет."""
     if apt_running():
         return {"ok": False, "out": "package upgrade is already running"}
     if mode == "security":
@@ -913,7 +914,7 @@ def apt_upgrade(mode: str) -> dict:
     else:
         # ждём до 5 минут, если apt занят (например, unattended-upgrades), а не падаем сразу
         script = ("apt-get -o DPkg::Lock::Timeout=300 update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -q "
-                  "-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade")
+                  "-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade")
     _run(["systemctl", "reset-failed", APT_UNIT], 10)
     return _run(["systemd-run", f"--unit={APT_UNIT}", "--collect", "sh", "-c",
                  f"{script} > /var/log/monitor-agent-apt.log 2>&1"], 30)

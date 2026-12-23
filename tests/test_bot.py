@@ -3102,7 +3102,7 @@ class HelperAptTest(unittest.TestCase):
         run, calls = self.fake_run([APT_LIST, APT_LIST], apt_rc=100, apt_out="E: dpkg was interrupted\n")
         with mock.patch.object(self.h.subprocess, "run", side_effect=run):
             self.h.apt_upgrade_run("all")
-        self.assertEqual([c for c in calls if c[0] == "apt-get"][0][-1], "upgrade")
+        self.assertEqual([c for c in calls if c[0] == "apt-get"][0][-2:], ["--with-new-pkgs", "upgrade"])  # и ядра
         res = json.loads(self.res.read_text())
         self.assertFalse(res["ok"])
         self.assertEqual(res["error"], "apt-get exit 100")
@@ -3334,7 +3334,7 @@ class AgentReview1202Test(unittest.TestCase):
             script = run.call_args_list[-1].args[0][-1]
             self.assertIn("apt-get -o DPkg::Lock::Timeout=300 update", script)
             if mode == "all":
-                self.assertIn("-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold upgrade", script)
+                self.assertIn("-o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade", script)
 
 
 class AgentTest(unittest.TestCase):

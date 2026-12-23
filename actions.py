@@ -12,7 +12,7 @@ import psutil
 import pkgupdates
 from i18n import N_, _
 
-HELPER = "/usr/local/sbin/monitor-bot-action"
+HELPER = pkgupdates.HELPER
 CONFIRM_TTL = 120  # секунд на подтверждение
 LOG_MAX_BYTES = 1_000_000   # actions.log больше этого — обрезаем до последних LOG_KEEP_LINES строк
 LOG_KEEP_LINES = 5000

@@ -145,8 +145,8 @@ UK = {
         '♻️ Потрібне перезавантаження сервера',
     '⏸ — Ubuntu выпускает это обновление поэтапно, до этого сервера очередь ещё не дошла. Когда дойдёт (обычно за несколько дней), его поставит «Установить все».':
         '⏸ — Ubuntu випускає це оновлення поетапно, до цього сервера черга ще не дійшла. Коли дійде (зазвичай за кілька днів), його встановить «Встановити всі».',
-    '⏸ — apt держит обновление: ему нужны новые пакеты (часто так бывает с ядром). Ставится вручную: apt full-upgrade.':
-        '⏸ — apt утримує оновлення: йому потрібні нові пакети (часто так буває з ядром). Встановлюється вручну: apt full-upgrade.',
+    '⏸ — apt держит обновление: для него пришлось бы удалить другие пакеты, или помощник (агент) на сервере старый и не умеет ставить ядра. Ставится вручную: apt full-upgrade.':
+        '⏸ — apt утримує оновлення: для нього довелося б видалити інші пакети, або помічник (агент) на сервері старий і не вміє ставити ядра. Встановлюється вручну: apt full-upgrade.',
     '⏸ Отложены Ubuntu (поэтапный выпуск, придут позже): {len} ({names})':
         '⏸ Відкладені Ubuntu (поетапний випуск, прийдуть пізніше): {len} ({names})',
     "обновление образа контейнера {arg}":
@@ -298,8 +298,8 @@ EN = {
         '♻️ Server reboot required',
     '⏸ — Ubuntu выпускает это обновление поэтапно, до этого сервера очередь ещё не дошла. Когда дойдёт (обычно за несколько дней), его поставит «Установить все».':
         '⏸ — Ubuntu is rolling this update out in phases and has not reached this server yet. Once it does (usually within a few days), «Install all» will install it.',
-    '⏸ — apt держит обновление: ему нужны новые пакеты (часто так бывает с ядром). Ставится вручную: apt full-upgrade.':
-        '⏸ — apt is holding this update back: it needs new packages (common with the kernel). Install manually: apt full-upgrade.',
+    '⏸ — apt держит обновление: для него пришлось бы удалить другие пакеты, или помощник (агент) на сервере старый и не умеет ставить ядра. Ставится вручную: apt full-upgrade.':
+        '⏸ — apt is holding this update back: it would require removing other packages, or the helper (agent) on the server is old and cannot install kernels. Install manually: apt full-upgrade.',
     '⏸ Отложены Ubuntu (поэтапный выпуск, придут позже): {len} ({names})':
         '⏸ Deferred by Ubuntu (phased rollout, will come later): {len} ({names})',
     "обновление образа контейнера {arg}":

@@ -1,0 +1,154 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Monitor.Core;
+using Monitor.Tests;
+using Monitor.Win;
+
+// Monitor.Shots ПАПКА: открыть каждый экран с выдуманными данными, сохранить снимок. Любая ошибка экрана — код 1.
+internal static class Shots
+{
+    private const string Card = "<b>🖥 server-1</b>\n⏱ Работает 12 дн 4 ч\n\n🟢 CPU: <b>14%</b> · нагрузка 0.42\n🟢 RAM: <b>47%</b> (3.6 из 7.6 ГБ)\n🔴 Диск /: <b>91%</b> (68 из 75 ГБ)\n\n<b>Службы</b>\n✅ docker\n✅ cron\n❌ nginx\n\n<b>Контейнеры</b>\n✅ shop-bot-1: running, healthy · CPU 0.3%, RAM 84 МБ\n✅ shop-db-1: running, healthy · CPU 0.1%, RAM 61 МБ\n⚠️ Портов из интернета: 1 (<code>22/tcp</code>)";
+
+    private static readonly double Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    private static readonly List<string> Failed = [];
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var dir = Directory.CreateDirectory(args[0]).FullName;
+        var data = Directory.CreateTempSubdirectory("monitor-shots").FullName;
+        using var bot = new FakeBot { Answer = Answer, Png = Chart() };
+        var app = new App();
+        app.InitializeComponent();
+        app.DispatcherUnhandledException += (_, e) => { Failed.Add(e.Exception.ToString()); e.Handled = true; };
+
+        var shell = new Shell(app, data);
+        shell.Start(showWindow: true);
+        var w = shell.Window!;
+        Shot(w, dir, "00-setup");
+        shell.Use(new Connection(bot.Url, "mb_token_token"));
+        shell.Notes.Add([
+            new(1, Now - 7200, "alert", "🔴 Диск / занят на 91%", "Осталось 7 ГБ из 75.", "server-1", "local", "alerts", "disk:/"),
+            new(2, Now - 3600, "ok", "✅ Контейнер shop-bot-1 снова работает", "", "server-2", "s2", "alerts", "ctr:x"),
+            new(3, Now - 90000, "news", "🟢 CX33: можно заказать", "Локация fsn1", Open: "stock", Links: [new("🛒 Заказать", "https://example.com/")])]);
+        foreach (var dark in new[] { false, true })
+        {
+            app.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
+            var suffix = dark ? "-dark" : "";
+            foreach (var (id, _) in MainWindow.Sections)
+            {
+                w.Go(id);
+                Shot(w, dir, id + suffix);
+            }
+            if (dark) break;
+            foreach (var view in new[] { "procs", "logs", "updates", "banned" })
+            {
+                w.Go("servers", "local", view);
+                Shot(w, dir, "server-" + view);
+            }
+            w.Go("servers", "local", "logs");
+            Wait(w);
+            Find<LogsView>(w)!.Open("shop-bot-1");
+            Shot(w, dir, "server-log");
+            shell.OpenNote(shell.Notes.Find(3)!);
+            Shot(w, dir, "note");
+        }
+        if (shell.Feed!.State != FeedState.Ok) Failed.Add("Опрос бота: " + shell.Feed.State + " " + shell.Feed.Error);
+        shell.Quit();
+        foreach (var f in Failed) Console.WriteLine("FAIL " + f);
+        Console.WriteLine($"Снимков: {Directory.GetFiles(dir, "*.png").Length}, ошибок: {Failed.Count}");
+        return Failed.Count == 0 ? 0 : 1;
+    }
+
+    private static T? Find<T>(DependencyObject root) where T : class
+    {
+        if (root is T t) return t;
+        return LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>().Select(Find<T>).FirstOrDefault(x => x != null);
+    }
+
+    /// <summary>Дать экрану загрузиться и нарисоваться.</summary>
+    private static void Wait(Window w)
+    {
+        var frame = new DispatcherFrame();
+        var t = new DispatcherTimer(TimeSpan.FromMilliseconds(900), DispatcherPriority.ApplicationIdle, (_, _) => frame.Continue = false, w.Dispatcher);
+        Dispatcher.PushFrame(frame);
+        t.Stop();
+    }
+
+    private static void Shot(MainWindow w, string dir, string name)
+    {
+        Wait(w);
+        var root = (FrameworkElement)w.Content;
+        var bmp = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var v = new DrawingVisual();
+        using (var c = v.RenderOpen())
+        {
+            var all = new Rect(0, 0, w.ActualWidth, w.ActualHeight);
+            c.DrawRectangle(w.Background is SolidColorBrush { Color.A: 255 } b ? b : new SolidColorBrush(name.EndsWith("-dark") ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243)), null, all);
+            c.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        }
+        bmp.Render(v);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var f = File.Create(Path.Combine(dir, name + ".png"));
+        enc.Save(f);
+    }
+
+    private static byte[] Chart()
+    {
+        var v = new DrawingVisual();
+        using (var c = v.RenderOpen())
+        {
+            c.DrawRectangle(Brushes.White, null, new Rect(0, 0, 1000, 420));
+            var g = new StreamGeometry();
+            using (var x = g.Open())
+            {
+                x.BeginFigure(new Point(20, 300), false, false);
+                for (var i = 0; i < 960; i += 8) x.LineTo(new Point(20 + i, 300 - 80 * Math.Sin(i / 90.0) - i % 40), true, true);
+            }
+            c.DrawGeometry(null, new Pen(Brushes.SteelBlue, 2), g);
+        }
+        var bmp = new RenderTargetBitmap(1000, 420, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(v);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var m = new MemoryStream();
+        enc.Save(m);
+        return m.ToArray();
+    }
+
+    private static (int, string) Answer(string request)
+    {
+        var path = request.Split(' ')[1].Split('?')[0];
+        object? body = path switch
+        {
+            "/ping" => new Ping(true, "server-1", "ПК", "0123456789abcdef"),
+            "/events" => new EventsResp([], 3),
+            "/servers" => new ServersResp([
+                new("local", "server-1", true, Now, 14, 47, 91, 1, Traffic: new(5L << 30, 2L << 30, 90L << 30, 41L << 30)),
+                new("s2", "server-2", false, Now, 6, 38, 22, 0, Traffic: new(1L << 30, 3L << 28, 30L << 30, 11L << 30)),
+                new("s3", "server-3", false, Now, NoLink: true, Error: "timeout")]),
+            "/servers/local" or "/servers/s2" => new Card("local", "server-1", Card),
+            "/servers/local/procs" => new Procs("<b>🔝 Процессы по CPU</b>\n<pre>  PID  CPU%   RAM  ИМЯ\n 1203  12.4  310M  python3 bot.py --config /etc/very/long/path/config.yaml\n  881   3.1   84M  postgres\n    1   0.0   12M  systemd</pre>"),
+            "/servers/local/logs" when request.Contains("name=") => new Logs(Name: "shop-bot-1", Text: string.Join("\n", Enumerable.Range(1, 60).Select(i => $"2026-12-24 06:{i:00}:00 INFO запрос {i} обработан за {i * 7 % 90} мс"))),
+            "/servers/local/logs" => new Logs([new("shop-bot-1"), new("shop-db-1"), new("docker", "svc")]),
+            "/servers/local/updates" => new UpdatesResp("<b>📦 Обновления пакетов</b>\nМожно поставить: 3, из них безопасности: 1\n\n🛡 openssl 3.0.1 → 3.0.2\n• curl 8.1 → 8.2"),
+            "/servers/local/banned" => new Banned(["203.0.113.7", "198.51.100.23"], "ufw"),
+            "/updates" => new Fleet([
+                new("local", "server-1", All: 3, Security: 1, ListsAt: Now - 4000, Packages: [new("openssl", "3.0.1", "3.0.2", true), new("curl", "8.1", "8.2"), new("tzdata", "a", "b")]),
+                new("s2", "server-2", ListsAt: Now - 5000, Reboot: true), new("s3", "server-3", "timeout")]),
+            "/alerts" => new AlertsResp([
+                new("disk:/", "local", "🔴 Диск / занят на <b>91%</b> (порог 85%)", Now - 7200),
+                new("s3|link", "s3", "[server-3] 📡 Нет связи с сервером", Now - 600, true)], QuietHours: true),
+            "/incidents" => new IncidentsResp([
+                new("disk:/", "local", "Диск / занят на 91%", Now - 7200), new("ctr:x", "s2", "Контейнер shop-bot-1 остановлен", Now - 9000, Now - 8700)]),
+            "/report" => new ReportResp("d", ["<b>📋 Отчёт за сутки</b>\n\n<b>server-1</b>\n🟡 Обратить внимание: диск / 91%\nCPU среднее 11%, пик 64%\n<pre>метрика  сред.  пик\nCPU       11%   64%\nRAM       45%   52%</pre>", "<b>server-2</b>\n✅ Всё в порядке"]),
+            "/hosting" => new Hosting("stock", "<b>📦 Тарифы</b>\n🟢 CX33 — есть: Falkenstein\n🔴 VPS-3 — нет в наличии\n<a href=\"https://example.com/\">Страница тарифа</a>", [new("🛒 Заказать CX33", "https://example.com/")]),
+            _ => null,
+        };
+        return body == null ? (404, """{"error":"not found"}""") : (200, System.Text.Encoding.UTF8.GetString(Json.Write(body)));
+    }
+}

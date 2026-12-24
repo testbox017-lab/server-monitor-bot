@@ -1,0 +1,151 @@
+using System.Windows;
+using System.Windows.Controls;
+using Monitor.Core;
+
+namespace Monitor.Win;
+
+/// <summary>«Настройки»: подключение, уведомления, автозапуск, обновление, выход.</summary>
+public class SettingsPage : UserControl, IPage
+{
+    private readonly Shell _shell;
+    private readonly ContentControl _bot = new() { Focusable = false };
+    private readonly ContentControl _notify = new() { Focusable = false };
+    private readonly ContentControl _update = new() { Focusable = false };
+
+    public SettingsPage(Shell shell)
+    {
+        _shell = shell;
+        Focusable = false;
+        var body = Ui.Column(12, Ui.Card(_bot), Ui.Card(_notify), Ui.Card(Start()), Ui.Card(_update), Ui.Card(Exit()));
+        body.MaxWidth = 760;
+        body.HorizontalAlignment = HorizontalAlignment.Left;
+        body.Margin = new Thickness(0, 0, 18, 20);
+        Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        Notify();
+        Update(shell.Updates.Found != null ? null : "");
+        Bot();
+    }
+
+    public void Reload()
+    {
+        Bot();
+        Notify();
+    }
+
+    private async void Bot()
+    {
+        if (_shell.Api is not { } api) return;
+        void Show(params UIElement?[] rest) => _bot.Content = Ui.Column(6, [Ui.Title("🔌 Подключение"), Ui.Text("Адрес: " + api.Url), .. rest]);
+        Show(Ui.Small("Проверяю связь…"));
+        try
+        {
+            var p = await api.Ping();
+            Show(Ui.Text("Сервер: " + p.Server), Ui.Text("Устройство: " + p.Device),
+                Ui.Text("Версия бота: " + (p.Version is { Length: > 7 } v ? v[..7] : p.Version ?? "неизвестна")));
+        }
+        catch (ApiError e) { Show(Ui.Error(e.Message)); }
+    }
+
+    private void Notify()
+    {
+        var blocked = Toaster.Blocked();
+        var s = _shell.Settings;
+        _notify.Content = Ui.Column(8, [Ui.Title("🔔 Уведомления"),
+            blocked != null ? Ui.Error("Уведомления " + blocked + ".")
+                : Ui.Text(s.Paused ? $"🔕 Пауза до {Fmt.Time(s.PauseUntil!.Value)}" : "✅ Включены: приходят, пока ПК включён и «Монитор» работает в трее"),
+            s.Paused ? Ui.Button("Снять паузу", () => { _shell.Pause(null); Notify(); }) : null,
+            Row(Ui.Button("🧪 Проверить уведомление", Test), Ui.Button("🔊 Звук и показ в Windows", () => Ui.Shell("ms-settings:notifications"))),
+            Ui.Small("Не видно пробного? Проверьте «Не беспокоить» в Windows (значок колокольчика у часов): тогда уведомления сразу уходят в центр уведомлений."),
+            Ui.Text("Показывать:", bold: true),
+            .. Cat.All.Select(c => Ui.Check($"{c.Icon} {c.Label}", !s.CatsOff.Contains(c.Id), on =>
+            {
+                s.CatsOff = on ? [.. s.CatsOff.Where(x => x != c.Id)] : [.. s.CatsOff, c.Id];
+                s.Save();
+            })),
+            Ui.Small("Выключенные виды не показываются, но остаются в разделе «Уведомления». Telegram и телефон от этого не зависят.")]);
+    }
+
+    private static WrapPanel Row(params Button[] buttons)
+    {
+        var p = new WrapPanel();
+        foreach (var b in buttons) { b.Margin = new Thickness(0, 0, 8, 4); p.Children.Add(b); }
+        return p;
+    }
+
+    private static void Test()
+    {
+        try
+        {
+            Toaster.Show(ToastXml.Summary("Проверка: уведомления «Монитора» доходят", silent: false), "test");
+        }
+        catch (Exception e)
+        {
+            Log.Write("Пробное уведомление: " + e);
+            MessageBox.Show("Windows не показала уведомление: " + e.Message, AppInfo.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private static StackPanel Start() => Ui.Column(6, Ui.Title("🚀 Запуск"),
+        Ui.Check("Запускать вместе с Windows (сразу в трей)", WinSetup.Autostart, on => WinSetup.Autostart = on),
+        Ui.Small("Без этого уведомления начнут приходить, только когда вы сами откроете «Монитор»."));
+
+    /// <param name="note">Итог проверки; null — есть новая версия.</param>
+    private void Update(string? note)
+    {
+        var u = _shell.Updates;
+        var items = new List<UIElement?> { Ui.Title("⬆️ Обновление приложения"), Ui.Text("Установлена версия " + AppInfo.Version) };
+        if (!u.Installed) items.Add(Ui.Small("Приложение запущено без установки, само оно не обновляется."));
+        else if (note == null && u.Found is { } f)
+        {
+            var size = f.TargetFullRelease.Size;
+            items.Add(Ui.Text($"Доступна {f.TargetFullRelease.Version} · {Fmt.Bytes(size)}", bold: true));
+            if (!string.IsNullOrWhiteSpace(f.TargetFullRelease.NotesMarkdown)) items.Add(Ui.Text(f.TargetFullRelease.NotesMarkdown.Trim(), 13));
+            var progress = Ui.Small("Приложение закроется, обновится и откроется снова.");
+            Button? go = null;
+            go = Ui.Button("Скачать и установить", async () =>
+            {
+                go!.IsEnabled = false;
+                try { await u.Install(p => Dispatcher.BeginInvoke(() => progress.Text = $"Скачиваю: {p}%"), _shell.Quit); }
+                catch (Exception e)
+                {
+                    Log.Write("Обновление: " + e);
+                    Update("Не удалось обновить: " + e.Message);
+                }
+            }, accent: true);
+            items.Add(go);
+            items.Add(progress);
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(note)) items.Add(Ui.Text(note));
+            items.Add(Ui.Button("🔄 Проверить обновления", async () =>
+            {
+                Update("Проверяю…");
+                try { Update(await u.Check() ? null : "✅ Установлена последняя версия"); }
+                catch (Exception e)
+                {
+                    Log.Write("Проверка обновлений: " + e);
+                    Update("Не удалось проверить: " + e.Message);
+                }
+            }));
+        }
+        _update.Content = Ui.Column(8, [.. items]);
+    }
+
+    private StackPanel Exit() => Ui.Column(8, Ui.Title("🚪 Выход"),
+        Row(Ui.Button("Закрыть программу", () =>
+            {
+                if (Sure("Закрыть «Монитор»? Уведомления на этот ПК не будут приходить, пока вы его не откроете.")) _shell.Quit();
+            }),
+            Ui.Button("Отключить этот ПК от бота", async () =>
+            {
+                if (!Sure("Бот отзовёт доступ этого ПК; адрес, токен и история уведомлений будут удалены. Вернуться — снова через /app add. Отключить?")) return;
+                if (!await _shell.Logout())
+                    MessageBox.Show("Бот не ответил. Чтобы закрыть доступ этого ПК, отправьте ему /app revoke и имя устройства.",
+                        AppInfo.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            })),
+        Ui.Small("Закрытие окна крестиком приложение не останавливает: оно остаётся в трее."));
+
+    private static bool Sure(string text) =>
+        MessageBox.Show(text, AppInfo.Title, MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
+}

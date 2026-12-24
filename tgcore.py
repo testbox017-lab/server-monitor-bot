@@ -121,6 +121,7 @@ def _queue(chat_id: int, text: str, markup, silent: bool, now: float) -> None:
 
 
 PUSH = None  # push.notify, если включены push-уведомления в приложение (ставит bot.py)
+EVENTS = None  # events.notify: лента для приложения на ПК (ставит bot.py)
 
 
 async def broadcast(bot, text: str, markup=None, silent: bool = False, kind: str = "alert",
@@ -133,6 +134,11 @@ async def broadcast(bot, text: str, markup=None, silent: bool = False, kind: str
             PUSH(text, silent, kind, key=key, markup=markup)
         except Exception:
             log.exception("Push: не удалось поставить в очередь")
+    if EVENTS is not None:
+        try:
+            EVENTS(text, silent, kind, key=key, markup=markup)
+        except Exception:
+            log.exception("Лента для ПК: не удалось поставить в очередь")
     for chat_id in CFG["allowed_chats"]:
         try:
             await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=markup,

@@ -549,6 +549,10 @@ class HelperScriptTest(unittest.TestCase):
             self.assertEqual(self.code("kill", "12345"), 2)
         child = subprocess.Popen(["sleep", "30"])
         real_open = open
+        for _i in range(200):   # под нагрузкой Popen возвращается раньше, чем у процесса появится командная строка
+            if Path(f"/proc/{child.pid}/cmdline").read_bytes():
+                break
+            time.sleep(0.01)
 
         def plain_cgroup(path, *a, **kw):
             # тесты идут и внутри службы monitor-bot-update-* (обновление из бота): дочерний sleep попал бы в её

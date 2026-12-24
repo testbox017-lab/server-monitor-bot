@@ -15,7 +15,7 @@ internal static class Shots
 
     private static readonly double Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     private static readonly List<string> Failed = [];
-    private static volatile bool _allowed = true, _cancelled;
+    private static volatile bool _allowed = true, _cancelled, _long;
     private static int _polls;
 
     [STAThread]
@@ -79,7 +79,8 @@ internal static class Shots
         }
         w.Go("servers", "local", "actions");
         Shot(w, dir, "server-actions-readonly");
-        KeepsPlace(shell, w);
+        _long = true;
+        KeepsPlace(shell, w, dir);
         if (shell.Feed!.State != FeedState.Ok) Failed.Add("Опрос бота: " + shell.Feed.State + " " + shell.Feed.Error);
         shell.Quit();
         foreach (var f in Failed) Console.WriteLine("FAIL " + f);
@@ -219,22 +220,36 @@ internal static class Shots
         (Hello.State, Hello.Request, MainWindow.LockAfter) = (state, request, after);
     }
 
-    /// <summary>Новое уведомление не сбрасывает прокрутку истории.</summary>
-    private static void KeepsPlace(Shell shell, MainWindow w)
+    /// <summary>Новые уведомления — внизу: история открывается с конца и держится его, а читающего старое не сдвигает.</summary>
+    private static void KeepsPlace(Shell shell, MainWindow w, string dir)
     {
-        shell.Notes.Add(Enumerable.Range(100, 60).Select(i => new Note(i, Now - i, "alert", "Сообщение " + i)));
+        // 300 записей — предел истории: каждая новая вытесняет самую старую сверху
+        shell.Notes.Add(Enumerable.Range(1000, 300).Select(i => new Note(i, Now - 2000 + i, "alert", "Сообщение " + i)));
         w.Go("notes");
-        Wait(w);
+        Shot(w, dir, "notes-end");
         var scroll = Find<ScrollViewer>((DependencyObject)w.Page!)!;
-        scroll.ScrollToVerticalOffset(700);
+        bool AtEnd() => scroll.ScrollableHeight > 0 && Math.Abs(scroll.VerticalOffset - scroll.ScrollableHeight) < 1;
+        double Top(string name) => Button(scroll, name) is { } b ? b.TranslatePoint(new Point(), scroll).Y : double.NaN;
+        if (!AtEnd()) Failed.Add($"История открылась не внизу: {scroll.VerticalOffset} из {scroll.ScrollableHeight}");
+        if (!(Top("Сообщение 1299") > Top("Сообщение 1298"))) Failed.Add("Новое уведомление не ниже старого");
+        shell.Notes.Add([new(2000, Now, "alert", "Самое новое")]);
+        w.Auto();
         Wait(w);
-        var was = scroll.Content;
+        if (!AtEnd() || !(Top("Самое новое") < scroll.ViewportHeight)) Failed.Add("Новое уведомление внизу не показано");
+        scroll.ScrollToVerticalOffset(7000);
+        Wait(w);
+        var (was, name) = (scroll.Content, Enumerable.Range(1000, 300).Select(i => "Сообщение " + i).First(n => Top(n) > 0));
+        var top = Top(name);
         w.Auto();
         if (scroll.Content != was) Failed.Add("История перерисована, хотя нового нет");
-        shell.Notes.Add([new(200, Now, "alert", "Самое новое")]);
+        shell.Notes.Add([new(2001, Now + 1, "alert", "Ещё новее")]);
         w.Auto();
         Wait(w);
-        if (scroll.Content == was || Math.Abs(scroll.VerticalOffset - 700) > 1) Failed.Add($"Прокрутка истории сбилась: {scroll.VerticalOffset}");
+        if (scroll.Content == was || !(Math.Abs(Top(name) - top) < 1)) Failed.Add($"Прокрутка истории сбилась: {top} → {Top(name)}");
+        w.Go("incidents");
+        Shot(w, dir, "incidents-end");
+        scroll = Find<ScrollViewer>((DependencyObject)w.Page!)!;
+        if (!AtEnd()) Failed.Add($"Журнал открылся не внизу: {scroll.VerticalOffset} из {scroll.ScrollableHeight}");
     }
 
     private static Button? Button(DependencyObject root, string name) =>
@@ -349,7 +364,9 @@ internal static class Shots
             "/alerts" => new AlertsResp([
                 new("disk:/", "local", "🔴 Диск / занят на <b>91%</b> (порог 85%)", Now - 7200),
                 new("s3|link", "s3", "[server-3] 📡 Нет связи с сервером", Now - 600, true)], QuietHours: true),
-            "/incidents" => new IncidentsResp([
+            "/incidents" => new IncidentsResp(_long
+                ? [.. Enumerable.Range(0, 50).Select(i => new Incident("ctr:" + i, "s2", $"Контейнер shop-bot-{i} остановлен", Now - i * 9000, Now - i * 9000 + 300))]
+                : [
                 new("disk:/", "local", "Диск / занят на 91%", Now - 7200), new("ctr:x", "s2", "Контейнер shop-bot-1 остановлен", Now - 9000, Now - 8700)]),
             "/report" => new ReportResp("d", ["<b>📋 Отчёт за сутки</b>\n\n<b>server-1</b>\n🟡 Обратить внимание: диск / 91%\nCPU среднее 11%, пик 64%\n<pre>метрика  сред.  пик\nCPU       11%   64%\nRAM       45%   52%</pre>", "<b>server-2</b>\n✅ Всё в порядке"]),
             "/hosting" => new Hosting("stock", "<b>📦 Тарифы</b>\n🟢 CX33 — есть: Falkenstein\n🔴 VPS-3 — нет в наличии\n<a href=\"https://example.com/\">Страница тарифа</a>", [new("🛒 Заказать CX33", "https://example.com/")]),

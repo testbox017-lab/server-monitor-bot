@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -49,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.getValue
@@ -453,7 +455,7 @@ fun MainScreen(api: Api, conn: Connection, onLogout: () -> Unit) {
                 } else when (tab) {
                     Tab.SERVERS -> ServersScreen(api, visit, onUpdates = { sub = "allupd" }) { serverView = "card"; open = it }
                     Tab.ALERTS -> AlertsScreen(api, visit)
-                    Tab.INCIDENTS -> IncidentsScreen(api)
+                    Tab.INCIDENTS -> IncidentsScreen(api, visit)
                     Tab.REPORT -> ReportScreen(api)
                     Tab.MORE -> MoreScreen(api, conn, onOpen = { sub = it }, onExit = { exit = true })
                 }
@@ -528,7 +530,8 @@ fun openUrl(ctx: android.content.Context, url: String) {
     } catch (e: Exception) { }
 }
 
-/** «🔔 Уведомления»: всё, что пришло на телефон, с фильтром по видам и серверам. Нажатие — туда же, куда push. */
+/** «🔔 Уведомления»: всё, что пришло на телефон, с фильтром по видам и серверам. Новые — внизу, как в чате
+ *  (список перевёрнут: первый элемент — нижний). Нажатие — туда же, куда push. */
 @Composable
 fun NotesScreen(onOpen: (Note) -> Unit) {
     val ctx = LocalContext.current
@@ -536,9 +539,17 @@ fun NotesScreen(onOpen: (Note) -> Unit) {
     val all = remember(version, Notes.tick) { Notes.all(ctx) }
     var cat by remember { mutableStateOf<Cat?>(null) }
     var server by remember { mutableStateOf<String?>(null) }
-    val shown = all.filter { (cat == null || it.category == cat) && (server == null || it.server == server) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
+    val shown = remember(all, cat, server) {
+        all.filter { (cat == null || it.category == cat) && (server == null || it.server == server) }
+    }
+    val list = rememberSaveable(cat, server, saver = LazyListState.Saver) { LazyListState() }
+    // Смотрели на самое новое — показать и пришедшее; читали старое — оно остаётся на месте (ключи записей)
+    val follow = remember(shown) {
+        Snapshot.withoutReadObservation { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 }
+    }
+    LaunchedEffect(shown) { if (follow) list.scrollToItem(0) }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = cat == null, onClick = { cat = null }, label = { Text("Все ${all.size}") })
                 Cat.entries.forEach { c ->
@@ -547,10 +558,8 @@ fun NotesScreen(onOpen: (Note) -> Unit) {
                         label = { Text("${c.icon} ${c.label} $n") })
                 }
             }
-        }
-        val servers = all.map { it.server }.filter { it.isNotEmpty() }.distinct()
-        if (servers.size > 1) item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val servers = all.map { it.server }.filter { it.isNotEmpty() }.distinct()
+            if (servers.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = server == null, onClick = { server = null }, label = { Text("Все серверы") })
                 servers.forEach { sv ->
                     FilterChip(selected = server == sv, onClick = { server = if (server == sv) null else sv },
@@ -558,28 +567,37 @@ fun NotesScreen(onOpen: (Note) -> Unit) {
                 }
             }
         }
-        if (shown.isEmpty()) item {
-            Text(if (all.isEmpty()) "Пока ничего не пришло. Здесь будут push-уведомления бота, по видам." else "Таких уведомлений нет.")
-        }
-        shown.groupBy { DAY.format(java.util.Date(it.ts)) }.forEach { (day, notes) ->
-            item { Text(day, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
-            notes.forEach { n ->
-                item {
-                    Card(Modifier.fillMaxWidth().clickable { onOpen(n) }) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(listOf(n.category.icon, TIME.format(java.util.Date(n.ts)), n.server)
-                                .filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
-                            Text(n.head, fontWeight = FontWeight.Bold)
-                            if (n.text.isNotEmpty()) Text(n.text, maxLines = 3,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, contentPadding = PaddingValues(12.dp), reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)) {
+            if (shown.isEmpty()) item {
+                Text(if (all.isEmpty()) "Пока ничего не пришло. Здесь будут push-уведомления бота, по видам." else "Таких уведомлений нет.")
+            }
+            val seen = HashMap<String, Int>()   // одинаковые записи одной секунды: ключи в списке не должны повторяться
+            shown.groupBy { DAY.format(java.util.Date(it.ts)) }.forEach { (day, notes) ->
+                notes.forEach { n ->
+                    val id = "${n.ts}|${n.key}|${n.head}"
+                    val copy = seen.merge(id, 1, Int::plus)
+                    item(key = "$id|$copy") { NoteCard(n) { onOpen(n) } }
                 }
+                item(key = "day|$day") { Text(day, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp)) }
+            }
+            if (all.isNotEmpty()) item {
+                TextButton(onClick = { Notes.clear(ctx); version++ }) { Text("🗑 Очистить историю") }
             }
         }
-        if (all.isNotEmpty()) item {
-            TextButton(onClick = { Notes.clear(ctx); version++ }) { Text("🗑 Очистить историю") }
+    }
+}
+
+@Composable
+private fun NoteCard(n: Note, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(listOf(n.category.icon, TIME.format(java.util.Date(n.ts)), n.server)
+                .filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+            Text(n.head, fontWeight = FontWeight.Bold)
+            if (n.text.isNotEmpty()) Text(n.text, maxLines = 3,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -617,10 +635,11 @@ private const val STALE_MS = 60_000L
 
 /** Загрузка с «потянуть вниз — обновить», временем обновления и текстом ошибки. key — другие данные (экран с нуля),
  *  reload — те же данные заново (прежние остаются на экране, пока не придут новые). На только что открытом экране
- *  сразу показывается последний ответ бота, сохранённый на телефоне: он же остаётся, если связи нет. */
+ *  сразу показывается последний ответ бота, сохранённый на телефоне: он же остаётся, если связи нет.
+ *  end — новое внизу: список открывается с конца, время обновления и ошибка остаются над ним. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> Loader(api: Api, key: Any?, reload: Any? = null, load: suspend (Api) -> T, content: @Composable (T) -> Unit) {
+fun <T> Loader(api: Api, key: Any?, reload: Any? = null, load: suspend (Api) -> T, end: Boolean = false, content: @Composable (T) -> Unit) {
     var data by remember(key) { mutableStateOf<T?>(null) }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var refreshing by remember(key) { mutableStateOf(false) }
@@ -652,16 +671,23 @@ fun <T> Loader(api: Api, key: Any?, reload: Any? = null, load: suspend (Api) -> 
     }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { tick++ }, modifier = Modifier.fillMaxSize()) {
         val d = data
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            error?.let { e -> item { Text(e, color = MaterialTheme.colorScheme.error) } }
-            if (loadedAt > 0) item {
-                Text((if (error != null) "⚠️ " else "") + "обновлено ${fmtTime(loadedAt / 1000.0)}",
+        val status: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (loadedAt > 0) Text((if (error != null) "⚠️ " else "") + "обновлено ${fmtTime(loadedAt / 1000.0)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (d != null) item { content(d) }
-            else if (error == null) item { Text("Загрузка…") }
+        }
+        val hasStatus = error != null || loadedAt > 0
+        Column(Modifier.fillMaxSize()) {
+            if (end && hasStatus) Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) { status() }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(12.dp), reverseLayout = end,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Top)) {
+                if (!end && hasStatus) item { status() }
+                if (d != null) item { content(d) }
+                else if (error == null) item { Text("Загрузка…") }
+            }
         }
     }
 }
@@ -872,11 +898,11 @@ fun AlertsScreen(api: Api, visit: Int) {
 }
 
 @Composable
-fun IncidentsScreen(api: Api) {
-    Loader(api, Unit, load = { it.incidents() }) { r ->
+fun IncidentsScreen(api: Api, visit: Int) {
+    Loader(api, Unit, visit to Notes.tick, load = { it.incidents() }, end = true) { r ->
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (r.incidents.isEmpty()) Text("Журнал пуст")
-            r.incidents.forEach { i ->
+            r.incidents.sortedBy { it.start }.forEach { i ->
                 val state = if (i.end == null) "🔴 идёт" else "✅ до ${fmtTime(i.end)}"
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Text(i.text)

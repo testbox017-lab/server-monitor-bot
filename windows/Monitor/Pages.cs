@@ -65,8 +65,10 @@ public static class Pages
         }
         Button Do(string text, string op, string? key = null, string? sec = null) => Ui.Button(text, () => Op(op, key, sec));
 
+        var ages = new List<Action>();   // «уже 5 мин» растёт и тогда, когда сами алерты не меняются
         page = new Loader<Acting<AlertsResp>>(api, (a, ct) => WithAccess(a, a.Alerts(ct), ct), x =>
         {
+            ages.Clear();
             var (r, act) = (x.Data, x.Why == null);
             var list = r.Alerts ?? [];
             var items = new List<UIElement?>
@@ -83,20 +85,22 @@ public static class Pages
             if (list.Count == 0) items.Add(Ui.Title("✅ Активных алертов нет"));
             foreach (var a in list)
             {
-                var marks = new[]
+                string Marks() => string.Join(" · ", new[]
                 {
                     a.Since == null ? null : "уже " + Fmt.Ago(a.Since.Value, DateTimeOffset.Now),
                     a.Acked ? "✔ принято" : null, a.SnoozedUntil == null ? null : "💤 до " + Fmt.Time(a.SnoozedUntil),
-                }.Where(m => m != null);
+                }.Where(m => m != null));
+                var marks = Ui.Small(Marks());
+                ages.Add(() => Ui.Set(marks, Marks()));
                 var buttons = new List<Button>();
                 if (act && !a.Acked) buttons.Add(Do("✔ Принял", "ack", a.Key));
                 if (act && a.SnoozedUntil == null) buttons.Add(Do("💤 На час", "snooze", a.Key, "3600"));
-                items.Add(Ui.Card(Ui.Column(6, Ui.BotText(a.Text), Ui.Small(string.Join(" · ", marks)), buttons.Count == 0 ? null : Ui.Buttons([.. buttons])),
+                items.Add(Ui.Card(Ui.Column(6, Ui.BotText(a.Text), marks, buttons.Count == 0 ? null : Ui.Buttons([.. buttons])),
                     "SystemFillColorCriticalBackgroundBrush"));
             }
             if (act) items.Add(Ui.Small("«Принял» — не напоминать, пока проблема не исчезнет. Тишина и обслуживание действуют на весь бот: и в Telegram, и на телефоне."));
             return Ui.Column(10, [.. items]);
-        });
+        }) { Same = () => ages.ForEach(a => a()) };
         var d = new DockPanel();
         DockPanel.SetDock(note, Dock.Top);
         d.Children.Add(note);
@@ -165,6 +169,7 @@ public class ServersPage : UserControl, IPage
     private readonly BotApi _api;
     private readonly Loader<ServersResp> _list;
     private readonly ContentControl _detail = new() { Focusable = false };
+    private readonly Dictionary<string, Button> _rows = [];
     private string _view = "card";
 
     public string? Selected { get; private set; }
@@ -205,7 +210,21 @@ public class ServersPage : UserControl, IPage
             Selected = list[0].Id;
             Detail();
         }
-        return Ui.Column(8, [.. list.Select(s => Ui.CardButton(Row(s), s.Title, () => { Selected = s.Id; Detail(); }))]);
+        _rows.Clear();
+        foreach (var s in list) _rows[s.Id] = Ui.CardButton(Row(s), s.Title, () => { Selected = s.Id; Detail(); });
+        Mark();
+        return Ui.Column(8, [.. _rows.Values]);
+    }
+
+    /// <summary>Рамка у выбранного сервера: на вкладках «Логи» и «Действия» его имени больше нигде нет.</summary>
+    private void Mark()
+    {
+        foreach (var (id, row) in _rows)
+        {
+            row.BorderThickness = new Thickness(id == Selected ? 2 : 1);
+            if (id == Selected) row.SetResourceReference(BorderBrushProperty, "AccentFillColorDefaultBrush");
+            else row.ClearValue(BorderBrushProperty);
+        }
     }
 
     private static StackPanel Row(ServerItem s)
@@ -221,6 +240,7 @@ public class ServersPage : UserControl, IPage
     private void Detail()
     {
         var id = Selected!;
+        Mark();
         _detail.Content = Pages.Choice([("card", "🖥 Карточка"), ("procs", "🔝 Процессы"), ("logs", "📜 Логи"), ("updates", "📦 Обновления"),
             ("banned", "🚫 IP"), ("actions", "🧰 Действия")], _view, v => View(id, _view = v));
     }
@@ -453,32 +473,52 @@ public class NotesPage : UserControl, IPage
 {
     private readonly NoteStore _store;
     private readonly Action<Note> _open;
+    private readonly ScrollViewer _scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     private string _cat = "";
+    private (long, double, int, DateTime)? _shown;
 
     public NotesPage(NoteStore store, Action<Note> open)
     {
         (_store, _open) = (store, open);
         Focusable = false;
+        Content = _scroll;
         Reload();
     }
+
+    /// <summary>Раз в минуту: перерисовать, только если пришло новое, и с того же места.</summary>
+    public void Auto()
+    {
+        if (_shown != State(_store.All)) Reload();
+    }
+
+    private static (long, double, int, DateTime) State(List<Note> all) =>
+        (all.Count == 0 ? 0 : all[0].Id, all.Count == 0 ? 0 : all[0].Ts, all.Count, DateTime.Today);
 
     public void Reload()
     {
         var all = _store.All;
+        _shown = State(all);
         var cats = Cat.All.Select(c => (c.Id, $"{c.Icon} {c.Label} {all.Count(n => n.Cat == c.Id)}")).Where(c => all.Any(n => n.Cat == c.Id));
         var shown = all.Where(n => _cat == "" || n.Cat == _cat).ToList();
         var items = new List<UIElement?>();
-        if (all.Count > 0) items.Add(Ui.Chips([("", $"Все {all.Count}"), .. cats], _cat, c => { _cat = c; Reload(); }));
+        if (all.Count > 0) items.Add(Ui.Chips([("", $"Все {all.Count}"), .. cats], _cat, c => { _cat = c; Reload(); _scroll.ScrollToTop(); }));
         if (shown.Count == 0) items.Add(Ui.Text(all.Count == 0 ? "Пока ничего не пришло. Здесь будут сообщения бота, по видам." : "Таких уведомлений нет."));
         foreach (var day in shown.GroupBy(n => Fmt.At(n.Ts).Date))
         {
             items.Add(Ui.Text(day.Key.ToString("d MMMM, dddd", new System.Globalization.CultureInfo("ru")), bold: true));
             items.AddRange(day.Select(n => Ui.CardButton(NoteText(n, 3), n.Head, () => _open(n))));
         }
-        if (all.Count > 0) items.Add(Ui.Button("🗑 Очистить историю", () => { _store.Clear(); Reload(); }));
+        if (all.Count > 0) items.Add(Ui.Button("🗑 Очистить историю", () =>
+        {
+            if (MessageBox.Show("Удалить с этого ПК всю историю уведомлений? В Telegram и на телефоне она останется.", AppInfo.Title,
+                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            _cat = "";
+            _store.Clear();
+            Reload();
+        }));
         var body = Ui.Column(8, [.. items]);
         body.Margin = new Thickness(0, 0, 18, 20);
-        Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        _scroll.Content = body;   // прокрутка — та же, место в списке остаётся
     }
 
     public static StackPanel NoteText(Note n, int lines)

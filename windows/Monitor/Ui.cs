@@ -66,6 +66,13 @@ public static class Ui
         return t;
     }
 
+    /// <summary>Поменять текст на месте.</summary>
+    public static void Set(TextBlock t, string text)
+    {
+        t.Inlines.Clear();
+        t.Inlines.AddRange(Runs(text));
+    }
+
     public static TextBlock Small(string text) => Text(text, 12, brush: "TextFillColorSecondaryBrush");
     public static TextBlock Title(string text) => Text(text, 18, bold: true);
     public static TextBlock Error(string text) => Text(text, brush: "SystemFillColorCriticalBrush");
@@ -167,10 +174,10 @@ public static class Ui
     }
 
     /// <summary>Кнопки в ряд, лишние — на следующую строку.</summary>
-    public static WrapPanel Buttons(params Button[] buttons)
+    public static WrapPanel Buttons(params Button?[] buttons)
     {
         var p = new WrapPanel();
-        foreach (var b in buttons) { b.Margin = new Thickness(0, 0, 8, 4); p.Children.Add(b); }
+        foreach (var b in buttons.OfType<Button>()) { b.Margin = new Thickness(0, 0, 8, 4); p.Children.Add(b); }
         return p;
     }
 

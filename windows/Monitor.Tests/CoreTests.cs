@@ -157,6 +157,14 @@ public class NoteTests
     }
 
     [Fact]
+    public void ManyWithOkRemoveSolvedAlarms()   // иначе решённая тревога остаётся в центре уведомлений
+    {
+        var p = ToastPlan.For([N(1), N(2), N(3), N(4, "ok", "k"), N(5, "ok")], new HashSet<string>(), false);
+        Assert.NotNull(p.Summary);
+        Assert.Equal([N(4, "ok", "k").Tag], p.Remove);
+    }
+
+    [Fact]
     public void XmlIsSafeAndClickable()
     {
         var n = N(7) with { Head = "Диск </text> & \u0001", Text = new string('я', 399) + "😀😀", Silent = true, Links = [new("🛒 Заказать", "https://a.b/?x=1&y=2")] };
@@ -187,6 +195,19 @@ public class NoteTests
         Assert.Equal([3, 2, 1], new NoteStore(dir.File("notes.json")).All.Select(n => n.Id));
         File.WriteAllText(dir.File("notes.json"), "{битый");
         Assert.Empty(new NoteStore(dir.File("notes.json")).All);
+        Assert.Equal("{битый", File.ReadAllText(dir.File("notes.json.bad")));
+    }
+
+    [Fact]
+    public async Task BusyFileIsNotTakenForEmpty()   // антивирус держит файл: история не должна стереться
+    {
+        using var dir = new TempDir();
+        new NoteStore(dir.File("notes.json")).Add([N(1)]);
+        var hold = new FileStream(dir.File("notes.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var read = Task.Run(() => new NoteStore(dir.File("notes.json")).All);
+        await Task.Delay(300);
+        hold.Dispose();
+        Assert.Single(await read);
     }
 }
 
@@ -256,6 +277,16 @@ public class FeedTests
         feed.Wake();
         await feed.Run(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(FeedState.Denied, feed.State);
+    }
+
+    [Fact]
+    public async Task ProxyPageDoesNotStopFeed()   // 401 от страницы входа в Wi-Fi: токен ещё годен
+    {
+        using var bot = new FakeBot { Answer = _ => (401, "<html>login</html>") };
+        var feed = Make(bot);
+        await feed.Step();
+        Assert.Equal(FeedState.NoLink, feed.State);
+        Assert.DoesNotContain("токен", feed.Error);
     }
 }
 

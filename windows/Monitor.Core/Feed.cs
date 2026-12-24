@@ -52,7 +52,7 @@ public class Feed(BotApi api, Func<long?> loadLast, Action<long> saveLast, Actio
         {
             Error = e.Message;
             _fails++;
-            State = e.Code == 401 ? FeedState.Denied : FeedState.NoLink;
+            State = e.Denied ? FeedState.Denied : FeedState.NoLink;
         }
         Changed?.Invoke();
     }

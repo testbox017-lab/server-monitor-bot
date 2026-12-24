@@ -38,12 +38,30 @@ public class Updates
         return Found != null;
     }
 
+    /// <summary>Сколько скачано, %, или null — сейчас ничего не ставится. Живёт дольше экрана «Настройки».</summary>
+    public int? Progress { get; private set; }
+
+    /// <summary>Progress поменялся (не из потока окна).</summary>
+    public event Action? Changed;
+
     /// <summary>Скачать (контрольную сумму сверяет Velopack), закрыть приложение, поставить и открыть снова.</summary>
-    public async Task Install(Action<int> progress, Action beforeExit)
+    public async Task Install(Action beforeExit)
     {
+        if (Progress != null) return;
         var info = Found ?? throw new InvalidOperationException("Нет обновления");
-        await _manager.DownloadUpdatesAsync(info, progress);
-        beforeExit();
-        _manager.ApplyUpdatesAndRestart(info.TargetFullRelease);
+        Set(0);
+        try
+        {
+            await _manager.DownloadUpdatesAsync(info, p => Set(p));
+            beforeExit();
+            _manager.ApplyUpdatesAndRestart(info.TargetFullRelease);
+        }
+        finally { Set(null); }
+    }
+
+    private void Set(int? progress)
+    {
+        Progress = progress;
+        Changed?.Invoke();
     }
 }

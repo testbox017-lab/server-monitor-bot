@@ -89,6 +89,7 @@ public class Shell
         Offline.Wipe(_offlineDir);
         Settings.SetConnection(c);
         SetupNotice = null;
+        _alertsAt = default;
         Connect();
         Window?.Go("servers");
         FeedChanged();
@@ -108,10 +109,12 @@ public class Shell
     public async Task<bool> Logout()
     {
         var revoked = false;
+        _feedStop?.Cancel();
+        Api = null;   // запрос, который получит отказ уже после отзыва токена, — не «доступ отозван» (см. Denied)
         if (Settings.Connection() is { } c)
         {
             try { await new BotApi(c).Logout(); revoked = true; }
-            catch (ApiError e) { revoked = e.Code == 401; }   // уже отозван — закрывать нечего
+            catch (ApiError e) { revoked = e.Denied; }   // уже отозван — закрывать нечего
         }
         SetupNotice = null;
         Forget();
@@ -190,9 +193,13 @@ public class Shell
 
     public void ShowWindow()
     {
-        Window ??= new MainWindow(this);
+        if (Window == null)
+        {
+            Window = new MainWindow(this);
+            OfferUpdate();   // нашли, пока окна ещё не было (запуск вместе с Windows)
+        }
         Window.Show();
-        if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal;
+        if (Window.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(Window);   // развёрнутое — снова развёрнутым
         Window.Activate();
     }
 
@@ -219,7 +226,9 @@ public class Shell
     {
         ShowWindow();
         if (n.Open is "card" or "logs" or "updates" or "banned" && n.Srv != "") Window!.Go("servers", n.Srv, n.Open);
-        else Window!.Go(n.Open is "alerts" or "report" or "billing" or "stock" or "news" ? n.Open : "notes");
+        else if (n.Open is "alerts" or "report" or "billing" or "stock" or "news") Window!.Go(n.Open);
+        else if (Window!.Page is NotesPage) Window.Auto();   // уже там — место в списке не терять
+        else Window.Go("notes");
         Window!.ShowNote(n);
     }
 
@@ -227,10 +236,20 @@ public class Shell
     {
         while (!Quitting)
         {
-            try { if (await Updates.Check()) Window?.ShowUpdate(Updates.Found!.TargetFullRelease.Version.ToString()); }
-            catch (Exception e) { Log.Write("Проверка обновлений: " + e.Message); }
-            await Task.Delay(TimeSpan.FromHours(24));
+            var next = TimeSpan.FromHours(24);
+            try { if (Updates.Progress == null && await Updates.Check()) OfferUpdate(); }
+            catch (Exception e)
+            {
+                Log.Write("Проверка обновлений: " + e.Message);
+                next = TimeSpan.FromMinutes(30);   // сразу после входа в Windows сети ещё может не быть
+            }
+            await Task.Delay(next);
         }
+    }
+
+    private void OfferUpdate()
+    {
+        if (Updates.Found is { } f) Window?.ShowUpdate(f.TargetFullRelease.Version.ToString());
     }
 
     public void Quit()

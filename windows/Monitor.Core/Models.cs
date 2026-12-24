@@ -39,6 +39,12 @@ public record Link(string Text = "", string Url = "");
 
 public record Hosting(string What = "", string Html = "", List<Link>? Links = null);
 
+public record SpeedTarget(int Index = 0, string Name = "");
+
+public record SpeedTargets(List<SpeedTarget>? Targets = null);
+
+public record SpeedResult(bool Ok = false, string Html = "");
+
 /// <summary>Кнопка установки обновлений: Mode — security или all.</summary>
 public record Install(string Mode = "", string Label = "");
 

@@ -80,6 +80,14 @@ public static class SelfTest
             Toaster.Remove(alarm.Tag);
             return "состояние: " + (Toaster.Blocked() ?? "разрешены");
         });
+        Step("Windows Hello", () => Task.Run(Hello.Unavailable).GetAwaiter().GetResult() ?? "настроен");
+        if (Environment.GetEnvironmentVariable("CI") == "true")
+            Step("незакрывающаяся тревога", () =>   // CI снимет экран позже: она должна ещё быть на нём
+            {
+                var n = new Note(3, 0, "alert", "🔴 Диск / занят на 95%", "Не должна погаснуть сама", "сервер", Open: "alerts", Key: "selftest-sticky");
+                Toaster.Show(ToastXml.Build(n, new ToastLook(true, "Reminder", "ключ")), n.Tag);
+                return "показана";
+            });
         Step("окно", () =>
         {
             var dir = Directory.CreateTempSubdirectory("monitor-selftest").FullName;

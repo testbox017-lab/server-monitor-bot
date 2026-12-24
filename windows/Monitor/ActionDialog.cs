@@ -9,6 +9,9 @@ namespace Monitor.Win;
 /// Окно можно закрыть и раньше: начатое действие идёт на сервере, итог придёт уведомлением и в Telegram.</summary>
 public class ActionDialog : Window
 {
+    /// <summary>Проверка перед действием (Windows Hello): null — можно, иначе — почему нет.</summary>
+    public static Func<Window, Task<string?>>? Guard { get; set; }
+
     private readonly BotApi _api;
     private readonly ContentControl _body = new() { Focusable = false };
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
@@ -55,11 +58,11 @@ public class ActionDialog : Window
         catch (OperationCanceledException) { }
     }
 
-    private void Ask(string token, string html, bool second, bool twoStep)
+    private void Ask(string token, string html, bool second, bool twoStep, string? error = null)
     {
         _token = token;
         var yes = Ui.Button(second ? "Перезагрузить сейчас" : twoStep ? "Да, дальше" : "Да, выполнить", () => Confirm(token, html, second, twoStep), accent: true);
-        Set(Ui.BotText(html), Cancel("Отмена"), yes);
+        Set(error == null ? Ui.BotText(html) : Ui.Column(12, Ui.BotText(html), Ui.Error(error)), Cancel("Отмена"), yes);
         if (!second) return;
         // двойное нажатие первой кнопки не должно попасть по второй
         yes.IsEnabled = false;
@@ -73,6 +76,17 @@ public class ActionDialog : Window
 
     private async void Confirm(string token, string html, bool second, bool twoStep)
     {
+        if (!second && Guard != null)
+        {
+            Busy("Подтвердите, что это вы…", "Отмена");
+            var no = await Guard(this);
+            if (_closed.IsCancellationRequested) return;   // вопрос боту уже отменён
+            if (no != null)
+            {
+                Ask(token, html, second, twoStep, no);
+                return;
+            }
+        }
         _token = null;
         Busy("Отправляю…", "Закрыть");
         try

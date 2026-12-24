@@ -14,6 +14,11 @@ public class Settings
     public long? LastEvent { get; set; }
     public HashSet<string> CatsOff { get; set; } = [];   // меняется целиком: читает и другой поток
     public DateTimeOffset? PauseUntil { get; set; }
+    public Dictionary<string, string> Sounds { get; set; } = [];   // вид → звук; меняется целиком
+    public bool Sticky { get; set; } = true;   // важные тревоги не гаснут, пока их не закроют
+    public bool CanAct { get; set; }           // токен позволяет действия: в уведомлениях есть кнопки
+    public string ActSecret { get; set; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));   // подпись этих кнопок
+    public bool? Hello { get; set; }           // Windows Hello перед действиями; null — если он на ПК настроен
     public bool TrayHintShown { get; set; }
     public double[]? Bounds { get; set; }
     public bool Maximized { get; set; }
@@ -54,8 +59,11 @@ public class Settings
         Url = c?.Url;
         TokenEnc = c == null ? null : Protect(c.Token);
         LastEvent = null;
+        CanAct = false;
         Save();
     }
+
+    public ToastLook Look(Note n) => new(Sticky, Sounds.GetValueOrDefault(n.Cat, ""), CanAct ? ActSecret : null);
 
     public bool Paused => PauseUntil > DateTimeOffset.Now;
 

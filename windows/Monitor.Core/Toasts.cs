@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Xml.Linq;
 
 namespace Monitor.Core;
@@ -28,25 +30,71 @@ public record ToastPlan(List<Note> Show, string? Summary, bool Silent, List<stri
     }
 }
 
+/// <summary>Вид уведомления. Sticky — не гаснет, пока его не закроют; Sound — Id из ToastXml.Sounds; Secret — подпись кнопок
+/// «Принял» и «На час» (null — без них).</summary>
+public record ToastLook(bool Sticky = false, string Sound = "", string? Secret = null);
+
 public static class ToastXml
 {
+    /// <summary>Звуки Windows: их мелодии пользователь меняет в параметрах самой Windows.</summary>
+    public static readonly (string Id, string Label)[] Sounds =
+        [("", "Обычный"), ("IM", "Сообщение"), ("Mail", "Письмо"), ("Reminder", "Напоминание"), ("SMS", "СМС"), ("none", "Без звука")];
+
+    /// <summary>Активная проблема из списка алертов: её можно принять или отложить. Ошибки в логах и события — нет.</summary>
+    public static bool IsProblem(Note n) => n.Cat == "alert" && n.Key != "" && n.Open == "alerts";
+
     /// <summary>Протокол приложения: нажатие на уведомление открывает его экран. Ничего, кроме показа, по нему не делается.</summary>
     public const string Scheme = "monitorpc";
 
     private const int TextMax = 400;
 
-    public static string Build(Note n)
+    public static string Build(Note n, ToastLook? look = null)
     {
+        look ??= new();
         var from = string.Join(" · ", new[] { n.Category.Icon + " " + n.Category.Label, n.Server }.Where(s => s != ""));
-        return Toast(OpenUri(n.Id), n.Head, n.Text, from, n.Silent, n.Links);
+        var buttons = new List<XElement>();
+        if (IsProblem(n) && look.Secret is { } key)
+        {
+            buttons.Add(Button("✔ Принял", ActUri("ack", n.Id, key)));
+            buttons.Add(Button("💤 На час", ActUri("snooze", n.Id, key)));
+        }
+        var sticky = look.Sticky && IsProblem(n) && !n.Silent;
+        // Без кнопки Windows может не посчитать уведомление напоминанием, и оно погаснет
+        if (sticky) buttons.Add(new XElement("action", new XAttribute("activationType", "system"), new XAttribute("arguments", "dismiss"), new XAttribute("content", "Закрыть")));
+        buttons.InsertRange(0, (n.Links ?? []).Take(Math.Min(3, 5 - buttons.Count)).Select(l => Button(Clean(l.Text), l.Url)));   // Windows: до пяти кнопок
+        return Toast(OpenUri(n.Id), n.Head, n.Text, from, n.Silent ? "none" : look.Sound, buttons, sticky);
     }
 
-    public static string Summary(string text, bool silent) =>
-        Toast($"{Scheme}://open?screen=notes", "🔔 " + text, "Нажмите, чтобы посмотреть все", "", silent, null);
+    public static string Summary(string text, bool silent, string sound = "") =>
+        Toast($"{Scheme}://open?screen=notes", "🔔 " + text, "Нажмите, чтобы посмотреть все", "", silent ? "none" : sound, []);
+
+    private static XElement Button(string text, string url) =>
+        new("action", new XAttribute("activationType", "protocol"), new XAttribute("content", text), new XAttribute("arguments", url));
+
+    // ---------- «Принял» и «На час» ----------
+
+    /// <summary>Ссылка кнопки. Открыть monitorpc:// может и чужая страница, поэтому действие подписано ключом этого ПК.</summary>
+    public static string ActUri(string op, long id, string secret) => $"{Scheme}://act?op={op}&id={id}&sig={Sign(op, id, secret)}";
+
+    private static string Sign(string op, long id, string secret) =>
+        Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{op} {id}")));
+
+    /// <summary>Похоже на ссылку кнопки; подпись проверяет ParseAct.</summary>
+    public static bool IsAct(string? uri) => Uri.TryCreate(uri, UriKind.Absolute, out var u) && u.Scheme == Scheme && u.Host == "act";
+
+    public static (string Op, long Id)? ParseAct(string? uri, string secret)
+    {
+        if (secret == "" || !IsAct(uri)) return null;
+        var q = new Uri(uri!).Query.TrimStart('?').Split('&').Select(p => p.Split('=', 2)).Where(p => p.Length == 2)
+            .GroupBy(p => p[0]).ToDictionary(g => g.Key, g => g.First()[1]);
+        if (q.GetValueOrDefault("op") is not ("ack" or "snooze") || !long.TryParse(q.GetValueOrDefault("id"), out var id)) return null;
+        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Sign(q["op"], id, secret)), Encoding.UTF8.GetBytes(q.GetValueOrDefault("sig") ?? ""))
+            ? (q["op"], id) : null;
+    }
 
     public static string OpenUri(long id) => $"{Scheme}://open?id={id}";
 
-    private static string Toast(string launch, string head, string text, string from, bool silent, List<Link>? links)
+    private static string Toast(string launch, string head, string text, string from, string sound, List<XElement> buttons, bool sticky = false)
     {
         if (text.Length > TextMax) text = text[..(TextMax - 1)] + "…";
         var binding = new XElement("binding", new XAttribute("template", "ToastGeneric"),
@@ -54,10 +102,10 @@ public static class ToastXml
             from == "" ? null : new XElement("text", new XAttribute("placement", "attribution"), Clean(from)));
         var toast = new XElement("toast", new XAttribute("activationType", "protocol"), new XAttribute("launch", launch),
             new XElement("visual", binding));
-        var buttons = (links ?? []).Take(3).Select(l => new XElement("action", new XAttribute("activationType", "protocol"),
-            new XAttribute("content", Clean(l.Text)), new XAttribute("arguments", l.Url))).ToList();
+        if (sticky) toast.Add(new XAttribute("scenario", "reminder"));
         if (buttons.Count > 0) toast.Add(new XElement("actions", buttons));
-        if (silent) toast.Add(new XElement("audio", new XAttribute("silent", "true")));
+        if (sound == "none") toast.Add(new XElement("audio", new XAttribute("silent", "true")));
+        else if (sound != "") toast.Add(new XElement("audio", new XAttribute("src", "ms-winsoundevent:Notification." + sound)));
         return toast.ToString(SaveOptions.DisableFormatting);
     }
 

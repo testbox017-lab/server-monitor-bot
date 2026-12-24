@@ -38,7 +38,7 @@ public class MainWindow : Window
         _shell = shell;
         Title = AppInfo.Title;
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Monitor;component/icon.ico"));
-        (MinWidth, MinHeight, Width, Height) = (820, 520, 1180, 780);
+        (MinWidth, MinHeight, Width, Height) = (820, 520, 1280, 800);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         FontFamily = SystemFonts.MessageFontFamily;
         Place();

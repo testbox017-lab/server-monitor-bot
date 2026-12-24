@@ -175,6 +175,40 @@ public class NoteTests
         Assert.Equal("true", x.Element("audio")!.Attribute("silent")!.Value);
     }
 
+    private static readonly Note Problem = N(7, key: "ovh|disk:/") with { Open = "alerts" };
+
+    private static List<string> Actions(string xml) => XElement.Parse(xml).Descendants("action").Select(a => a.Attribute("content")!.Value).ToList();
+
+    [Fact]
+    public void ProblemHasButtonsAndStays()
+    {
+        var x = XElement.Parse(ToastXml.Build(Problem, new(true, "IM", "s")));
+        Assert.Equal("reminder", x.Attribute("scenario")!.Value);
+        Assert.Equal("ms-winsoundevent:Notification.IM", x.Element("audio")!.Attribute("src")!.Value);
+        Assert.Equal(["✔ Принял", "💤 На час", "Закрыть"], Actions(x.ToString()));
+        Assert.Equal(["Закрыть"], Actions(ToastXml.Build(Problem, new(true))));                       // токен только для просмотра
+        Assert.Null(XElement.Parse(ToastXml.Build(Problem with { Silent = true }, new(true, "IM", "s"))).Attribute("scenario"));
+        foreach (var n in new[] { Problem with { Cat = "ok" }, Problem with { Open = "logs" }, Problem with { Key = "" } })
+            Assert.Empty(Actions(ToastXml.Build(n, new(true, "", "s"))));
+        var links = Enumerable.Range(0, 5).Select(i => new Link("l" + i, "https://a.b/")).ToList();
+        Assert.Equal(5, Actions(ToastXml.Build(Problem with { Links = links }, new(true, "", "s"))).Count);
+    }
+
+    [Fact]
+    public void OnlySignedButtonsWork()   // ссылку monitorpc:// может открыть любая страница
+    {
+        var uri = ToastXml.ActUri("ack", 7, "секрет");
+        Assert.Equal(("ack", 7L), ToastXml.ParseAct(uri, "секрет"));
+        Assert.Null(ToastXml.ParseAct(uri, "другой"));
+        Assert.Null(ToastXml.ParseAct(uri, ""));
+        Assert.Null(ToastXml.ParseAct(uri.Replace("id=7", "id=8"), "секрет"));
+        Assert.Null(ToastXml.ParseAct(uri.Replace("op=ack", "op=snooze"), "секрет"));
+        Assert.Null(ToastXml.ParseAct("monitorpc://act?op=ack&id=7", "секрет"));
+        Assert.Null(ToastXml.ParseAct(ToastXml.ActUri("reboot", 7, "секрет"), "секрет"));
+        Assert.Null(ToastXml.ParseOpen(uri));
+        Assert.False(ToastXml.IsAct("monitorpc://open?id=7"));
+    }
+
     [Fact]
     public void OpensOnlyOwnLinks()
     {

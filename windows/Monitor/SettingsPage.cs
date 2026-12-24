@@ -11,6 +11,7 @@ public class SettingsPage : UserControl, IPage
     private readonly ContentControl _bot = new() { Focusable = false };
     private readonly ContentControl _notify = new() { Focusable = false };
     private readonly ContentControl _update = new() { Focusable = false };
+    private readonly ContentControl _guard = new() { Focusable = false };
     private TextBlock _progress = Ui.Small("");
     private Button? _install;
 
@@ -18,7 +19,7 @@ public class SettingsPage : UserControl, IPage
     {
         _shell = shell;
         Focusable = false;
-        var body = Ui.Column(12, Ui.Card(_bot), Ui.Card(_notify), Ui.Card(Start()), Ui.Card(_update), Ui.Card(Exit()));
+        var body = Ui.Column(12, Ui.Card(_bot), Ui.Card(_notify), Ui.Card(_guard), Ui.Card(Start()), Ui.Card(_update), Ui.Card(Exit()));
         body.MaxWidth = 760;
         body.HorizontalAlignment = HorizontalAlignment.Left;
         body.Margin = new Thickness(0, 0, 18, 20);
@@ -26,6 +27,7 @@ public class SettingsPage : UserControl, IPage
         Notify();
         Update(shell.Updates.Found != null ? null : "");
         Bot();
+        Guard();
         void Progress() => Dispatcher.BeginInvoke(ShowProgress);
         Loaded += (_, _) => { shell.Updates.Changed -= Progress; shell.Updates.Changed += Progress; ShowProgress(); };
         Unloaded += (_, _) => shell.Updates.Changed -= Progress;
@@ -64,6 +66,55 @@ public class SettingsPage : UserControl, IPage
         catch (ApiError e) { Show(Ui.Error(e.Message)); }
     }
 
+    private async void Guard()
+    {
+        var s = _shell.Settings;
+        var no = await Hello.Unavailable();
+        CheckBox? box = null;
+        box = Ui.Check("Спрашивать Windows Hello перед действиями на серверах", s.Hello ?? no == null, async on =>
+        {
+            // выключить может только хозяин, иначе проверка ничего не стоит
+            if (!on && no == null && await Hello.Ask(Window.GetWindow(this)!, "Выключить проверку перед действиями") != null)
+            {
+                box!.IsChecked = true;
+                return;
+            }
+            s.Hello = on;
+            s.Save();
+        });
+        box.IsEnabled = no == null || s.Hello == true;
+        _guard.Content = Ui.Column(6, Ui.Title("🔒 Защита"), box, Ui.Small(no != null
+            ? no + ". Настроить: Параметры Windows → Учётные записи → Варианты входа."
+            : "Лицо, отпечаток или PIN: перезапуск, очистка, обновления, блокировка IP, перезагрузка. После проверки не спрашивает 5 минут. " +
+              "«Принял» и «На час» у алертов — без проверки."));
+    }
+
+    /// <summary>Вид: показывать ли и с каким звуком. Новый звук сразу слышно.</summary>
+    private static Grid CatRow(Settings s, Cat c)
+    {
+        var g = new Grid { MaxWidth = 520, HorizontalAlignment = HorizontalAlignment.Left };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+        g.Children.Add(Ui.Check($"{c.Icon} {c.Label}", !s.CatsOff.Contains(c.Id), on =>
+        {
+            s.CatsOff = on ? [.. s.CatsOff.Where(x => x != c.Id)] : [.. s.CatsOff, c.Id];
+            s.Save();
+        }));
+        var pick = new ComboBox { ItemsSource = ToastXml.Sounds.Select(x => x.Label).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
+        System.Windows.Automation.AutomationProperties.SetName(pick, "Звук: " + c.Label);
+        pick.SelectedIndex = Math.Max(0, Array.FindIndex(ToastXml.Sounds, x => x.Id == s.Sounds.GetValueOrDefault(c.Id, "")));
+        pick.SelectionChanged += (_, _) =>
+        {
+            var id = ToastXml.Sounds[pick.SelectedIndex].Id;
+            s.Sounds = new(s.Sounds) { [c.Id] = id };
+            s.Save();
+            if (id != "none") Test($"Звук для «{c.Label}»", id);
+        };
+        Grid.SetColumn(pick, 1);
+        g.Children.Add(pick);
+        return g;
+    }
+
     private void Notify()
     {
         var blocked = Toaster.Blocked();
@@ -72,22 +123,20 @@ public class SettingsPage : UserControl, IPage
             blocked != null ? Ui.Error("Уведомления " + blocked + ".")
                 : Ui.Text(s.Paused ? $"🔕 Пауза до {Fmt.Time(s.PauseUntil!.Value)}" : "✅ Включены: приходят, пока ПК включён и «Монитор» работает в трее"),
             s.Paused ? Ui.Button("Снять паузу", () => { _shell.Pause(null); Notify(); }) : null,
-            Ui.Buttons(Ui.Button("🧪 Проверить уведомление", Test), Ui.Button("🔊 Звук и показ в Windows", () => Ui.Shell("ms-settings:notifications"))),
+            Ui.Buttons(Ui.Button("🧪 Проверить уведомление", () => Test("Проверка: уведомления «Монитора» доходят")), Ui.Button("🔊 Звук и показ в Windows", () => Ui.Shell("ms-settings:notifications"))),
             Ui.Small("Не видно пробного? Проверьте «Не беспокоить» в Windows (значок колокольчика у часов): тогда уведомления сразу уходят в центр уведомлений."),
-            Ui.Text("Показывать:", bold: true),
-            .. Cat.All.Select(c => Ui.Check($"{c.Icon} {c.Label}", !s.CatsOff.Contains(c.Id), on =>
-            {
-                s.CatsOff = on ? [.. s.CatsOff.Where(x => x != c.Id)] : [.. s.CatsOff, c.Id];
-                s.Save();
-            })),
+            Ui.Check("📌 Важные тревоги не гаснут, пока их не закроют", s.Sticky, on => { s.Sticky = on; s.Save(); }),
+            Ui.Small("Это проблемы из раздела «Алерты», кроме пришедших без звука. Когда проблема решена, на её место встаёт «✅»."),
+            Ui.Text("Показывать и с каким звуком:", bold: true),
+            .. Cat.All.Select(c => CatRow(s, c)),
             Ui.Small("Выключенные виды не показываются, но остаются в разделе «Уведомления». Telegram и телефон от этого не зависят.")]);
     }
 
-    private static void Test()
+    private static void Test(string text, string sound = "")
     {
         try
         {
-            Toaster.Show(ToastXml.Summary("Проверка: уведомления «Монитора» доходят", silent: false), "test");
+            Toaster.Show(ToastXml.Summary(text, silent: false, sound), "test");
         }
         catch (Exception e)
         {

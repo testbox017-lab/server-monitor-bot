@@ -18,14 +18,14 @@ public static class Toaster
         ToastNotificationManager.CreateToastNotifier(AppInfo.Aumid).Show(new ToastNotification(doc) { Tag = tag, Group = Group });
     }
 
-    public static void Show(ToastPlan plan)
+    public static void Show(ToastPlan plan, Func<Note, ToastLook>? look = null)
     {
         foreach (var tag in plan.Remove)
         {
             try { Remove(tag); }
             catch (Exception e) { Log.Write("Уведомление не убрано: " + e.Message); }   // новым это не мешает
         }
-        foreach (var n in plan.Show) Show(ToastXml.Build(n), n.Tag);
+        foreach (var n in plan.Show) Show(ToastXml.Build(n, look?.Invoke(n)), n.Tag);
         if (plan.Summary != null) Show(ToastXml.Summary(plan.Summary, plan.Silent), SummaryTag);
     }
 

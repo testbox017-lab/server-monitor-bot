@@ -242,7 +242,7 @@ public class ServersPage : UserControl, IPage
         var id = Selected!;
         Mark();
         _detail.Content = Pages.Choice([("card", "🖥 Карточка"), ("procs", "🔝 Процессы"), ("logs", "📜 Логи"), ("updates", "📦 Обновления"),
-            ("banned", "🚫 IP"), ("actions", "🧰 Действия")], _view, v => View(id, _view = v));
+            ("banned", "🚫 IP"), ("speed", "🚀 Скорость"), ("actions", "🧰 Действия")], _view, v => View(id, _view = v));
     }
 
     private UIElement View(string id, string view) => view switch
@@ -252,6 +252,7 @@ public class ServersPage : UserControl, IPage
         "logs" => new LogsView(_api, id),
         "updates" => Updates(id),
         "banned" => Banned(id),
+        "speed" => Speed(id),
         "actions" => Actions(id),
         _ => new CardView(_api, id),
     };
@@ -289,6 +290,25 @@ public class ServersPage : UserControl, IPage
                 b.Source == "fail2ban" ? Ui.Small("Баны fail2ban снимаются сами через время, заданное на сервере.") : null);
         });
     }
+
+    /// <summary>«🚀 Скорость»: выбор цели, затем около 30 с замера на сервере.</summary>
+    private UIElement Speed(string id) => new Loader<Pages.Acting<SpeedTargets>>(_api, (a, ct) => Pages.WithAccess(a, a.SpeedTargets(id, ct), ct), x =>
+    {
+        if (x.Why != null) return Pages.Hint(x.Why);
+        var result = new ContentControl { Focusable = false };
+        var buttons = new List<Button>();
+        async void Run(SpeedTarget t)
+        {
+            buttons.ForEach(b => b.IsEnabled = false);
+            result.Content = Ui.Column(8, Ui.Text($"Меряю до {t.Name}…"), new System.Windows.Controls.ProgressBar { IsIndeterminate = true, Height = 4 });
+            try { result.Content = Ui.Card(Ui.BotText((await _api.Speed(id, t.Index)).Html)); }
+            catch (ApiError e) { result.Content = Ui.Error(e.Message); }
+            finally { buttons.ForEach(b => b.IsEnabled = true); }
+        }
+        buttons.AddRange((x.Data.Targets ?? []).Select(t => Ui.Button("🎯 " + t.Name, () => Run(t))));
+        return Ui.Column(10, Ui.Text("Пинг, загрузка и отдача с сервера до выбранной цели."), Ui.Small("Около 30 секунд, тратит до 140 МБ трафика сервера."),
+            Ui.Buttons([.. buttons]), result);
+    });
 
     /// <summary>«🧰 Действия»: каждое — вопрос от бота, подтверждение, итог (он же придёт в Telegram).</summary>
     private UIElement Actions(string id)
@@ -403,12 +423,26 @@ public class LogsView : UserControl, IPage
 {
     private readonly BotApi _api;
     private readonly string _id;
+    private readonly System.Windows.Threading.DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly TextBlock _live = Ui.Small("");
+    private TextBox? _text;
 
     public LogsView(BotApi api, string id)
     {
         (_api, _id) = (api, id);
         Focusable = false;
+        _timer.Tick += (_, _) => Follow();
+        Unloaded += (_, _) => _timer.Stop();
         Targets();
+    }
+
+    /// <summary>Автообновление. Пока читают строки выше или выделили текст — не трогать.</summary>
+    private void Follow()
+    {
+        if (_text == null || Window.GetWindow(this) is not { IsVisible: true, WindowState: not WindowState.Minimized }) return;
+        var reading = _text.SelectionLength > 0 || _text.VerticalOffset + _text.ViewportHeight < _text.ExtentHeight - 20;
+        _live.Text = reading ? "⏸ пауза: прокрутите вниз и снимите выделение" : "";
+        if (!reading && MainWindow.FindPage(Content as DependencyObject) is Loader<Logs> { Busy: false } l) l.Reload();
     }
 
     public void Reload() => MainWindow.FindPage(Content as DependencyObject)?.Reload();
@@ -421,7 +455,13 @@ public class LogsView : UserControl, IPage
         return true;
     }
 
-    private void Targets() => Content = new Loader<Logs>(_api, (a, ct) => a.LogTargets(_id, ct), r => (r.Targets ?? []).Count == 0
+    private void Targets()
+    {
+        _timer.Stop();
+        Content = List();
+    }
+
+    private Loader<Logs> List() => new(_api, (a, ct) => a.LogTargets(_id, ct), r => (r.Targets ?? []).Count == 0
         ? Ui.Text("Логов для просмотра нет: бот не следит ни за одним контейнером или службой.")
         : Ui.Column(8, [.. r.Targets!.Select(t => Ui.Button((t.Kind == "svc" ? "⚙️ " : "🐳 ") + t.Name, () => Open(t.Name)))]));
 
@@ -431,10 +471,10 @@ public class LogsView : UserControl, IPage
         System.Windows.Automation.AutomationProperties.SetName(find, "Поиск в логе");
         var note = Ui.Small("");
         note.VerticalAlignment = VerticalAlignment.Center;
-        TextBox? text = null;
+        _text = null;
         find.KeyDown += (_, e) =>
         {
-            if (e.Key != Key.Enter || text == null || find.Text == "") return;
+            if (e.Key != Key.Enter || _text is not { } text || find.Text == "") return;
             var from = text.SelectionLength > 0 ? text.SelectionStart + 1 : 0;
             var i = text.Text.IndexOf(find.Text, Math.Min(from, text.Text.Length), StringComparison.CurrentCultureIgnoreCase);
             if (i < 0) i = text.Text.IndexOf(find.Text, StringComparison.CurrentCultureIgnoreCase);   // по кругу
@@ -443,24 +483,38 @@ public class LogsView : UserControl, IPage
             text.Select(i, find.Text.Length);
             text.ScrollToLine(text.GetLineIndexFromCharacterIndex(i));
         };
-        var view = Pages.Choice([(50, "50 строк"), (200, "200 строк")], 50, tail => new Loader<Logs>(_api, (a, ct) => a.Logs(_id, name, tail, ct), r =>
+        var view = Pages.Choice([(50, "50 строк"), (100, "100"), (300, "300")], 50, tail => new Loader<Logs>(_api, (a, ct) => a.Logs(_id, name, tail, keep: !_timer.IsEnabled, ct: ct), r =>
         {
-            text = new TextBox
+            _text = new TextBox
             {
                 Text = r.Text == "" ? "(пусто)" : r.Text, IsReadOnly = true, FontFamily = Ui.Mono, FontSize = 12.5, TextWrapping = TextWrapping.NoWrap,
                 AcceptsReturn = true, IsInactiveSelectionHighlightEnabled = true, VerticalContentAlignment = VerticalAlignment.Top,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             };
-            var t = text;
+            var t = _text;
             t.Loaded += (_, _) => t.ScrollToEnd();   // свежие строки — внизу
             return t;
         }, fill: true));
         var head = Ui.Row(12, Ui.Button("← Все логи", Targets), Ui.Text("📜 " + name, 15, bold: true), Ui.Text("🔎"), find, note);
+        _timer.Stop();
+        _live.Text = "";
+        var live = Ui.Check("Обновлять каждые 5 с", false, on =>
+        {
+            _live.Text = "";
+            _timer.IsEnabled = on;
+            if (on) Follow();
+        });
+        (_live.Parent as Panel)?.Children.Remove(_live);
+        var follow = Ui.Row(12, live, _live);
+        _live.VerticalAlignment = VerticalAlignment.Center;
+        follow.Margin = new Thickness(0, 0, 0, 8);
         foreach (var i in new[] { 1, 2 }) ((FrameworkElement)head.Children[i]).VerticalAlignment = VerticalAlignment.Center;
         head.Margin = new Thickness(0, 0, 0, 10);
         var d = new DockPanel();
         DockPanel.SetDock(head, Dock.Top);
+        DockPanel.SetDock(follow, Dock.Top);
         d.Children.Add(head);
+        d.Children.Add(follow);
         d.Children.Add(view);
         d.CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => { find.Focus(); find.SelectAll(); }));
         Content = d;

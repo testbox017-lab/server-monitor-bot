@@ -80,6 +80,15 @@ public class ActionTests
     }
 
     [Fact]
+    public async Task SpeedTest()
+    {
+        using var bot = new FakeBot { Answer = p => p.StartsWith("GET") ? (200, """{"targets":[{"index":0,"name":"Cloudflare"}]}""") : (200, """{"ok":true,"html":"1 Гбит/с"}""") };
+        var t = (await bot.Api().SpeedTargets("s2")).Targets!.Single();
+        Assert.Equal("1 Гбит/с", (await bot.Api().Speed("s2", t.Index)).Html);
+        Assert.Equal(["GET /servers/s2/speed", "POST /servers/s2/speed?target=0"], bot.Requests);
+    }
+
+    [Fact]
     public async Task ActionsNeverRunFromSavedData()
     {
         using var dir = new TempDir();

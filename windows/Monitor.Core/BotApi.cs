@@ -122,8 +122,14 @@ public class BotApi(Connection conn, Offline? offline = null, bool savedOnly = f
     public Task<Procs> Procs(string id, string by, CancellationToken ct = default) =>
         Get<Procs>($"/servers/{E(id)}/procs?by={by}", wait: WaitAgent, ct: ct);
     public Task<Logs> LogTargets(string id, CancellationToken ct = default) => Get<Logs>($"/servers/{E(id)}/logs", ct: ct);
-    public Task<Logs> Logs(string id, string name, int tail, CancellationToken ct = default) =>
-        Get<Logs>($"/servers/{E(id)}/logs?name={E(name)}&tail={tail}", wait: WaitAgent, ct: ct);
+    public Task<Logs> Logs(string id, string name, int tail, bool keep = true, CancellationToken ct = default) =>
+        Get<Logs>($"/servers/{E(id)}/logs?name={E(name)}&tail={tail}", wait: WaitAgent, keep: keep, ct: ct);
+    public Task<SpeedTargets> SpeedTargets(string id, CancellationToken ct = default) =>
+        Get<SpeedTargets>($"/servers/{E(id)}/speed", ct: ct);
+
+    /// <summary>Тест скорости на сервере: около 30 с, до 140 МБ трафика.</summary>
+    public Task<SpeedResult> Speed(string id, int target, CancellationToken ct = default) =>
+        Get<SpeedResult>($"/servers/{E(id)}/speed?target={target}", post: true, wait: WaitLong, ct: ct);
     public Task<UpdatesResp> Updates(string id, CancellationToken ct = default) =>
         Get<UpdatesResp>($"/servers/{E(id)}/updates", wait: WaitAgent, ct: ct);
     public Task<Banned> Banned(string id, CancellationToken ct = default) =>

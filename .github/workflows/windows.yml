@@ -130,6 +130,13 @@ jobs:
           Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest1.txt" -Wait
           Get-Content "$env:RUNNER_TEMP\selftest1.txt" -Encoding utf8
           if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest1.txt" -Pattern 'ИТОГ: OK' -Encoding utf8)) { exit 1 }
+          # обычное уведомление гаснет через 5–7 с, важная тревога должна ещё висеть
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
+          [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+          $bmp.Save("$env:RUNNER_TEMP\shots\toast-sticky.png")
       - name: Обновление и самопроверка
         if: ${{ !cancelled() }}
         timeout-minutes: 4

@@ -41,7 +41,7 @@ public static class Program
         var shell = new Shell(app, AppInfo.DataDir);
         app.Startup += (_, _) =>
         {
-            shell.Start(showWindow: !args.Contains("--tray"));
+            shell.Start(showWindow: !args.Contains("--tray") && !args.Any(ToastXml.IsAct));
             shell.Open(args);
             _ = Listen(shell);
         };
@@ -61,7 +61,7 @@ public static class Program
             using var pipe = new NamedPipeClientStream(".", InstanceName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             pipe.Connect(5000);
             AllowSetForegroundWindow(-1);   // иначе Windows не даст первому процессу вывести окно вперёд
-            pipe.Write(Encoding.UTF8.GetBytes(args.FirstOrDefault(a => ToastXml.ParseOpen(a) != null) ?? "show"));
+            pipe.Write(Encoding.UTF8.GetBytes(args.FirstOrDefault(a => ToastXml.ParseOpen(a) != null || ToastXml.IsAct(a)) ?? "show"));
         }
         catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException)
         {
@@ -83,8 +83,9 @@ public static class Program
                 using var limit = new CancellationTokenSource(3000);
                 var buf = new byte[1000];
                 var n = await pipe.ReadAsync(buf, limit.Token);
-                shell.ShowWindow();
-                shell.Open([Encoding.UTF8.GetString(buf, 0, n)]);
+                var arg = Encoding.UTF8.GetString(buf, 0, n);
+                if (!ToastXml.IsAct(arg)) shell.ShowWindow();   // «Принял» в уведомлении окно не открывает
+                shell.Open([arg]);
             }
             catch (Exception e)
             {

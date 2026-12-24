@@ -39,6 +39,7 @@ public class Shell
     {
         try { WinSetup.Register(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Log.Write("Реестр: " + e.Message); }
+        ActionDialog.Guard = w => Hello.Check(w, Settings);
         _tray = new Tray(this);
         Connect();
         if (Api == null && Settings.Url != null)
@@ -138,7 +139,7 @@ public class Shell
     private void Arrived(List<Note> notes)
     {
         if (notes.Count == 0) return;
-        try { Toaster.Show(ToastPlan.For(notes, Settings.CatsOff, Settings.Paused)); }
+        try { Toaster.Show(ToastPlan.For(notes, Settings.CatsOff, Settings.Paused), Settings.Look); }
         catch (Exception e)
         {
             Log.Write("Уведомление Windows не показано: " + e.Message);
@@ -160,9 +161,23 @@ public class Shell
             var n = (await api.Alerts()).Alerts?.Count ?? 0;
             if (Api != api) return;
             _alerts = n;
+            var can = await CanAct(api);
+            if (Api != api) return;
+            if (can is { } c && c != Settings.CanAct)
+            {
+                Settings.CanAct = c;
+                Settings.Save();
+            }
             _tray?.Update(_alerts, Feed?.State);
         }
         catch (ApiError) { _alertsAt = default; }
+    }
+
+    /// <summary>Можно ли с этого ПК принимать алерты; null — бот не ответил.</summary>
+    private static async Task<bool?> CanAct(BotApi api)
+    {
+        try { return (await api.Actions("local")).Why == null; }
+        catch (ApiError e) { return e.Code == 404 ? false : null; }
     }
 
     public string StateText => Feed == null ? "Не подключено" : Feed.State switch
@@ -214,11 +229,42 @@ public class Shell
     /// <summary>Нажатие на уведомление: ссылка monitorpc://… из командной строки. Чужие ссылки не понимаем.</summary>
     public void Open(string[] args)
     {
+        if (args.Select(a => ToastXml.ParseAct(a, Settings.ActSecret)).FirstOrDefault(x => x != null) is { } act)
+        {
+            Act(act.Op, act.Id);
+            return;
+        }
         if (args.Select(ToastXml.ParseOpen).FirstOrDefault(x => x != null) is not { } link) return;
         ShowWindow();
         if (Api == null) return;
         if (link.Id is { } id && Notes.Find(id) is { } note) OpenNote(note);
         else Window!.Go("notes");
+    }
+
+    /// <summary>«Принял» или «На час» в уведомлении. Итог — на его месте и без звука.</summary>
+    private async void Act(string op, long id)
+    {
+        if (Api is not { } api || Notes.Find(id) is not { } n) { ShowWindow(); return; }   // историю очистили или ПК отключили
+        Note result;
+        try
+        {
+            // повтор безопасен: принять или отложить дважды — то же самое
+            var note = await BotApi.RetryNet(() => api.AlertOp(op, n.Key, op == "snooze" ? "3600" : null));
+            result = n with { Text = "✔ " + note, Open = "", Links = null };   // Open пуст — без кнопок
+        }
+        catch (ApiError e)
+        {
+            // связи не было — кнопки остаются, иначе повторять незачем
+            result = n with { Text = "⚠️ Не получилось: " + e.Message, Open = e.Code <= 0 ? n.Open : "" };
+        }
+        if (Api != api) return;
+        try { Toaster.Show(ToastXml.Build(result with { Silent = true }, Settings.Look(n)), n.Tag); }
+        catch (Exception e)
+        {
+            Log.Write("Итог кнопки не показан: " + e.Message);
+            Balloon(n.Head, result.Text);
+        }
+        if (Window is { IsVisible: true }) Window.Auto();
     }
 
     /// <summary>Перейти туда, куда ведёт сообщение бота.</summary>

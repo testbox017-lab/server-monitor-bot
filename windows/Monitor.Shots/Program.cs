@@ -52,7 +52,7 @@ internal static class Shots
                 Shot(w, dir, id + suffix);
             }
             if (dark) break;
-            foreach (var view in new[] { "procs", "logs", "updates", "banned", "actions" })
+            foreach (var view in new[] { "procs", "logs", "updates", "banned", "speed", "actions" })
             {
                 w.Go("servers", "local", view);
                 Shot(w, dir, "server-" + view);
@@ -61,7 +61,9 @@ internal static class Shots
             Wait(w);
             Find<LogsView>(w)!.Open("shop-bot-1");
             Shot(w, dir, "server-log");
+            Follows(bot, w, dir);
             Dialogs(shell.Api!, w, dir);
+            Buttons(shell, bot, w);
             shell.OpenNote(shell.Notes.Find(3)!);
             Shot(w, dir, "note");
             w.CloseBanner();
@@ -108,6 +110,32 @@ internal static class Shots
         Click(d, "Отмена");
         Wait(w);
         if (d.Started || !_cancelled) Failed.Add("Отмена перезагрузки не дошла до бота");
+    }
+
+    /// <summary>Автообновление лога само спрашивает бота и держится низа.</summary>
+    private static void Follows(FakeBot bot, MainWindow w, string dir)
+    {
+        int Asked() { lock (bot.Requests) return bot.Requests.Count(r => r.Contains("name=shop-bot-1")); }
+        var box = Find<CheckBox>(Find<LogsView>(w)!)!;
+        var was = Asked();
+        box.IsChecked = true;
+        box.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        for (var i = 0; i < 7; i++) Wait(w);
+        if (Asked() < was + 2) Failed.Add("Лог не обновляется сам: запросов " + (Asked() - was));
+        Shot(w, dir, "server-log-live");
+    }
+
+    /// <summary>Кнопка в уведомлении: подписанная доходит до бота, поддельная — нет.</summary>
+    private static void Buttons(Shell shell, FakeBot bot, MainWindow w)
+    {
+        int Asked() { lock (bot.Requests) return bot.Requests.Count(r => r.StartsWith("POST /alerts/ack?key=disk")); }
+        if (!shell.Settings.CanAct) Failed.Add("Кнопок в уведомлениях не будет: права не прочитаны");
+        shell.Open([ToastXml.ActUri("ack", 1, "чужой ключ")]);
+        Wait(w);
+        if (Asked() != 0) Failed.Add("Сработала поддельная ссылка");
+        shell.Open([ToastXml.ActUri("ack", 1, shell.Settings.ActSecret)]);
+        Wait(w);
+        if (Asked() != 1) Failed.Add("«Принял» из уведомления не дошло до бота");
     }
 
     /// <summary>Новое уведомление не сбрасывает прокрутку истории.</summary>
@@ -225,6 +253,8 @@ internal static class Shots
             "/actions/confirm" => new Confirmed("t1", "перезапуск контейнера shop-bot-1"),
             "/actions/job" => ++_polls < 2 ? new Job("running") : new Job("done", true, "✅ перезапуск контейнера shop-bot-1\n<pre>shop-bot-1</pre>"),
             "/actions/cancel" => Cancelled(),
+            "/servers/local/speed" => new SpeedTargets([new(0, "Cloudflare"), new(1, "Hetzner FSN"), new(2, "OVH")]),
+            "/alerts/ack" => new OpNote("Принято: напоминаний не будет, пока проблема не исчезнет"),
             "/servers/local/updates" => new UpdatesResp("<b>📦 Обновления пакетов</b>\nМожно поставить: 3, из них безопасности: 1\n\n🛡 openssl 3.0.1 → 3.0.2\n• curl 8.1 → 8.2", Labels),
             "/servers/local/banned" => new Banned(["203.0.113.7", "198.51.100.23"], "ufw"),
             "/updates" => new Fleet([

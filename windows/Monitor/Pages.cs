@@ -175,7 +175,7 @@ public class ServersPage : UserControl, IPage
         Focusable = false;
         _list = new Loader<ServersResp>(api, (a, ct) => a.Servers(ct), List);
         var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_detail, 1);
         _detail.Margin = new Thickness(6, 0, 0, 0);
@@ -262,7 +262,7 @@ public class ServersPage : UserControl, IPage
             var ban = Ui.Button("🚫 Заблокировать", () => { if (ip.Text.Trim() != "") Run("ban", ip.Text.Trim()); });
             return Ui.Column(8, Ui.Title((b.Source == "fail2ban" ? "🚫 Заблокировано fail2ban сейчас: " : "🚫 Заблокировано ботом (ufw): ") + ips.Count),
                 b.Error == null ? null : Ui.Error(b.Error),
-                act ? Ui.Row(8, ip, ban) : Pages.Hint(x.Why!),
+                act ? Ui.Column(4, Ui.Small("Заблокировать адрес"), Ui.Row(8, ip, ban)) : Pages.Hint(x.Why!),
                 ips.Count == 0 ? b.Error == null ? Ui.Text("Список пуст.") : null
                     : !act ? Ui.Card(Ui.BotText("<code>" + string.Join("\n", ips.Select(System.Net.WebUtility.HtmlEncode)) + "</code>"))
                     : Ui.Card(Ui.Column(6, [.. ips.Select(i => Line(i, Ui.Button("Снять", () => Run("unban", i))))])),

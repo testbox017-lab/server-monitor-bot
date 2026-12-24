@@ -64,6 +64,7 @@ internal static class Shots
             Shot(w, dir, "note");
             w.CloseBanner();
         }
+        app.ThemeMode = ThemeMode.Light;
         _allowed = false;
         foreach (var id in new[] { "alerts", "allupd" })
         {

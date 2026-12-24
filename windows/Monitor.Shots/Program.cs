@@ -18,11 +18,14 @@ internal static class Shots
     [STAThread]
     private static int Main(string[] args)
     {
+        Velopack.VelopackApp.Build().Run();   // как в самом приложении: без него нет UpdateManager
         var dir = Directory.CreateDirectory(args[0]).FullName;
         var data = Directory.CreateTempSubdirectory("monitor-shots").FullName;
         using var bot = new FakeBot { Answer = Answer, Png = Chart() };
         var app = new App();
         app.InitializeComponent();
+        // цикла app.Run здесь нет, а экраны после await должны возвращаться в поток окна
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
         app.DispatcherUnhandledException += (_, e) => { Failed.Add(e.Exception.ToString()); e.Handled = true; };
 
         var shell = new Shell(app, data);

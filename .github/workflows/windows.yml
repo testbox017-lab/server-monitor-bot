@@ -57,11 +57,14 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/shots"
           for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done
+      # Дальше — и при ошибке в снимках: за один прогон видно всё сразу. Выпуска без зелёного build не будет.
       - name: Номер версии
         id: ver
+        if: ${{ !cancelled() }}
         shell: bash
         run: bash .github/scripts/win-version.sh | tee -a "$GITHUB_OUTPUT"
       - name: Установщик
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           VERSION: ${{ steps.ver.outputs.version }}
@@ -80,6 +83,7 @@ jobs:
           pack "$VERSION" out
           ls -l old out; du -sh "publish-$VERSION"
       - name: Установка прежней версии и самопроверка
+        if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: |
           $setup = (Get-ChildItem old\*Setup.exe).FullName
@@ -92,6 +96,7 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\selftest1.txt" -Encoding utf8
           if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest1.txt" -Pattern 'ИТОГ: OK' -Encoding utf8)) { exit 1 }
       - name: Обновление поверх открытого приложения и самопроверка
+        if: ${{ !cancelled() }}
         timeout-minutes: 4
         env:
           VERSION: ${{ steps.ver.outputs.version }}

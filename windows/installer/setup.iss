@@ -26,6 +26,8 @@ WizardStyle=modern
 SetupIconFile=..\Monitor\icon.ico
 ; Внутри уже сжатый файл: второе сжатие только тратит время
 Compression=none
+; На диске — распакованное приложение и пакет, от которого считаются обновления (в [Files] мастер видит только установщик)
+ExtraDiskSpaceRequired=190000000
 
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"

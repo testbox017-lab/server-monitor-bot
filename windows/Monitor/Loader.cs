@@ -27,6 +27,9 @@ public class Loader<T> : UserControl, IPage where T : class
     /// <summary>Идёт ли загрузка — для снимков экранов и тестов.</summary>
     public bool Busy { get; private set; }
 
+    /// <summary>Данные пришли те же, экран не перерисован: обновить то, что зависит от времени.</summary>
+    public Action? Same { get; set; }
+
     /// <param name="fill">Содержимое само прокручивается и занимает весь экран (логи).</param>
     public Loader(BotApi api, Func<BotApi, CancellationToken, Task<T>> load, Func<T, UIElement> render, bool fill = false)
     {
@@ -75,7 +78,7 @@ public class Loader<T> : UserControl, IPage where T : class
     {
         _at = at;
         var bytes = Json.Write(data);
-        if (_shown != null && bytes.AsSpan().SequenceEqual(_shown)) return;
+        if (_shown != null && bytes.AsSpan().SequenceEqual(_shown)) { Same?.Invoke(); return; }
         _shown = bytes;
         _body.Content = _render(data);
     }

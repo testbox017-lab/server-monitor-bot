@@ -20,7 +20,11 @@ public static class Toaster
 
     public static void Show(ToastPlan plan)
     {
-        foreach (var tag in plan.Remove) Remove(tag);
+        foreach (var tag in plan.Remove)
+        {
+            try { Remove(tag); }
+            catch (Exception e) { Log.Write("Уведомление не убрано: " + e.Message); }   // новым это не мешает
+        }
         foreach (var n in plan.Show) Show(ToastXml.Build(n), n.Tag);
         if (plan.Summary != null) Show(ToastXml.Summary(plan.Summary, plan.Silent), SummaryTag);
     }

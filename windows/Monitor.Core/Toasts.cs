@@ -22,6 +22,8 @@ public record ToastPlan(List<Note> Show, string? Summary, bool Silent, List<stri
         var n = show.Count;
         var text = $"{n} {Fmt.Plural(n, "новое сообщение", "новых сообщения", "новых сообщений")}"
                    + (alarms > 0 ? $", тревог: {alarms}" : "");
+        // «✅» внутри общего уведомления сам не покажется, а его прежняя тревога в центре уведомлений уже неправда
+        remove.AddRange(show.Where(x => x.Cat == "ok" && x.Key != "").Select(x => x.Tag));
         return new([], text, show.All(x => x.Silent), remove);
     }
 }

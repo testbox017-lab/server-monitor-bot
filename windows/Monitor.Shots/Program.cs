@@ -35,6 +35,8 @@ internal static class Shots
         shell.Start(showWindow: true);
         var w = shell.Window!;
         Shot(w, dir, "00-setup");
+        w.Go("settings");   // без подключения: обновление и автозапуск должны быть доступны
+        Shot(w, dir, "00-settings");
         shell.Use(new Connection(bot.Url, "mb_token_token"));
         shell.Notes.Add([
             new(1, Now - 7200, "alert", "🔴 Диск / занят на 91%", "Осталось 7 ГБ из 75.", "server-1", "local", "alerts", "disk:/"),
@@ -73,6 +75,7 @@ internal static class Shots
         }
         w.Go("servers", "local", "actions");
         Shot(w, dir, "server-actions-readonly");
+        KeepsPlace(shell, w);
         if (shell.Feed!.State != FeedState.Ok) Failed.Add("Опрос бота: " + shell.Feed.State + " " + shell.Feed.Error);
         shell.Quit();
         foreach (var f in Failed) Console.WriteLine("FAIL " + f);
@@ -105,6 +108,24 @@ internal static class Shots
         Click(d, "Отмена");
         Wait(w);
         if (d.Started || !_cancelled) Failed.Add("Отмена перезагрузки не дошла до бота");
+    }
+
+    /// <summary>Новое уведомление не сбрасывает прокрутку истории.</summary>
+    private static void KeepsPlace(Shell shell, MainWindow w)
+    {
+        shell.Notes.Add(Enumerable.Range(100, 60).Select(i => new Note(i, Now - i, "alert", "Сообщение " + i)));
+        w.Go("notes");
+        Wait(w);
+        var scroll = Find<ScrollViewer>((DependencyObject)w.Page!)!;
+        scroll.ScrollToVerticalOffset(700);
+        Wait(w);
+        var was = scroll.Content;
+        w.Auto();
+        if (scroll.Content != was) Failed.Add("История перерисована, хотя нового нет");
+        shell.Notes.Add([new(200, Now, "alert", "Самое новое")]);
+        w.Auto();
+        Wait(w);
+        if (scroll.Content == was || Math.Abs(scroll.VerticalOffset - 700) > 1) Failed.Add($"Прокрутка истории сбилась: {scroll.VerticalOffset}");
     }
 
     private static Button? Button(DependencyObject root, string name) =>

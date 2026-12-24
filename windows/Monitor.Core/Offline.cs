@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Monitor.Core;
 
@@ -44,7 +45,7 @@ public class Offline(string dir, string account)
             var f = new FileInfo(FileOf(path));
             if (!f.Exists || DateTime.UtcNow - f.LastWriteTimeUtc > MaxAge) throw new NotSaved();
             try { return new SavedReply(File.ReadAllBytes(f.FullName), f.LastWriteTimeUtc); }
-            catch (IOException) { throw new NotSaved(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new NotSaved(); }
         }
     }
 
@@ -66,7 +67,33 @@ public static class Files
     public static void WriteAtomic(string path, byte[] body)
     {
         var tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, body);
+        using (var f = File.Create(tmp))
+        {
+            f.Write(body);
+            f.Flush(flushToDisk: true);   // иначе после отключения питания файл может остаться с нулями внутри
+        }
         File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>Прочитать свой файл или null. Занят (антивирус, копирование) — подождать: следующая запись стёрла бы его
+    /// пустым. Испорчен — отложить копию .bad.</summary>
+    public static T? ReadJson<T>(string path) where T : class
+    {
+        for (var i = 1; ; i++)
+        {
+            try { return Json.Read<T>(File.ReadAllBytes(path)); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (i == 10) return null;
+                Thread.Sleep(100);
+            }
+            catch (JsonException)
+            {
+                try { File.Copy(path, path + ".bad", overwrite: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                return null;
+            }
+        }
     }
 }

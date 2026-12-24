@@ -11,6 +11,8 @@ public class SettingsPage : UserControl, IPage
     private readonly ContentControl _bot = new() { Focusable = false };
     private readonly ContentControl _notify = new() { Focusable = false };
     private readonly ContentControl _update = new() { Focusable = false };
+    private TextBlock _progress = Ui.Small("");
+    private Button? _install;
 
     public SettingsPage(Shell shell)
     {
@@ -24,6 +26,18 @@ public class SettingsPage : UserControl, IPage
         Notify();
         Update(shell.Updates.Found != null ? null : "");
         Bot();
+        void Progress() => Dispatcher.BeginInvoke(ShowProgress);
+        Loaded += (_, _) => { shell.Updates.Changed -= Progress; shell.Updates.Changed += Progress; ShowProgress(); };
+        Unloaded += (_, _) => shell.Updates.Changed -= Progress;
+    }
+
+    /// <summary>Скачивание идёт и после ухода с экрана: вернулись — оно на виду, и второй раз его не начать.</summary>
+    private void ShowProgress()
+    {
+        if (_install == null) return;
+        var p = _shell.Updates.Progress;
+        _install.IsEnabled = p == null;
+        _progress.Text = p == null ? "Приложение закроется, обновится и откроется снова." : $"Скачиваю: {p}%";
     }
 
     public void Reload()
@@ -34,7 +48,11 @@ public class SettingsPage : UserControl, IPage
 
     private async void Bot()
     {
-        if (_shell.Api is not { } api) return;
+        if (_shell.Api is not { } api)
+        {
+            _bot.Content = Ui.Column(6, Ui.Title("🔌 Подключение"), Ui.Text("ПК не подключён к боту: откройте раздел «Серверы»."));
+            return;
+        }
         void Show(params UIElement?[] rest) => _bot.Content = Ui.Column(6, [Ui.Title("🔌 Подключение"), Ui.Text("Адрес: " + api.Url), .. rest]);
         Show(Ui.Small("Проверяю связь…"));
         try
@@ -86,26 +104,26 @@ public class SettingsPage : UserControl, IPage
     private void Update(string? note)
     {
         var u = _shell.Updates;
+        _install = null;
         var items = new List<UIElement?> { Ui.Title("⬆️ Обновление приложения"), Ui.Text("Установлена версия " + AppInfo.Version) };
         if (!u.Installed) items.Add(Ui.Small("Приложение запущено без установки, само оно не обновляется."));
         else if (note == null && u.Found is { } f)
         {
             items.Add(Ui.Text($"Доступна {f.TargetFullRelease.Version} · {Fmt.Bytes(u.DownloadSize)}", bold: true));
             if (!string.IsNullOrWhiteSpace(f.TargetFullRelease.NotesMarkdown)) items.Add(Ui.Text(f.TargetFullRelease.NotesMarkdown.Trim(), 13));
-            var progress = Ui.Small("Приложение закроется, обновится и откроется снова.");
-            Button? go = null;
-            go = Ui.Button("Скачать и установить", async () =>
+            _progress = Ui.Small("");
+            _install = Ui.Button("Скачать и установить", async () =>
             {
-                go!.IsEnabled = false;
-                try { await u.Install(p => Dispatcher.BeginInvoke(() => progress.Text = $"Скачиваю: {p}%"), _shell.Quit); }
+                try { await u.Install(_shell.Quit); }
                 catch (Exception e)
                 {
                     Log.Write("Обновление: " + e);
                     Update("Не удалось обновить: " + e.Message);
                 }
             }, accent: true);
-            items.Add(go);
-            items.Add(progress);
+            items.Add(_install);
+            items.Add(_progress);
+            ShowProgress();
         }
         else
         {
@@ -129,7 +147,7 @@ public class SettingsPage : UserControl, IPage
             {
                 if (Sure("Закрыть «Монитор»? Уведомления на этот ПК не будут приходить, пока вы его не откроете.")) _shell.Quit();
             }),
-            Ui.Button("Отключить этот ПК от бота", async () =>
+            _shell.Api == null ? null : Ui.Button("Отключить этот ПК от бота", async () =>
             {
                 if (!Sure("Бот отзовёт доступ этого ПК; адрес, токен и история уведомлений будут удалены. Вернуться — снова через /app full. Отключить?")) return;
                 if (!await _shell.Logout())

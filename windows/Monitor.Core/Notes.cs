@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Monitor.Core;
 
 /// <summary>Вид уведомления (push.CATS в боте): свой переключатель, звук и фильтр в истории.</summary>
@@ -45,10 +43,7 @@ public class NoteStore(string path)
 
     private List<Note> Load()
     {
-        if (_list != null) return _list;
-        try { _list = Json.Read<List<Note>>(File.ReadAllBytes(path)) ?? []; }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { _list = []; }
-        return _list;
+        return _list ??= Files.ReadJson<List<Note>>(path) ?? [];
     }
 
     public List<Note> All { get { lock (_gate) return [.. Load()]; } }

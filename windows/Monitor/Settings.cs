@@ -1,7 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Monitor.Core;
 
 namespace Monitor.Win;
@@ -25,9 +24,7 @@ public class Settings
     public static Settings Load(string dir)
     {
         var path = Path.Combine(dir, "settings.json");
-        Settings s;
-        try { s = Json.Read<Settings>(File.ReadAllBytes(path)) ?? new(); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
+        var s = Files.ReadJson<Settings>(path) ?? new();
         s._path = path;
         return s;
     }

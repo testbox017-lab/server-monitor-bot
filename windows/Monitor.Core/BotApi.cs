@@ -4,9 +4,12 @@ using System.Text.Json;
 namespace Monitor.Core;
 
 /// <summary>Ошибка, понятная человеку. Code — ответ сервера, 0 — ответа не было (нет связи), −1 — непонятный ответ.</summary>
-public class ApiError(string message, int code = 0) : Exception(message)
+public class ApiError(string message, int code = 0, bool denied = false) : Exception(message)
 {
     public int Code { get; } = code;
+
+    /// <summary>Токен отверг сам бот. Код 401 бывает и у страницы прокси или входа в Wi-Fi: тогда токен ещё годен.</summary>
+    public bool Denied { get; } = denied;
 }
 
 public class BotApi(Connection conn, Offline? offline = null, bool savedOnly = false, Action? onDenied = null)
@@ -59,20 +62,24 @@ public class BotApi(Connection conn, Offline? offline = null, bool savedOnly = f
             var code = (int)resp.StatusCode;
             // «Отозван» — только ответ самого бота (JSON с error), а не страница прокси
             var msg = ErrorText(body);
-            if (code == 401 && msg != null) onDenied?.Invoke();
-            throw new ApiError(Explain(code, msg ?? ""), code);
+            var denied = code == 401 && msg != null;
+            if (denied) onDenied?.Invoke();
+            throw new ApiError(code == 401 && !denied ? "Ответил не бот, а прокси или страница входа в сеть. Проверьте интернет на ПК."
+                : Explain(code, msg ?? ""), code, denied);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ApiError($"Сервер не ответил за {wait} с.");
+            // Соединиться не вышло за ConnectTimeout (так бывает с выключенным Tailscale): до ожидания ответа не дошло
+            throw new ApiError(limit.IsCancellationRequested ? $"Сервер не ответил за {wait} с." : $"Нет связи с сервером. {Hint}");
         }
         catch (Exception e) when (e is HttpRequestException or IOException)
         {
-            var hint = conn.Url.StartsWith("https://") ? "Есть ли интернет на ПК и включён ли Funnel на сервере?"
-                                                       : "Включён ли Tailscale на этом ПК?";
-            throw new ApiError($"Нет связи с сервером ({e.InnerException?.Message ?? e.Message}). {hint}");
+            throw new ApiError($"Нет связи с сервером ({e.InnerException?.Message ?? e.Message}). {Hint}");
         }
     }
+
+    private string Hint => conn.Url.StartsWith("https://") ? "Есть ли интернет на ПК и включён ли Funnel на сервере?"
+                                                           : "Включён ли Tailscale на этом ПК?";
 
     private static string? ErrorText(byte[] body)
     {

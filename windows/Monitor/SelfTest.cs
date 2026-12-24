@@ -20,7 +20,7 @@ public static class SelfTest
             var u = new Updates(source);
             if (!Task.Run(u.Check).GetAwaiter().GetResult()) throw new InvalidOperationException("Новой версии нет");
             File.WriteAllText(report, $"OK {AppInfo.Version} → {u.Found!.TargetFullRelease.Version}, скачать {u.DownloadSize} из {u.Found.TargetFullRelease.Size}\n");
-            Task.Run(() => u.Install(_ => { }, () => { })).GetAwaiter().GetResult();   // закрывает этот процесс сам
+            Task.Run(() => u.Install(() => { })).GetAwaiter().GetResult();   // закрывает этот процесс сам
             return 0;
         }
         catch (Exception e)

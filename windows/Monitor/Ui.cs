@@ -124,6 +124,38 @@ public static class Ui
         parent.RaiseEvent(new MouseWheelEventArgs(a.MouseDevice, a.Timestamp, a.Delta) { RoutedEvent = UIElement.MouseWheelEvent });
     };
 
+    // ---------- списки, где новое внизу ----------
+
+    /// <summary>Прокрутка, которая открывается внизу и держится низа, пока её не увели вверх.</summary>
+    public static ScrollViewer EndScroll()
+    {
+        var s = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        s.ScrollChanged += (_, e) =>
+        {
+            if (e.OriginalSource != s || (e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0)) return;
+            var was = e.ExtentHeight - e.ExtentHeightChange - (e.ViewportHeight - e.ViewportHeightChange);
+            if (e.VerticalOffset - e.VerticalChange >= was - 1) s.ScrollToEnd();
+        };
+        return s;
+    }
+
+    /// <summary>Перерисовать список в EndScroll. Был внизу — покажет новое, читали старое — оно останется на месте,
+    /// даже если сверху пропали самые старые записи. Запись узнаётся по Tag.</summary>
+    public static void Redraw(ScrollViewer s, Action draw)
+    {
+        double Top(FrameworkElement f) => f.TranslatePoint(new Point(), s).Y;
+        var atEnd = s.VerticalOffset >= s.ScrollableHeight - 1;
+        var first = atEnd ? null : Tagged(s).FirstOrDefault(f => Top(f) + f.ActualHeight > 0);
+        var top = first == null ? 0 : Top(first);
+        draw();
+        if (first == null) return;
+        s.UpdateLayout();
+        if (Tagged(s).FirstOrDefault(f => f.Tag.Equals(first.Tag)) is { } same) s.ScrollToVerticalOffset(s.VerticalOffset + Top(same) - top);
+    }
+
+    private static IEnumerable<FrameworkElement> Tagged(DependencyObject root) =>
+        LogicalTreeHelper.GetChildren(root).OfType<FrameworkElement>().SelectMany(f => f.Tag != null ? [f] : Tagged(f));
+
     // ---------- раскладка ----------
 
     public static StackPanel Column(double gap, params UIElement?[] items) => Stack(Orientation.Vertical, gap, items);

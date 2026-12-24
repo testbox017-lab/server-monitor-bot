@@ -18,6 +18,7 @@ public class Loader<T> : UserControl, IPage where T : class
     private readonly BotApi _api;
     private readonly Func<BotApi, CancellationToken, Task<T>> _load;
     private readonly Func<T, UIElement> _render;
+    private readonly ScrollViewer? _end;
     private readonly ContentControl _status = new();
     private readonly ContentControl _body = new() { Focusable = false };
     private CancellationTokenSource? _cts;
@@ -31,7 +32,8 @@ public class Loader<T> : UserControl, IPage where T : class
     public Action? Same { get; set; }
 
     /// <param name="fill">Содержимое само прокручивается и занимает весь экран (логи).</param>
-    public Loader(BotApi api, Func<BotApi, CancellationToken, Task<T>> load, Func<T, UIElement> render, bool fill = false)
+    /// <param name="end">Новое внизу: список открывается с конца, строка «обновлено» и ошибка остаются над ним.</param>
+    public Loader(BotApi api, Func<BotApi, CancellationToken, Task<T>> load, Func<T, UIElement> render, bool fill = false, bool end = false)
     {
         (_api, _load, _render) = (api, load, render);
         Focusable = false;
@@ -40,9 +42,16 @@ public class Loader<T> : UserControl, IPage where T : class
         var dock = new DockPanel { Margin = new Thickness(0, 0, 18, 20) };
         DockPanel.SetDock(_status, Dock.Top);
         dock.Children.Add(_status);
-        dock.Children.Add(_body);
+        if (end)
+        {
+            _end = Ui.EndScroll();
+            _end.Content = _body;
+            _body.Margin = new Thickness(0, 0, 18, 0);
+            dock.Margin = new Thickness(0, 0, 0, 20);
+        }
+        dock.Children.Add(end ? _end! : _body);
         if (!fill) _body.VerticalAlignment = VerticalAlignment.Top;   // карточка — по тексту, а не до низа окна
-        Content = fill ? dock : new ScrollViewer { Content = dock, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        Content = fill || end ? dock : new ScrollViewer { Content = dock, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         Loaded += (_, _) => { if (_cts == null) Reload(); };
         Unloaded += (_, _) => { _cts?.Cancel(); _cts = null; };
     }
@@ -80,7 +89,8 @@ public class Loader<T> : UserControl, IPage where T : class
         var bytes = Json.Write(data);
         if (_shown != null && bytes.AsSpan().SequenceEqual(_shown)) { Same?.Invoke(); return; }
         _shown = bytes;
-        _body.Content = _render(data);
+        void Draw() => _body.Content = _render(data);
+        if (_end == null) Draw(); else Ui.Redraw(_end, Draw);
     }
 
     private void Status(string? error, bool loading = false)

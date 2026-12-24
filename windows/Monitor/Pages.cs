@@ -112,9 +112,14 @@ public static class Pages
     {
         var list = r.Incidents ?? [];
         if (list.Count == 0) return Ui.Text("Журнал пуст");
-        return Ui.Column(8, [.. list.Select(i => Ui.Card(Ui.Column(4, Ui.BotText(i.Text),
-            Ui.Small($"{Fmt.Time(i.Start)} · " + (i.End == null ? "🔴 идёт" : i.End == i.Start ? "" : "✅ до " + Fmt.Time(i.End))))))]);
-    });
+        return Ui.Column(8, [.. list.OrderBy(i => i.Start).Select(i =>
+        {
+            var card = Ui.Card(Ui.Column(4, Ui.BotText(i.Text),
+                Ui.Small($"{Fmt.Time(i.Start)} · " + (i.End == null ? "🔴 идёт" : i.End == i.Start ? "" : "✅ до " + Fmt.Time(i.End)))));
+            card.Tag = (i.Key, i.Start);
+            return card;
+        })]);
+    }, end: true);
 
     public static UIElement Report(BotApi api) => Choice([("d", "Сутки"), ("w", "Неделя"), ("m", "Месяц"), ("pm", "Прошлый месяц")], "d",
         p => new Loader<ReportResp>(api, (a, ct) => a.Report(p, ct),
@@ -562,12 +567,13 @@ public class LogsView : UserControl, IPage
     }
 }
 
-/// <summary>«Уведомления»: всё, что пришло на этот ПК, с фильтром по видам.</summary>
+/// <summary>«Уведомления»: всё, что пришло на этот ПК, с фильтром по видам. Новые — внизу, как в чате.</summary>
 public class NotesPage : UserControl, IPage
 {
     private readonly NoteStore _store;
     private readonly Action<Note> _open;
-    private readonly ScrollViewer _scroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+    private readonly ScrollViewer _scroll = Ui.EndScroll();
+    private readonly ContentControl _chips = new() { Focusable = false };   // над списком: он открывается с конца
     private string _cat = "";
     private (long, double, int, DateTime)? _shown;
 
@@ -575,7 +581,11 @@ public class NotesPage : UserControl, IPage
     {
         (_store, _open) = (store, open);
         Focusable = false;
-        Content = _scroll;
+        var d = new DockPanel();
+        DockPanel.SetDock(_chips, Dock.Top);
+        d.Children.Add(_chips);
+        d.Children.Add(_scroll);
+        Content = d;
         Reload();
     }
 
@@ -593,15 +603,9 @@ public class NotesPage : UserControl, IPage
         var all = _store.All;
         _shown = State(all);
         var cats = Cat.All.Select(c => (c.Id, $"{c.Icon} {c.Label} {all.Count(n => n.Cat == c.Id)}")).Where(c => all.Any(n => n.Cat == c.Id));
-        var shown = all.Where(n => _cat == "" || n.Cat == _cat).ToList();
+        var shown = all.Where(n => _cat == "" || n.Cat == _cat).OrderBy(n => n.Ts).ThenBy(n => n.Id).ToList();
         var items = new List<UIElement?>();
-        if (all.Count > 0) items.Add(Ui.Chips([("", $"Все {all.Count}"), .. cats], _cat, c => { _cat = c; Reload(); _scroll.ScrollToTop(); }));
-        if (shown.Count == 0) items.Add(Ui.Text(all.Count == 0 ? "Пока ничего не пришло. Здесь будут сообщения бота, по видам." : "Таких уведомлений нет."));
-        foreach (var day in shown.GroupBy(n => Fmt.At(n.Ts).Date))
-        {
-            items.Add(Ui.Text(day.Key.ToString("d MMMM, dddd", new System.Globalization.CultureInfo("ru")), bold: true));
-            items.AddRange(day.Select(n => Ui.CardButton(NoteText(n, 3), n.Head, () => _open(n))));
-        }
+        _chips.Content = all.Count == 0 ? null : Ui.Chips([("", $"Все {all.Count}"), .. cats], _cat, c => { _cat = c; Reload(); _scroll.ScrollToEnd(); });
         if (all.Count > 0) items.Add(Ui.Button("🗑 Очистить историю", () =>
         {
             if (MessageBox.Show("Удалить с этого ПК всю историю уведомлений? В Telegram и на телефоне она останется.", AppInfo.Title,
@@ -610,9 +614,20 @@ public class NotesPage : UserControl, IPage
             _store.Clear();
             Reload();
         }));
+        if (shown.Count == 0) items.Add(Ui.Text(all.Count == 0 ? "Пока ничего не пришло. Здесь будут сообщения бота, по видам." : "Таких уведомлений нет."));
+        foreach (var day in shown.GroupBy(n => Fmt.At(n.Ts).Date))
+        {
+            items.Add(Ui.Text(day.Key.ToString("d MMMM, dddd", new System.Globalization.CultureInfo("ru")), bold: true));
+            items.AddRange(day.Select(n =>
+            {
+                var card = Ui.CardButton(NoteText(n, 3), n.Head, () => _open(n));
+                card.Tag = (n.Id, n.Ts);
+                return card;
+            }));
+        }
         var body = Ui.Column(8, [.. items]);
         body.Margin = new Thickness(0, 0, 18, 20);
-        _scroll.Content = body;   // прокрутка — та же, место в списке остаётся
+        Ui.Redraw(_scroll, () => _scroll.Content = body);
     }
 
     public static StackPanel NoteText(Note n, int lines)

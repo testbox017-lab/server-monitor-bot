@@ -8,10 +8,25 @@ public class Updates
 {
     public const string Source = AppInfo.Repo + "/releases/download/win-latest/";
 
-    private readonly UpdateManager _manager = new(new SimpleWebSource(Source));
+    private readonly UpdateManager _manager;
+
+    /// <param name="source">Другой адрес — только для проверки обновления в CI.</param>
+    public Updates(string source = Source) => _manager = new(new SimpleWebSource(source));
 
     public UpdateInfo? Found { get; private set; }
     public DateTimeOffset? CheckedAt { get; private set; }
+
+    /// <summary>Сколько скачается: только изменения, если от этой версии до новой они есть, иначе весь пакет.</summary>
+    public long DownloadSize
+    {
+        get
+        {
+            if (Found is not { } f) return 0;
+            var changes = f.DeltasToTarget.Sum(d => d.Size);
+            return changes > 0 && changes < f.TargetFullRelease.Size ? changes : f.TargetFullRelease.Size;
+        }
+    }
+
     public bool Installed => _manager.IsInstalled;
 
     /// <summary>Есть ли новая версия. Сеть может не ответить — исключение.</summary>

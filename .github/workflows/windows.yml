@@ -1,15 +1,16 @@
 name: windows
 
 # Приложение для ПК (папка windows/): C#, WPF, установщик Velopack.
-# На PR — тесты, снимки экранов, сборка установщика, установка, самопроверка установленного и обновление поверх.
+# На PR — тесты, снимки экранов, сборка установщика (мастер Inno Setup, внутри Velopack),
+# установка, самопроверка установленного, обновление пакетом изменений и удаление.
 # После мержа в main (если менялась windows/) — то же и выпуск: win-vX.Y.Z (номер — .github/scripts/win-version.sh) и
 # постоянный win-latest, откуда приложение берёт обновления. Оба — prerelease: по «Latest» обновляется Android.
 on:
   push:
     branches: [main]
-    paths: ["windows/**", ".github/workflows/windows.yml", ".github/scripts/win-version.sh"]
+    paths: ["windows/**", ".github/workflows/windows.yml", ".github/scripts/win-*"]
   pull_request:
-    paths: ["windows/**", ".github/workflows/windows.yml", ".github/scripts/win-version.sh"]
+    paths: ["windows/**", ".github/workflows/windows.yml", ".github/scripts/win-*"]
 
 permissions:
   contents: read
@@ -21,6 +22,7 @@ concurrency:
 env:
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  PYTHONUTF8: "1"
 
 jobs:
   build:
@@ -45,18 +47,6 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           & "$env:RUNNER_TEMP\shots-bin\Monitor.Shots.exe" "$env:RUNNER_TEMP\shots"
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: monitor-windows-shots
-          path: ${{ runner.temp }}/shots
-          retention-days: 14
-      - name: Снимки в журнале (артефакты из облачной сессии Claude не скачать)
-        if: always() && github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/shots"
-          for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done
       # Дальше — и при ошибке в снимках: за один прогон видно всё сразу. Выпуска без зелёного build не будет.
       - name: Номер версии
         id: ver
@@ -73,61 +63,128 @@ jobs:
           if [ -n "$last" ]; then git log --no-merges -n 12 --format='• %s' "$last..HEAD" -- windows > notes.md
           else echo "• Первый выпуск" > notes.md; fi
           dotnet tool install -g vpk --version 1.2.161
-          pack() {   # $1 — номер, $2 — куда
-            dotnet publish windows/Monitor -c Release -r win-x64 --self-contained -o "publish-$1" -p:Version="$1"
+          # zstd.exe внутри vpk не открывает файлы с русскими именами (в пакете есть «Монитор_ExecutionStub.exe»): нужна UTF-8 в манифесте
+          zstd=$(find ~/.dotnet/tools/.store/vpk -path '*vendor/zstd.exe' | head -1)
+          mt=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/mt.exe | tail -1)
+          MSYS2_ARG_CONV_EXCL='*' "$mt" -nologo -manifest 'windows\installer\utf8.manifest' "-outputresource:$(cygpath -wa "$zstd");#1"
+          "$zstd" --version
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -f "$ISCC" ] || choco install innosetup --version 6.7.1 -y --no-progress
+          pub() { dotnet publish windows/Monitor -c Release -r win-x64 --self-contained -o "publish-$1" -p:Version="$1"; }
+          pack() {   # $1 — номер, $2 — куда. Лежит там прежний полный пакет — vpk соберёт и пакет изменений
             vpk pack --packId Lab.Monitor --packVersion "$1" --packDir "publish-$1" --mainExe Monitor.exe \
               --packTitle "Монитор" --packAuthors "testbox017-lab" --icon windows/Monitor/icon.ico \
               --releaseNotes notes.md --noPortable --outputDir "$2"
           }
-          pack 0.0.1 old      # прежняя версия — для проверки обновления
-          pack "$VERSION" out
-          ls -l old out; du -sh "publish-$VERSION"
-      - name: Установка прежней версии и самопроверка
+          wizard() {   # $1 — номер, $2 — папка пакета. Мастер с выбором папки и ярлыков
+            MSYS2_ARG_CONV_EXCL='*' "$ISCC" /Q "/DVersion=$1" "/DSource=$(cygpath -wa "$2")\\Lab.Monitor-win-Setup.exe" \
+              "/O$(cygpath -wa "$2")" "/FMonitor-Setup-$1" 'windows\installer\setup.iss'
+          }
+          pub 0.0.1; pub "$VERSION"
+          pack 0.0.1 test; wizard 0.0.1 test   # прежняя версия и обновление с неё — для проверки
+          pack "$VERSION" test; python .github/scripts/win-feed.py prune test "$VERSION"
+          python .github/scripts/win-feed.py fetch out
+          pack "$VERSION" out; python .github/scripts/win-feed.py prune out "$VERSION"
+          wizard "$VERSION" out
+          ls -l test out; du -sh "publish-$VERSION"
+      - name: Мастер — снимки окон
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($name) {
+            Start-Sleep 2
+            $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = [Drawing.Bitmap]::new($b.Width, $b.Height)
+            [Drawing.Graphics]::FromImage($bmp).CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+            $bmp.Save("$env:RUNNER_TEMP\shots\wizard-$name.png")
+          }
+          Start-Process (Get-ChildItem test\Monitor-Setup-0.0.1.exe).FullName
+          Start-Sleep 4; Shot 1
+          foreach ($i in 2, 3) { [Windows.Forms.SendKeys]::SendWait('{ENTER}'); Shot $i }
+          Get-Process Monitor-Setup* | Stop-Process -Force
+      - name: Установка мастером и самопроверка
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: |
-          $setup = (Get-ChildItem old\*Setup.exe).FullName
-          Start-Process $setup -ArgumentList '--silent' -Wait
-          $dir = "$env:LOCALAPPDATA\Lab.Monitor"
-          Get-ChildItem $dir, $dir\current -Filter *.exe | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:USERPROFILE\Desktop" -Recurse -Filter *.lnk | Select-Object FullName | Out-String -Width 200
-          Get-Process Monitor -ErrorAction SilentlyContinue | Stop-Process -Force   # после установки открывается сам
+          function Setup($dir, $tasks) {
+            $p = Start-Process (Get-ChildItem test\Monitor-Setup-0.0.1.exe).FullName -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/DIR=`"$dir`"", "/TASKS=`"$tasks`"", "/LOG=`"$env:RUNNER_TEMP\wizard.log`""
+            if (-not $p.WaitForExit(90000)) { throw 'Мастер завис' }
+            $p.ExitCode
+          }
+          # чужие файлы в выбранной папке: отказ, файл цел
+          $busy = "$env:RUNNER_TEMP\Занято"; New-Item $busy -ItemType Directory | Out-Null; 'x' | Set-Content "$busy\мой.txt"
+          if ((Setup $busy '') -eq 0 -or -not (Test-Path "$busy\мой.txt") -or (Test-Path "$busy\Update.exe")) { throw 'Поставилось в папку с чужими файлами' }
+          # своя папка с пробелом и русскими буквами, без ярлыка на рабочем столе, с автозапуском
+          $dir = "$env:RUNNER_TEMP\Мои программы\Монитор"
+          $code = Setup $dir 'startmenu,autostart'
+          if ($code) { Get-Content "$env:RUNNER_TEMP\wizard.log" -Tail 40; Get-Content "$env:TEMP\monitor-setup.log" -Tail 40; throw "Мастер: код $code" }
+          Get-Process Monitor -ErrorAction SilentlyContinue | Stop-Process -Force
+          "MONITOR_DIR=$dir" | Add-Content $env:GITHUB_ENV
+          if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Монитор.lnk") { throw 'Лишний ярлык на рабочем столе' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Монитор.lnk")) { throw 'Нет ярлыка в меню «Пуск»' }
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').LabMonitor
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lab.Monitor' | Format-List DisplayName, InstallLocation, UninstallString
+          # вторая установка в другую папку: отказ
+          if ((Setup "$env:RUNNER_TEMP\Другая" '') -eq 0) { throw 'Поставилась вторая копия' }
           Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest1.txt" -Wait
           Get-Content "$env:RUNNER_TEMP\selftest1.txt" -Encoding utf8
           if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest1.txt" -Pattern 'ИТОГ: OK' -Encoding utf8)) { exit 1 }
-      - name: Обновление поверх открытого приложения и самопроверка
+      - name: Обновление и самопроверка
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          MONITOR_TEST_UPDATES: http://127.0.0.1:8765/
         run: |
-          $dir = "$env:LOCALAPPDATA\Lab.Monitor"
+          $dir = $env:MONITOR_DIR
           Start-Process "$dir\current\Monitor.exe" -ArgumentList '--tray'
           Start-Sleep 5
-          $p = Get-Process Monitor
-          "Память: {0:N0} МБ" -f ($p.WorkingSet64 / 1MB)
+          "Память: {0:N0} МБ" -f ((Get-Process Monitor).WorkingSet64 / 1MB)
           # второй запуск не открывает вторую копию
           Start-Process "$dir\current\Monitor.exe"; Start-Sleep 4
-          if (@(Get-Process Monitor).Count -ne 1) { Write-Error 'Запустились две копии'; exit 1 }
-          $pkg = (Get-ChildItem out\*-full.nupkg).FullName
-          # Не -Wait: он ждал бы и само приложение, которое Update.exe снова открывает
-          $u = Start-Process "$dir\Update.exe" -ArgumentList 'apply', '--silent', '--package', "`"$pkg`"" -PassThru
-          if (-not $u.WaitForExit(90000)) { Get-Content "$dir\velopack.log" -Tail 40; Write-Error 'Обновление не закончилось'; exit 1 }
-          Start-Sleep 5
-          Get-Content "$dir\velopack.log" -Tail 25 -ErrorAction SilentlyContinue
-          if (-not (Get-Process Monitor -ErrorAction SilentlyContinue)) { Write-Error 'После обновления приложение не открылось'; exit 1 }
-          Get-Process Monitor -ErrorAction SilentlyContinue | Stop-Process -Force
+          if (@(Get-Process Monitor).Count -ne 1) { throw 'Запустились две копии' }
+          Get-Process Monitor | Stop-Process -Force
+          # тот же код, что у кнопки, но с локального адреса: в его журнале видно, что скачалось
+          $web = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', 'test' -RedirectStandardError web.log -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+          $u = Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selfupdate', "$env:RUNNER_TEMP\update.txt" -PassThru
+          if (-not $u.WaitForExit(90000)) { Write-Warning 'Обновление не закончилось' }
+          Start-Sleep 12
+          Stop-Process $web
+          Get-Content "$env:RUNNER_TEMP\update.txt" -Encoding utf8
+          Get-Content web.log
+          Get-Content "$dir\velopack.log", "$env:LOCALAPPDATA\velopack\velopack.log" -Tail 30 -ErrorAction SilentlyContinue
+          if (-not (Get-Process Monitor -ErrorAction SilentlyContinue)) { throw 'После обновления приложение не открылось' }
+          Get-Process Monitor | Stop-Process -Force
+          if (-not (Select-String -Path web.log -Pattern '-delta.nupkg') -or (Select-String -Path web.log -Pattern '-full.nupkg')) { throw 'Скачались не только изменения' }
+          if (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Монитор.lnk") { throw 'Обновление вернуло убранный ярлык' }
           Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest2.txt" -Wait
           Get-Content "$env:RUNNER_TEMP\selftest2.txt" -Encoding utf8
           if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest2.txt" -Pattern 'ИТОГ: OK' -Encoding utf8)) { exit 1 }
-          if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest2.txt" -Pattern "версия: $env:VERSION," -SimpleMatch -Encoding utf8)) { Write-Error 'Версия не сменилась'; exit 1 }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest2.txt" -Pattern "версия: $env:VERSION," -SimpleMatch -Encoding utf8)) { throw 'Версия не сменилась' }
       - name: Удаление
         timeout-minutes: 3
         run: |
-          Start-Process "$env:LOCALAPPDATA\Lab.Monitor\Update.exe" -ArgumentList 'uninstall', '--silent' -Wait
+          $u = Start-Process "$env:MONITOR_DIR\Update.exe" -ArgumentList 'uninstall', '--silent' -PassThru
+          if (-not $u.WaitForExit(60000)) { throw 'Удаление не закончилось' }
           Start-Sleep 3
-          if (Test-Path "$env:LOCALAPPDATA\Lab.Monitor\current\Monitor.exe") { Write-Error 'Приложение не удалилось'; exit 1 }
-          if (Test-Path 'HKCU:\Software\Classes\monitorpc') { Write-Error 'Протокол остался в реестре'; exit 1 }
+          if (Test-Path "$env:MONITOR_DIR\current\Monitor.exe") { throw 'Приложение не удалилось' }
+          if (Test-Path 'HKCU:\Software\Classes\monitorpc') { throw 'Протокол остался в реестре' }
+          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').LabMonitor) { throw 'Автозапуск остался' }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Монитор.lnk") { throw 'Ярлык остался' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monitor-windows-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 14
+      - name: Снимки в журнале (артефакты из облачной сессии Claude не скачать)
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done
       - name: Журнал приложения
         if: always()
         run: |
@@ -140,8 +197,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           mkdir dist
-          cp out/*Setup.exe "dist/Monitor-Setup-$VERSION.exe"
-          cp out/*-full.nupkg out/releases.win.json dist/
+          cp "out/Monitor-Setup-$VERSION.exe" out/*.nupkg out/releases.win.json dist/
           cp notes.md "dist/Monitor-Setup-$VERSION.txt"
           cd dist && sha256sum "Monitor-Setup-$VERSION.exe" > "Monitor-Setup-$VERSION.exe.sha256" && cat ./*.sha256
       - uses: actions/upload-artifact@v4
@@ -177,9 +233,10 @@ jobs:
               --notes "Отсюда приложение берёт обновления. Установщик по постоянной ссылке: Monitor-Setup.exe."
           fi
           cp "$SETUP" Monitor-Setup.exe
-          # Сначала пакет, последним — список версий: иначе номер появится раньше файла
-          gh release upload win-latest ./*-full.nupkg Monitor-Setup.exe --clobber
+          # Сначала пакеты, последним — список версий: иначе номер появится раньше файла
+          gh release upload win-latest ./*.nupkg Monitor-Setup.exe --clobber
           gh release upload win-latest releases.win.json --clobber
-          # Старые пакеты не нужны: в списке версий только последняя. Прежний оставляем тем, кто качает его прямо сейчас
-          gh release view win-latest --json assets --jq '[.assets[] | select(.name | endswith(".nupkg"))] | sort_by(.createdAt) | reverse | .[2:] | .[].name' \
-            | while read -r f; do gh release delete-asset win-latest "$f" --yes; done
+          # Лишнее убрать. Прежний полный пакет ещё оставляем тем, кто качает его прямо сейчас
+          gh release view win-latest --json assets --jq '.assets | sort_by(.createdAt) | reverse
+            | ([.[] | select(.name | endswith("-full.nupkg"))] | .[2:]) + ([.[] | select(.name | endswith("-delta.nupkg"))]) | .[].name' \
+            | while read -r f; do [ -f "$f" ] || gh release delete-asset win-latest "$f" --yes; done

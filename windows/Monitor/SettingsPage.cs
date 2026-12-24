@@ -97,8 +97,7 @@ public class SettingsPage : UserControl, IPage
         if (!u.Installed) items.Add(Ui.Small("Приложение запущено без установки, само оно не обновляется."));
         else if (note == null && u.Found is { } f)
         {
-            var size = f.TargetFullRelease.Size;
-            items.Add(Ui.Text($"Доступна {f.TargetFullRelease.Version} · {Fmt.Bytes(size)}", bold: true));
+            items.Add(Ui.Text($"Доступна {f.TargetFullRelease.Version} · {Fmt.Bytes(u.DownloadSize)}", bold: true));
             if (!string.IsNullOrWhiteSpace(f.TargetFullRelease.NotesMarkdown)) items.Add(Ui.Text(f.TargetFullRelease.NotesMarkdown.Trim(), 13));
             var progress = Ui.Small("Приложение закроется, обновится и откроется снова.");
             Button? go = null;

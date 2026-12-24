@@ -24,6 +24,7 @@ public static class Program
             .Run();
         BotApi.Version = AppInfo.Version;
         if (args is ["--selftest", var report]) return SelfTest.Run(report);
+        if (args is ["--selfupdate", var updateReport]) return SelfTest.Update(updateReport);
 
         _mutex = new Mutex(true, @"Local\" + InstanceName, out var first);
         if (!first) return PassToFirst(args);

@@ -9,6 +9,27 @@ namespace Monitor.Win;
 /// окно. Сборка бывает зелёной, а установленное приложение — нет.</summary>
 public static class SelfTest
 {
+    /// <summary>Monitor.exe --selfupdate файл: обновиться тем же кодом, что и кнопка, с локального адреса.</summary>
+    public static int Update(string report)
+    {
+        try
+        {
+            // адрес — не из командной строки: её может передать нажатие на чужую ссылку monitorpc://
+            var source = Environment.GetEnvironmentVariable("MONITOR_TEST_UPDATES") ?? throw new InvalidOperationException("Нет адреса");
+            if (!new Uri(source).IsLoopback) throw new InvalidOperationException("Только с этого же ПК");
+            var u = new Updates(source);
+            if (!Task.Run(u.Check).GetAwaiter().GetResult()) throw new InvalidOperationException("Новой версии нет");
+            File.WriteAllText(report, $"OK {AppInfo.Version} → {u.Found!.TargetFullRelease.Version}, скачать {u.DownloadSize} из {u.Found.TargetFullRelease.Size}\n");
+            Task.Run(() => u.Install(_ => { }, () => { })).GetAwaiter().GetResult();   // закрывает этот процесс сам
+            return 0;
+        }
+        catch (Exception e)
+        {
+            File.AppendAllText(report, "FAIL " + e);
+            return 1;
+        }
+    }
+
     public static int Run(string report)
     {
         var lines = new StringBuilder();

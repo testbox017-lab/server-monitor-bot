@@ -39,7 +39,10 @@ public record Link(string Text = "", string Url = "");
 
 public record Hosting(string What = "", string Html = "", List<Link>? Links = null);
 
-public record UpdatesResp(string Html = "");
+/// <summary>Кнопка установки обновлений: Mode — security или all.</summary>
+public record Install(string Mode = "", string Label = "");
+
+public record UpdatesResp(string Html = "", List<Install>? Install = null);
 
 public record Banned(List<string>? Ips = null, string Source = "", string? Error = null);
 
@@ -48,7 +51,7 @@ public record FleetPkg(string Name = "", string Old = "", string New = "", bool 
 /// <summary>Обновления одного сервера: Security и All — сколько пакетов поставят «Безопасность» и «Все».</summary>
 public record FleetServer(string Id = "", string Title = "", string? Error = null, bool Busy = false, bool Reboot = false,
     double? ListsAt = null, string? Note = null, int Security = 0, int All = 0, int Held = 0, int Manual = 0,
-    List<string>? HeldLines = null, List<FleetPkg>? Packages = null)
+    List<string>? HeldLines = null, List<FleetPkg>? Packages = null, List<Install>? Install = null, bool CanReboot = false)
 {
     /// <summary>Состояние одной строкой.</summary>
     public string State =>
@@ -58,7 +61,7 @@ public record FleetServer(string Id = "", string Title = "", string? Error = nul
         : $"Обновлений: {Math.Max(All, Security)}, из них безопасности: {Security}";
 }
 
-public record Fleet(List<FleetServer>? Servers = null)
+public record Fleet(List<FleetServer>? Servers = null, List<Install>? Install = null)
 {
     /// <summary>Что с обновлениями в целом.</summary>
     public string Summary
@@ -78,6 +81,28 @@ public record Fleet(List<FleetServer>? Servers = null)
         }
     }
 }
+
+// ---------- действия ----------
+
+/// <summary>Что можно сделать на сервере. Enabled — действия включены в боте, Allowed — токен этого ПК их разрешает.</summary>
+public record ActionsInfo(bool Enabled = false, bool Allowed = false, List<string>? Containers = null, List<string>? Services = null)
+{
+    /// <summary>Почему действий нет, или null.</summary>
+    public string? Why => !Allowed
+        ? "Этот ПК подключён только для просмотра. Чтобы управлять отсюда, отправьте боту /app full ПК (имя — то же, под которым " +
+          "ПК подключён): приложение само откроет экран для новой ссылки. История и настройки сохранятся."
+        : Enabled ? null : "Действия выключены в config.yaml бота (actions_enabled или api.funnel_actions).";
+}
+
+/// <summary>Вопрос перед действием. Token пуст — подтверждать нечего, Html — почему.</summary>
+public record Prepared(string? Token = null, string Html = "", bool TwoStep = false);
+
+/// <summary>Ответ на подтверждение: Stage 2 — бот спрашивает ещё раз, иначе Job — номер начатого действия.</summary>
+public record Confirmed(string? Job = null, string Desc = "", int Stage = 0, string Html = "");
+
+public record Job(string State = "", bool? Ok = null, string Html = "");
+
+public record OpNote(string Note = "");
 
 /// <summary>Сообщение бота из ленты /events — те же поля, что в push на телефон.</summary>
 public record BotEvent(long Id = 0, double Ts = 0, bool Silent = false, string? Head = null, string? Text = null,

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -14,6 +15,8 @@ internal static class Shots
 
     private static readonly double Now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     private static readonly List<string> Failed = [];
+    private static volatile bool _allowed = true, _cancelled;
+    private static int _polls;
 
     [STAThread]
     private static int Main(string[] args)
@@ -47,7 +50,7 @@ internal static class Shots
                 Shot(w, dir, id + suffix);
             }
             if (dark) break;
-            foreach (var view in new[] { "procs", "logs", "updates", "banned" })
+            foreach (var view in new[] { "procs", "logs", "updates", "banned", "actions" })
             {
                 w.Go("servers", "local", view);
                 Shot(w, dir, "server-" + view);
@@ -56,15 +59,62 @@ internal static class Shots
             Wait(w);
             Find<LogsView>(w)!.Open("shop-bot-1");
             Shot(w, dir, "server-log");
+            Dialogs(shell.Api!, w, dir);
             shell.OpenNote(shell.Notes.Find(3)!);
             Shot(w, dir, "note");
             w.CloseBanner();
         }
+        app.ThemeMode = ThemeMode.Light;
+        _allowed = false;
+        foreach (var id in new[] { "alerts", "allupd" })
+        {
+            w.Go(id);
+            Shot(w, dir, id + "-readonly");
+        }
+        w.Go("servers", "local", "actions");
+        Shot(w, dir, "server-actions-readonly");
         if (shell.Feed!.State != FeedState.Ok) Failed.Add("Опрос бота: " + shell.Feed.State + " " + shell.Feed.Error);
         shell.Quit();
         foreach (var f in Failed) Console.WriteLine("FAIL " + f);
         Console.WriteLine($"Снимков: {Directory.GetFiles(dir, "*.png").Length}, ошибок: {Failed.Count}");
         return Failed.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>Пройти действие кнопками окна: вопрос → подтверждение → итог; у перезагрузки — второй вопрос и отмена.</summary>
+    private static void Dialogs(BotApi api, MainWindow w, string dir)
+    {
+        var d = new ActionDialog(api, "local", "ctr", "shop-bot-1") { Owner = w };
+        d.Show();
+        Shot(d, dir, "dialog-ask");
+        Click(d, "Да, выполнить");
+        Shot(d, dir, "dialog-running");
+        for (var i = 0; i < 3; i++) Wait(d);
+        Shot(d, dir, "dialog-done");
+        if (!d.Started) Failed.Add("Действие не началось");
+        Click(d, "Закрыть");
+
+        d = new ActionDialog(api, "local", "reboot") { Owner = w };
+        d.Show();
+        Wait(d);
+        Click(d, "Да, дальше");
+        Wait(d);
+        if (Button(d, "Перезагрузить сейчас") is not { IsEnabled: false }) Failed.Add("Вторая кнопка перезагрузки доступна сразу");
+        Wait(d);
+        Shot(d, dir, "dialog-reboot");
+        if (Button(d, "Перезагрузить сейчас") is not { IsEnabled: true }) Failed.Add("Вторая кнопка перезагрузки не включилась");
+        Click(d, "Отмена");
+        Wait(w);
+        if (d.Started || !_cancelled) Failed.Add("Отмена перезагрузки не дошла до бота");
+    }
+
+    private static Button? Button(DependencyObject root, string name) =>
+        root is Button b && System.Windows.Automation.AutomationProperties.GetName(b) == name ? b
+            : LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>().Select(c => Button(c, name)).FirstOrDefault(x => x != null);
+
+    private static void Click(Window d, string name)
+    {
+        if (Button(d, name) is { } b) b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        else Failed.Add("Нет кнопки: " + name);
     }
 
     private static T? Find<T>(DependencyObject root) where T : class
@@ -82,7 +132,7 @@ internal static class Shots
         t.Stop();
     }
 
-    private static void Shot(MainWindow w, string dir, string name)
+    private static void Shot(Window w, string dir, string name)
     {
         Wait(w);
         var root = (FrameworkElement)w.Content;
@@ -124,6 +174,14 @@ internal static class Shots
         return m.ToArray();
     }
 
+    private static readonly List<Install> Labels = [new("security", "🛡 Безопасность (1)"), new("all", "⬆️ Установить все (3)")];
+
+    private static OpNote Cancelled()
+    {
+        _cancelled = true;
+        return new();
+    }
+
     private static (int, string) Answer(string request)
     {
         var path = request.Split(' ')[1].Split('?')[0];
@@ -139,11 +197,19 @@ internal static class Shots
             "/servers/local/procs" => new Procs("<b>🔝 Процессы по CPU</b>\n<pre>  PID  CPU%   RAM  ИМЯ\n 1203  12.4  310M  python3 bot.py --config /etc/very/long/path/config.yaml\n  881   3.1   84M  postgres\n    1   0.0   12M  systemd</pre>"),
             "/servers/local/logs" when request.Contains("name=") => new Logs(Name: "shop-bot-1", Text: string.Join("\n", Enumerable.Range(1, 60).Select(i => $"2026-12-24 06:{i:00}:00 INFO запрос {i} обработан за {i * 7 % 90} мс"))),
             "/servers/local/logs" => new Logs([new("shop-bot-1"), new("shop-db-1"), new("docker", "svc")]),
-            "/servers/local/updates" => new UpdatesResp("<b>📦 Обновления пакетов</b>\nМожно поставить: 3, из них безопасности: 1\n\n🛡 openssl 3.0.1 → 3.0.2\n• curl 8.1 → 8.2"),
+            "/servers/local/actions" => new ActionsInfo(true, _allowed, ["shop-bot-1", "shop-db-1"], ["cron", "docker"]),
+            "/actions/prepare" when request.Contains("kind=reboot") => new Prepared("t2", "🖥 <b>server-1</b>\nПерезагрузить сервер?\nСервер и все контейнеры будут недоступны 1–2 минуты.", true),
+            "/actions/prepare" => new Prepared("t1", "🖥 <b>server-1</b>\nПерезапустить контейнер shop-bot-1?\nБот внутри будет недоступен несколько секунд."),
+            "/actions/confirm" when request.Contains("t2") => new Confirmed(Stage: 2, Html: "⚠️ <b>Точно перезагрузить сервер?</b> Это второе и последнее подтверждение."),
+            "/actions/confirm" => new Confirmed("t1", "перезапуск контейнера shop-bot-1"),
+            "/actions/job" => ++_polls < 2 ? new Job("running") : new Job("done", true, "✅ перезапуск контейнера shop-bot-1\n<pre>shop-bot-1</pre>"),
+            "/actions/cancel" => Cancelled(),
+            "/servers/local/updates" => new UpdatesResp("<b>📦 Обновления пакетов</b>\nМожно поставить: 3, из них безопасности: 1\n\n🛡 openssl 3.0.1 → 3.0.2\n• curl 8.1 → 8.2", Labels),
             "/servers/local/banned" => new Banned(["203.0.113.7", "198.51.100.23"], "ufw"),
             "/updates" => new Fleet([
-                new("local", "server-1", All: 3, Security: 1, ListsAt: Now - 4000, Packages: [new("openssl", "3.0.1", "3.0.2", true), new("curl", "8.1", "8.2"), new("tzdata", "a", "b")]),
-                new("s2", "server-2", ListsAt: Now - 5000, Reboot: true), new("s3", "server-3", "timeout")]),
+                new("local", "server-1", All: 3, Security: 1, ListsAt: Now - 4000, Packages: [new("openssl", "3.0.1", "3.0.2", true), new("curl", "8.1", "8.2"), new("tzdata", "a", "b")], Install: Labels),
+                new("s2", "server-2", ListsAt: Now - 5000, Reboot: true, CanReboot: true), new("s3", "server-3", "timeout")],
+                [new("security", "🛡 Безопасность на всех (1)"), new("all", "⬆️ Всё на всех (3)")]),
             "/alerts" => new AlertsResp([
                 new("disk:/", "local", "🔴 Диск / занят на <b>91%</b> (порог 85%)", Now - 7200),
                 new("s3|link", "s3", "[server-3] 📡 Нет связи с сервером", Now - 600, true)], QuietHours: true),

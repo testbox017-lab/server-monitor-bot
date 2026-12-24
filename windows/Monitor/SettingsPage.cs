@@ -54,7 +54,7 @@ public class SettingsPage : UserControl, IPage
             blocked != null ? Ui.Error("Уведомления " + blocked + ".")
                 : Ui.Text(s.Paused ? $"🔕 Пауза до {Fmt.Time(s.PauseUntil!.Value)}" : "✅ Включены: приходят, пока ПК включён и «Монитор» работает в трее"),
             s.Paused ? Ui.Button("Снять паузу", () => { _shell.Pause(null); Notify(); }) : null,
-            Row(Ui.Button("🧪 Проверить уведомление", Test), Ui.Button("🔊 Звук и показ в Windows", () => Ui.Shell("ms-settings:notifications"))),
+            Ui.Buttons(Ui.Button("🧪 Проверить уведомление", Test), Ui.Button("🔊 Звук и показ в Windows", () => Ui.Shell("ms-settings:notifications"))),
             Ui.Small("Не видно пробного? Проверьте «Не беспокоить» в Windows (значок колокольчика у часов): тогда уведомления сразу уходят в центр уведомлений."),
             Ui.Text("Показывать:", bold: true),
             .. Cat.All.Select(c => Ui.Check($"{c.Icon} {c.Label}", !s.CatsOff.Contains(c.Id), on =>
@@ -63,13 +63,6 @@ public class SettingsPage : UserControl, IPage
                 s.Save();
             })),
             Ui.Small("Выключенные виды не показываются, но остаются в разделе «Уведомления». Telegram и телефон от этого не зависят.")]);
-    }
-
-    private static WrapPanel Row(params Button[] buttons)
-    {
-        var p = new WrapPanel();
-        foreach (var b in buttons) { b.Margin = new Thickness(0, 0, 8, 4); p.Children.Add(b); }
-        return p;
     }
 
     private static void Test()
@@ -132,13 +125,13 @@ public class SettingsPage : UserControl, IPage
     }
 
     private StackPanel Exit() => Ui.Column(8, Ui.Title("🚪 Выход"),
-        Row(Ui.Button("Закрыть программу", () =>
+        Ui.Buttons(Ui.Button("Закрыть программу", () =>
             {
                 if (Sure("Закрыть «Монитор»? Уведомления на этот ПК не будут приходить, пока вы его не откроете.")) _shell.Quit();
             }),
             Ui.Button("Отключить этот ПК от бота", async () =>
             {
-                if (!Sure("Бот отзовёт доступ этого ПК; адрес, токен и история уведомлений будут удалены. Вернуться — снова через /app add. Отключить?")) return;
+                if (!Sure("Бот отзовёт доступ этого ПК; адрес, токен и история уведомлений будут удалены. Вернуться — снова через /app full. Отключить?")) return;
                 if (!await _shell.Logout())
                     MessageBox.Show("Бот не ответил. Чтобы закрыть доступ этого ПК, отправьте ему /app revoke и имя устройства.",
                         AppInfo.Title, MessageBoxButton.OK, MessageBoxImage.Warning);

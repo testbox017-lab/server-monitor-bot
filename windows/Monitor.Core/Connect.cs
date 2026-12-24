@@ -28,7 +28,7 @@ public static partial class ConnectLink
         var m = LinkRe().Match(text ?? "");
         if (!m.Success)
         {
-            error = "В буфере обмена нет ссылки из бота. Отправьте боту /app add ПК и нажмите на ссылку под QR-кодом.";
+            error = "В буфере обмена нет ссылки из бота. Отправьте боту /app full ПК и нажмите на ссылку под QR-кодом.";
             return null;
         }
         var q = new Dictionary<string, string>();

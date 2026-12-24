@@ -11,8 +11,9 @@ public class ApiError(string message, int code = 0) : Exception(message)
 
 public class BotApi(Connection conn, Offline? offline = null, bool savedOnly = false, Action? onDenied = null)
 {
-    // Сколько ждать ответа, с: обычный запрос; карточка, график, отчёт; то, что идёт через агента другого сервера
-    private const int Wait = 20, WaitPage = 60, WaitAgent = 90;
+    // Сколько ждать ответа, с: обычный запрос; карточка, график, отчёт; то, что идёт через агента другого сервера;
+    // подсчёт мусора и apt update
+    private const int Wait = 20, WaitPage = 60, WaitAgent = 90, WaitLong = 200;
 
     /// <summary>Версия приложения для заголовка User-Agent.</summary>
     public static string Version { get; set; } = "dev";
@@ -131,6 +132,59 @@ public class BotApi(Connection conn, Offline? offline = null, bool savedOnly = f
     public Task<EventsResp> Events(long? after, CancellationToken ct = default) =>
         Get<EventsResp>("/events" + (after == null ? "" : $"?after={after}"), keep: false, ct: ct);
 
+    // ---------- действия ----------
+
+    /// <summary>Вместо имени сервера в Prepare: установка обновлений сразу на всех.</summary>
+    public const string AllServers = "*";
+
+    public Task<ActionsInfo> Actions(string id, CancellationToken ct = default) => Get<ActionsInfo>($"/servers/{E(id)}/actions", ct: ct);
+
+    /// <summary>Почему с этого ПК нельзя управлять, или null (можно либо пока неизвестно — тогда ответит сам бот).</summary>
+    public async Task<string?> WhyNoActions(CancellationToken ct = default)
+    {
+        try { return (await Actions("local", ct).ConfigureAwait(false)).Why; }
+        catch (Exception e) when (e is ApiError or NotSaved) { return null; }
+    }
+
+    /// <summary>apt update на сервере (null — на всех), затем список перечитывают как обычно.</summary>
+    public Task RefreshUpdates(string? id, CancellationToken ct = default) =>
+        Bytes((id == null ? "" : $"/servers/{E(id)}") + "/updates?refresh=1", wait: WaitLong, ct: ct);
+
+    public Task<Prepared> Prepare(string server, string kind, string arg = "", CancellationToken ct = default) =>
+        Get<Prepared>($"/actions/prepare?server={E(server)}&kind={kind}&arg={E(arg)}", post: true, wait: WaitLong, ct: ct);
+
+    /// <summary>Подтвердить. Ответ потерялся — спрашиваем ещё раз: бот узнаёт повтор и второй раз действие не запускает.</summary>
+    public Task<Confirmed> Confirm(string token, bool step2 = false) =>
+        RetryNet(() => Get<Confirmed>($"/actions/confirm?token={E(token)}" + (step2 ? "&step=2" : ""), post: true));
+
+    public Task Cancel(string token) => Bytes($"/actions/cancel?token={E(token)}", post: true);
+
+    /// <summary>Дождаться итога: действие идёт на сервере в фоне (очистка, обновление образа — минуты). null — связь
+    /// пропала надолго (сервер или бот перезапускается).</summary>
+    public async Task<Job?> WaitJob(string id, int pauseMs = 2000, CancellationToken ct = default)
+    {
+        var until = DateTime.UtcNow.AddMinutes(50);
+        for (var fails = 0; fails < 5 && DateTime.UtcNow < until;)
+        {
+            await Task.Delay(pauseMs, ct).ConfigureAwait(false);
+            try
+            {
+                var j = await Get<Job>($"/actions/job?id={E(id)}", keep: false, ct: ct).ConfigureAwait(false);
+                if (j.State == "done") return j;
+                fails = 0;
+            }
+            catch (ApiError) { fails++; }
+        }
+        return null;
+    }
+
+    /// <summary>«Принял» (ack), «На час» (snooze), ackall, mute, maint. Возвращает строку для человека.</summary>
+    public async Task<string> AlertOp(string op, string? key = null, string? sec = null, CancellationToken ct = default)
+    {
+        var query = string.Join("&", new[] { key == null ? null : "key=" + E(key), sec == null ? null : "sec=" + sec }.Where(x => x != null));
+        return (await Get<OpNote>($"/alerts/{op}" + (query == "" ? "" : "?" + query), post: true, ct: ct).ConfigureAwait(false)).Note;
+    }
+
     public async Task<byte[]> Chart(string id, string period, CancellationToken ct = default)
     {
         var path = $"/servers/{E(id)}/chart?period={period}";
@@ -143,9 +197,11 @@ public class BotApi(Connection conn, Offline? offline = null, bool savedOnly = f
     private static string Explain(int code, string msg) => code switch
     {
         401 when msg.Contains("QR") =>
-            "Ссылка устарела: через интернет она действует 10 минут. Отправьте боту /app add ПК ещё раз.",
+            "Ссылка устарела: через интернет она действует 10 минут. Отправьте боту /app full ПК ещё раз.",
         401 when msg.Contains("Tailscale only") => "Этот токен работает только через Tailscale. Подключите ПК новой ссылкой.",
-        401 => "Сервер не принял токен: подключите ПК заново (/app add ПК в боте).",
+        401 => "Сервер не принял токен: подключите ПК заново (/app full ПК в боте).",
+        403 when msg.Contains("read-only") => new ActionsInfo().Why!,
+        403 when msg.Contains("actions are disabled") => new ActionsInfo(Allowed: true).Why!,
         403 when msg.Contains("funnel") => "Funnel на сервере выключен: в config.yaml бота нет api.funnel_url.",
         403 => $"Запрещено: {msg}",
         404 when msg == "no history yet" => "Истории для графика пока нет.",

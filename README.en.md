@@ -328,9 +328,9 @@ Messaging (messages that are silent in Telegram go to a quiet notification chann
 
 ## Windows app
 
-“Monitor” for a PC: the same screens as on the phone (view only for now), a tray icon and Windows notifications. Installer:
+“Monitor” for a PC: the same screens and actions as on the phone, a tray icon and Windows notifications. Installer:
 [Monitor-Setup.exe](https://github.com/testbox017-lab/server-monitor-bot/releases/download/win-latest/Monitor-Setup.exe). To connect, send
-`/app add PC` and paste the link in the app; no Tailscale on the PC if Funnel is on. The app asks the bot for new messages every
+`/app full PC` (`/app add PC` for view only) and paste the link in the app; no Tailscale on the PC if Funnel is on. The app asks the bot for new messages every
 30 s (`GET /api/v1/events`, the last 300 are kept in `events.db`). Details (in Russian): [windows/README.md](windows/README.md).
 
 ## Installation

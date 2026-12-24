@@ -96,6 +96,7 @@ public static class Ui
         {
             var longest = TgHtml.Plain(html).Split('\n').Max(l => l.Length);
             doc.PageWidth = Math.Max(300, longest * 9 + 20);
+            doc.PagePadding = new Thickness(0, 0, 0, 14);   // место для полосы прокрутки: она ложится поверх текста
         }
         var box2 = new RichTextBox(doc)
         {

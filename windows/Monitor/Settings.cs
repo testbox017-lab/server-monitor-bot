@@ -19,6 +19,7 @@ public class Settings
     public bool CanAct { get; set; }           // токен позволяет действия: в уведомлениях есть кнопки
     public string ActSecret { get; set; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));   // подпись этих кнопок
     public bool? Hello { get; set; }           // Windows Hello перед действиями; null — если он на ПК настроен
+    public bool AppLock { get; set; }          // Windows Hello при открытии окна
     public bool TrayHintShown { get; set; }
     public double[]? Bounds { get; set; }
     public bool Maximized { get; set; }

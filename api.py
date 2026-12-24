@@ -108,9 +108,10 @@ FUNNEL_HEADER = "tailscale-funnel-request"
 DEVICE_RE = re.compile(r"^[\w.\- ]{1,32}$")
 REPORT_KINDS = ("d", "w", "m", "pm")
 SCOPE_ACTIONS = "actions"       # токен, которому можно действия (/app full); обычный — только чтение
-ACTION_KINDS = ("ctr", "svc", "ban", "unban", "reboot", "clean", "img", "apt")
+ACTION_KINDS = ("ctr", "svc", "ban", "unban", "reboot", "clean", "img", "apt", "kill")
 JOB_TTL = 3600                  # итог действия хранится час
 JOBS: dict[str, dict] = {}      # token → {"state": running|done, "ok", "html", "desc", "ts", "device"}
+PROCS: dict[tuple[str, str], tuple[str, float]] = {}   # (другой сервер, «PID-время запуска») → (имя, когда показали)
 TASKS: set = set()              # фоновые задачи действий (ссылка, чтобы их не собрал сборщик мусора)
 PROBE_EVERY = 5                 # с: проверка push из приложения — не чаще на одно устройство
 PROBE_DELAY_MAX = 60            # с: отложенная проверка (успеть заблокировать телефон)
@@ -318,10 +319,61 @@ def card_data(sid: str) -> dict:
 
 
 def procs_data(sid: str, by: str) -> dict:
-    """Топ процессов по CPU или RAM — тот же текст, что «🔝 Процессы» в Telegram. Блокирующая."""
+    """Топ процессов по CPU или RAM: тот же текст, что «🔝 Процессы» в Telegram, и те же строки в items.
+    kill — цель для действия kill («PID-время запуска»), None — остановить нельзя. Блокирующая."""
     if sid == LOCAL:
-        return {"id": LOCAL, "by": by, "html": checks.top_processes(PROCS_N, by)}
-    return {"id": sid, "by": by, "html": remote.procs_text(sid, by, PROCS_N)}
+        rows = checks.top_rows(PROCS_N, by)
+        items = [{"pid": pid, "name": name, "cpu": round(cpu, 1), "mem": round(mem, 1), "kill": _local_kill(pid, name)}
+                 for cpu, mem, pid, name in rows]
+        return {"id": LOCAL, "by": by, "html": checks.top_processes(PROCS_N, by, rows), "items": items}
+    found = remote.proc_rows(sid, by, PROCS_N)
+    now = time.time()
+    for k in [k for k, (_name, ts) in PROCS.items() if now - ts > JOB_TTL]:
+        PROCS.pop(k, None)
+    items = []
+    for r in found[0] or []:
+        pid, name = int(r.get("pid") or 0), str(r.get("name") or "?")
+        kill = None
+        # rss 0 — поток ядра; без start (агент до v8) нельзя проверить, что PID не достался другому процессу
+        if pid > 2 and r.get("rss") and "start" in r and not actions.is_protected(name) and name not in remote.AGENT_PROTECTED:
+            kill = f"{pid}-{int(r['start'])}"
+            PROCS[(sid, kill)] = (name, now)
+        items.append({"pid": pid, "name": name, "cpu": r.get("cpu", 0), "mem": round(remote.mem_percent(sid, r), 1), "kill": kill})
+    return {"id": sid, "by": by, "html": remote.procs_text(sid, by, PROCS_N, found), "items": items}
+
+
+def _local_kill(pid: int, name: str) -> str | None:
+    if pid <= 2 or actions.is_protected(name):
+        return None
+    try:
+        p = actions.psutil.Process(pid)
+        return f"{pid}-{int(p.create_time())}" if p.cmdline() else None   # без командной строки — поток ядра
+    except actions.psutil.Error:
+        return None
+
+
+def ask_kill(sid: str, arg: str) -> tuple[dict | None, str]:
+    """Тот ли это процесс, что был в списке, и можно ли его остановить: (данные для подтверждения, вопрос или ошибка)."""
+    if not remote.KILL_RE.match(arg):
+        return None, _('неверная цель: {target}', target=arg)
+    pid, start = (int(x) for x in arg.split("-"))
+    if sid != LOCAL:   # агент сам сверит время запуска и список системных процессов
+        name = PROCS.get((sid, arg), ("", 0))[0]
+        if not name:
+            return None, _('Список процессов устарел, откройте его заново')
+        return {"name": name}, _('⛔ Остановить процесс <b>{escape}</b> (PID {pid})?', escape=html.escape(name), pid=pid)
+    try:
+        p = actions.psutil.Process(pid)
+        name, created, cmd = p.name(), p.create_time(), " ".join(p.cmdline())
+    except actions.psutil.Error:
+        return None, _('Процесс уже завершился')
+    if int(created) != start:
+        return None, _('Процесс уже завершился')
+    if pid <= 2 or not cmd or actions.is_protected(name):
+        return None, _('Это системный процесс, его останавливать нельзя')
+    return {"name": name, "created": created}, _('⛔ Остановить процесс <b>{escape}</b> (PID {pid})?\n'
+                                                 '<code>{escape2}</code>', escape=html.escape(name), pid=pid,
+                                                 escape2=html.escape(cmd[:150]))
 
 
 def log_targets(sid: str) -> list[dict]:
@@ -553,6 +605,7 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
     head = f"🖥 <b>{html.escape(title)}</b>\n"
     ctrs, svcs = action_targets(sid)
     warn = text = ""
+    extra: dict = {}
     if kind in ("ctr", "img") and arg not in ctrs:
         return 400, {"error": _('Контейнера {name} нет среди отслеживаемых', name=arg)}
     if kind == "svc" and arg not in svcs:
@@ -576,6 +629,14 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
                  'перезагружается.')
         if text:
             text += "\n\n" + html.escape(warn)
+    if kind == "kill":
+        found, text = ask_kill(sid, arg)
+        if found is None:
+            return 409, {"error": text}
+        extra = found
+        arg = arg.split("-")[0] if sid == LOCAL else arg
+        text = head + text + "\n\n" + _('Процесс получит просьбу завершиться и может закрыться не сразу. Службу или '
+                                        'контейнер сервер может запустить снова сам.')
     if kind == "reboot":
         arg = "" if sid == LOCAL else "-"
         warn = _('Сервер и все контейнеры будут недоступны 1–2 минуты.')
@@ -599,7 +660,7 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
         text = images.confirm_text(title, arg, images.image_of(images.LOCAL if sid == LOCAL else sid, arg))
     full_kind, full_arg = (kind, arg) if sid == LOCAL else ("r" + kind, f"{sid}{remote.SEP}{arg}")
     pending = actions.Pending(full_kind, full_arg, device_chat(dev))
-    token = ACT.ask(full_kind, full_arg, device_chat(dev))
+    token = ACT.ask(full_kind, full_arg, device_chat(dev), **extra)
     if not text:
         desc = html.escape(actions.describe(pending))
         text = head + desc[:1].upper() + desc[1:] + "?" + (f"\n{html.escape(warn)}" if warn else "")

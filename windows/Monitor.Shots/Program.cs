@@ -57,6 +57,7 @@ internal static class Shots
                 w.Go("servers", "local", view);
                 Shot(w, dir, "server-" + view);
             }
+            Kills(w, dir);
             w.Go("servers", "local", "logs");
             Wait(w);
             Find<LogsView>(w)!.Open("shop-bot-1");
@@ -111,6 +112,28 @@ internal static class Shots
         Click(d, "Отмена");
         Wait(w);
         if (d.Started || !_cancelled) Failed.Add("Отмена перезагрузки не дошла до бота");
+    }
+
+    /// <summary>«Остановить» есть у обычного процесса, нет у системного, и спрашивает бота именно о нём.</summary>
+    private static void Kills(MainWindow w, string dir)
+    {
+        w.Go("servers", "local", "procs");
+        Wait(w);
+        if (Button(w, "Остановить: systemd, PID 1") != null) Failed.Add("Кнопка у системного процесса");
+        // окно вопроса модальное: снимок и отмена — по таймеру, пока оно открыто
+        var asked = false;
+        w.Dispatcher.BeginInvoke(async () =>
+        {
+            await Task.Delay(1500);
+            if (Application.Current.Windows.OfType<ActionDialog>().FirstOrDefault() is not { } d) return;
+            asked = Button(d, "Да, выполнить") != null;
+            Shot(d, dir, "dialog-kill");
+            d.Close();
+        });
+        Click(w, "Остановить: python3, PID 1203");
+        if (!asked) Failed.Add("Остановка процесса: вопрос не появился");
+        w.Go("servers", "s2", "procs");   // бот старой версии: только текст
+        Shot(w, dir, "server-procs-oldbot");
     }
 
     /// <summary>Автообновление лога само спрашивает бота и держится низа.</summary>
@@ -301,11 +324,15 @@ internal static class Shots
                 new("s2", "server-2", false, Now, 6, 38, 22, 0, Traffic: new(1L << 30, 3L << 28, 30L << 30, 11L << 30)),
                 new("s3", "server-3", false, Now, NoLink: true, Error: "timeout")]),
             "/servers/local" or "/servers/s2" => new Card("local", "server-1", Card),
-            "/servers/local/procs" => new Procs("<b>🔝 Процессы по CPU</b>\n<pre>  PID  CPU%   RAM  ИМЯ\n 1203  12.4  310M  python3 bot.py --config /etc/very/long/path/config.yaml\n  881   3.1   84M  postgres\n    1   0.0   12M  systemd</pre>"),
+            "/servers/local/procs" => new Procs("<b>🔝 Процессы по CPU</b>\n<pre>  PID  CPU%   RAM  ИМЯ\n 1203  12.4  310M  python3 bot.py --config /etc/very/long/path/config.yaml\n  881   3.1   84M  postgres\n    1   0.0   12M  systemd</pre>", [
+                new(1203, "python3", 12.4, 4.1, "1203-1766500000"), new(881, "postgres", 3.1, 1.1, "881-1766500000"),
+                new(1204, "очень-длинное-имя-процесса-которое-не-помещается-в-строку-таблицы-и-обрезается", 0.2, 0.4, "1204-1"), new(1, "systemd", 0, 0.2)]),
+            "/servers/s2/procs" => new Procs("<b>🔝 Процессы по CPU</b>\n<pre>  CPU%  RAM%    PID  Имя\n   1.0   0.5    881  postgres</pre>"),
             "/servers/local/logs" when request.Contains("name=") => new Logs(Name: "shop-bot-1", Text: string.Join("\n", Enumerable.Range(1, 60).Select(i => $"2026-12-24 06:{i:00}:00 INFO запрос {i} обработан за {i * 7 % 90} мс"))),
             "/servers/local/logs" => new Logs([new("shop-bot-1"), new("shop-db-1"), new("docker", "svc")]),
             "/servers/local/actions" => new ActionsInfo(true, _allowed, ["shop-bot-1", "shop-db-1"], ["cron", "docker"]),
             "/actions/prepare" when request.Contains("kind=reboot") => new Prepared("t2", "🖥 <b>server-1</b>\nПерезагрузить сервер?\nСервер и все контейнеры будут недоступны 1–2 минуты.", true),
+            "/actions/prepare" when request.Contains("kind=kill&arg=1203-1766500000") => new Prepared("t3", "🖥 <b>server-1</b>\n⛔ Остановить процесс <b>python3</b> (PID 1203)?\n<code>python3 bot.py --config config.yaml</code>\n\nПроцесс получит просьбу завершиться и может закрыться не сразу. Службу или контейнер сервер может запустить снова сам."),
             "/actions/prepare" => new Prepared("t1", "🖥 <b>server-1</b>\nПерезапустить контейнер shop-bot-1?\nБот внутри будет недоступен несколько секунд."),
             "/actions/confirm" when request.Contains("t2") => new Confirmed(Stage: 2, Html: "⚠️ <b>Точно перезагрузить сервер?</b> Это второе и последнее подтверждение."),
             "/actions/confirm" => new Confirmed("t1", "перезапуск контейнера shop-bot-1"),

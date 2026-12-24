@@ -17,7 +17,11 @@ public record ServersResp(List<ServerItem>? Servers = null);
 
 public record Card(string Id = "", string Title = "", string Html = "");
 
-public record Procs(string Html = "");
+/// <summary>Процесс. Kill — цель для действия kill («PID-время запуска»), null — остановить нельзя (системный).</summary>
+public record ProcItem(int Pid = 0, string Name = "", double Cpu = 0, double Mem = 0, string? Kill = null);
+
+/// <summary>Items нет у бота старой версии: тогда показываем его текст.</summary>
+public record Procs(string Html = "", List<ProcItem>? Items = null);
 
 public record LogTarget(string Name = "", string Kind = "ctr");
 

@@ -175,6 +175,7 @@ def agent_args(kind: str, target: str) -> list[str] | None:
 
 
 KILL_RE = re.compile(r"^\d{1,10}-\d{1,20}$")   # «PID-время запуска» из procs агента
+AGENT_PROTECTED = ("monitor-agent", "fail2ban-server")   # на другом сервере не предлагаем и их
 KILL_NAMES: dict[tuple[str, str], str] = {}     # (сервер, «PID-START») → имя процесса для подтверждения
 
 
@@ -200,9 +201,7 @@ def kill_candidates(name: str, n: int = 8) -> tuple[list[dict] | None, str]:
     keep = []
     for r in rows:
         pname = str(r.get("name") or "?")
-        if int(r.get("pid") or 0) <= 2 or pname in actions.PROTECTED or pname.startswith(actions.PROTECTED_PREFIXES):
-            continue
-        if pname in ("monitor-agent", "fail2ban-server"):
+        if int(r.get("pid") or 0) <= 2 or actions.is_protected(pname) or pname in AGENT_PROTECTED:
             continue
         keep.append(r)
     keep = keep[:n]
@@ -717,25 +716,34 @@ def last_data(name: str) -> dict:
     return (last or {}).get("data") or {}
 
 
-def procs_text(name: str, by: str, n: int) -> str:
+def proc_rows(name: str, by: str, n: int) -> tuple[list[dict] | None, str]:
+    """Самые нагружающие процессы от агента: (строки, ошибка)."""
     srv = server(name)
     if srv is None:
-        return _('Сервера {name} нет в remote_servers', name=name)
+        return None, _('Сервера {name} нет в remote_servers', name=name)
     n = max(1, min(int(n), 30))
     ok, out = run_agent(srv, ["procs", "cpu" if by == "cpu" else "mem", str(n)], timeout=60)
     try:
         rows = json.loads(out) if ok else None
     except ValueError:
         rows = None
-    if rows is None:
-        return f"🖥 <b>{html.escape(label(name))}</b>\n❌ {html.escape(out)}"
+    return rows, "" if rows is not None else out
+
+
+def mem_percent(name: str, row: dict) -> float:
     total = (last_data(name).get("ram") or {}).get("total") or 0
+    return 100.0 * row.get("rss", 0) / total if total else 0.0
+
+
+def procs_text(name: str, by: str, n: int, found: tuple[list[dict] | None, str] | None = None) -> str:
+    rows, err = found or proc_rows(name, by, n)
+    if rows is None:
+        return f"🖥 <b>{html.escape(label(name))}</b>\n❌ {html.escape(err)}"
     title = "CPU" if by == "cpu" else "RAM"
     lines = [f"🖥 <b>{html.escape(label(name))}</b>", _('🔝 <b>Топ-{n} процессов по {title}</b>', n=n, title=title),
              _('<pre>  CPU%  RAM%    PID  Имя')]
     for r in rows:
-        mem = 100.0 * r.get("rss", 0) / total if total else 0.0
-        lines.append(f"{r.get('cpu', 0):6.1f} {mem:5.1f} {int(r.get('pid', 0)):6d}  "
+        lines.append(f"{r.get('cpu', 0):6.1f} {mem_percent(name, r):5.1f} {int(r.get('pid', 0)):6d}  "
                      f"{html.escape(str(r.get('name', '?'))[:28])}")
     lines.append("</pre>")
     return "\n".join(lines)

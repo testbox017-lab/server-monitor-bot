@@ -166,6 +166,14 @@ public static class Ui
         return b;
     }
 
+    /// <summary>Кнопки в ряд, лишние — на следующую строку.</summary>
+    public static WrapPanel Buttons(params Button[] buttons)
+    {
+        var p = new WrapPanel();
+        foreach (var b in buttons) { b.Margin = new Thickness(0, 0, 8, 4); p.Children.Add(b); }
+        return p;
+    }
+
     public static CheckBox Check(string text, bool on, Action<bool> set)
     {
         var c = new CheckBox { Content = Text(text), IsChecked = on };

@@ -5,7 +5,7 @@ using Monitor.Core;
 
 namespace Monitor.Win;
 
-/// <summary>Подключение ссылкой из бота (/app add ПК). Камеры для QR-кода на ПК нет — ссылка под ним копируется нажатием.</summary>
+/// <summary>Подключение ссылкой из бота (/app full ПК). Камеры для QR-кода на ПК нет — ссылка под ним копируется нажатием.</summary>
 public class SetupPage : UserControl
 {
     public SetupPage(Shell shell)
@@ -34,7 +34,8 @@ public class SetupPage : UserControl
             shell.SetupNotice == null ? null : Ui.Error(shell.SetupNotice),
             Ui.Title("Подключение к боту"),
             Ui.Text("1. В Telegram, в личном чате с ботом, отправьте команду:"),
-            Ui.BotText("<code>/app add ПК</code>"),
+            Ui.BotText("<code>/app full ПК</code>"),
+            Ui.Small("Так с ПК можно и управлять: перезапускать, чистить, ставить обновления. Только смотреть — /app add ПК."),
             Ui.Text("2. Бот пришлёт QR-код. Нажмите на ссылку под ним (monitorbot://…): она скопируется."),
             Ui.Text("3. Вернитесь сюда и нажмите кнопку. Ссылка действует несколько минут и только один раз."),
             paste, status, tailscale,

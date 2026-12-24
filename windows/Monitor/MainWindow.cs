@@ -139,7 +139,7 @@ public class MainWindow : Window
     {
         _readAt = DateTime.UtcNow;
         if (_page.Content is ServersPage s) s.Auto();
-        else if (Section is "alerts" or "incidents" or "notes") FindPage(_page)?.Reload();
+        else if (Section is "alerts" or "incidents" or "notes" or "allupd") FindPage(_page)?.Reload();
     }
 
     public static IPage? FindPage(DependencyObject? root) => Find<IPage>(root);

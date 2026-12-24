@@ -22,27 +22,87 @@ public static class Pages
         return d;
     }
 
-    public static UIElement Alerts(BotApi api) => new Loader<AlertsResp>(api, (a, ct) => a.Alerts(ct), r =>
+    /// <summary>Данные экрана и почему с этого ПК нельзя управлять (null — можно).</summary>
+    public record Acting<T>(T Data, string? Why);
+
+    /// <summary>Прочитать данные и сразу узнать, показывать ли кнопки действий.</summary>
+    public static async Task<Acting<T>> WithAccess<T>(BotApi a, Task<T> data, CancellationToken ct)
     {
-        var list = r.Alerts ?? [];
-        var items = new List<UIElement?>
+        var why = a.WhyNoActions(ct);
+        return new(await data, await why);
+    }
+
+    public static UIElement Hint(string why) => Ui.Card(Ui.Text("👁 " + why, 13));
+
+    /// <summary>Кнопка долгого запроса без подтверждения: пока он идёт — не нажать, ошибка — в note.</summary>
+    public static Button Work(string text, string busy, ContentControl note, Func<Task> run)
+    {
+        Button? b = null;
+        return b = Ui.Button(text, async () =>
         {
-            r.MutedUntil == null ? null : Ui.Text($"🔕 Уведомления бота выключены до {Fmt.Time(r.MutedUntil)}"),
-            r.MaintUntil == null ? null : Ui.Text($"🔧 Обслуживание до {Fmt.Time(r.MaintUntil)}"),
-            r.QuietHours ? Ui.Text("🌙 Тихие часы: приходят только критичные алерты") : null,
-        };
-        if (list.Count == 0) items.Add(Ui.Title("✅ Активных алертов нет"));
-        foreach (var a in list)
-        {
-            var marks = new[]
+            b!.IsEnabled = false;
+            note.Content = Ui.Small(busy);
+            try
             {
-                a.Since == null ? null : "уже " + Fmt.Ago(a.Since.Value, DateTimeOffset.Now),
-                a.Acked ? "✔ принято" : null, a.SnoozedUntil == null ? null : "💤 до " + Fmt.Time(a.SnoozedUntil),
-            }.Where(x => x != null);
-            items.Add(Ui.Card(Ui.Column(4, Ui.BotText(a.Text), Ui.Small(string.Join(" · ", marks))), "SystemFillColorCriticalBackgroundBrush"));
+                await run();
+                note.Content = null;
+            }
+            catch (ApiError e) { note.Content = Ui.Error(e.Message); }
+            finally { b.IsEnabled = true; }
+        });
+    }
+
+    public static UIElement Alerts(BotApi api)
+    {
+        var note = new ContentControl { Focusable = false };
+        Loader<Acting<AlertsResp>>? page = null;
+        async void Op(string op, string? key = null, string? sec = null)
+        {
+            try { note.Content = Ui.Text(await api.AlertOp(op, key, sec), 13); }
+            catch (ApiError e) { note.Content = Ui.Error(e.Message); }
+            ((FrameworkElement)note.Content).Margin = new Thickness(0, 0, 18, 8);
+            page!.Reload();
         }
-        return Ui.Column(10, [.. items]);
-    });
+        Button Do(string text, string op, string? key = null, string? sec = null) => Ui.Button(text, () => Op(op, key, sec));
+
+        page = new Loader<Acting<AlertsResp>>(api, (a, ct) => WithAccess(a, a.Alerts(ct), ct), x =>
+        {
+            var (r, act) = (x.Data, x.Why == null);
+            var list = r.Alerts ?? [];
+            var items = new List<UIElement?>
+            {
+                r.MutedUntil == null ? null : Ui.Text($"🔕 Уведомления бота выключены до {Fmt.Time(r.MutedUntil)}"),
+                r.MaintUntil == null ? null : Ui.Text($"🔧 Обслуживание до {Fmt.Time(r.MaintUntil)}"),
+                r.QuietHours ? Ui.Text("🌙 Тихие часы: приходят только критичные алерты") : null,
+                act ? Ui.Buttons([
+                    .. r.MutedUntil != null ? new[] { Do("🔔 Включить уведомления", "mute", sec: "off") }
+                        : [Do("🔕 Тишина 1 ч", "mute", sec: "3600"), Do("🔕 3 ч", "mute", sec: "10800"), Do("🌙 До утра", "mute", sec: "morning")],
+                    r.MaintUntil != null ? Do("✅ Закончить обслуживание", "maint", sec: "off") : Do("🔧 Обслуживание 30 мин", "maint", sec: "1800"),
+                    .. list.Count(a => !a.Acked) > 1 ? new[] { Do("✔ Принять все", "ackall") } : []]) : Hint(x.Why!),
+            };
+            if (list.Count == 0) items.Add(Ui.Title("✅ Активных алертов нет"));
+            foreach (var a in list)
+            {
+                var marks = new[]
+                {
+                    a.Since == null ? null : "уже " + Fmt.Ago(a.Since.Value, DateTimeOffset.Now),
+                    a.Acked ? "✔ принято" : null, a.SnoozedUntil == null ? null : "💤 до " + Fmt.Time(a.SnoozedUntil),
+                }.Where(m => m != null);
+                var buttons = new List<Button>();
+                if (act && !a.Acked) buttons.Add(Do("✔ Принял", "ack", a.Key));
+                if (act && a.SnoozedUntil == null) buttons.Add(Do("💤 На час", "snooze", a.Key, "3600"));
+                items.Add(Ui.Card(Ui.Column(6, Ui.BotText(a.Text), Ui.Small(string.Join(" · ", marks)), buttons.Count == 0 ? null : Ui.Buttons([.. buttons])),
+                    "SystemFillColorCriticalBackgroundBrush"));
+            }
+            if (act) items.Add(Ui.Small("«Принял» — не напоминать, пока проблема не исчезнет. Тишина и обслуживание действуют на весь бот: и в Telegram, и на телефоне."));
+            return Ui.Column(10, [.. items]);
+        });
+        var d = new DockPanel();
+        DockPanel.SetDock(note, Dock.Top);
+        d.Children.Add(note);
+        d.Children.Add(page);
+        return d;
+    }
 
     public static UIElement Incidents(BotApi api) => new Loader<IncidentsResp>(api, (a, ct) => a.Incidents(ct: ct), r =>
     {
@@ -61,11 +121,24 @@ public static class Pages
             Ui.Card(Ui.BotText(h.Html)),
             what == "stock" ? Ui.Small("Список наблюдения меняется в Telegram: «📦 Тарифы».") : null]));
 
-    public static UIElement Fleet(BotApi api) => new Loader<Fleet>(api, (a, ct) => a.Fleet(ct), f =>
-        Ui.Column(12, [Ui.Title(f.Summary), .. (f.Servers ?? []).Select(FleetCard),
-            Ui.Small("Установка обновлений — пока в Telegram («⬆️ Обновления») или в приложении на телефоне.")]));
+    public static UIElement Fleet(BotApi api)
+    {
+        Loader<Acting<Fleet>>? page = null;
+        void Run(string server, string kind, string arg = "") { if (ActionDialog.Run(api, server, kind, arg)) page!.Reload(); }
+        return page = new Loader<Acting<Fleet>>(api, (a, ct) => WithAccess(a, a.Fleet(ct), ct), x =>
+        {
+            var (f, act) = (x.Data, x.Why == null);
+            var note = new ContentControl { Focusable = false };
+            return Ui.Column(12, [Ui.Title(f.Summary),
+                act ? Ui.Buttons([.. (f.Install ?? []).Select(i => Ui.Button(i.Label, () => Run(BotApi.AllServers, "apt", i.Mode), accent: true)),
+                    Work("🔍 Проверить заново", "Проверяю, это до пары минут…", note, async () => { await api.RefreshUpdates(null); page!.Reload(); })]) : Hint(x.Why!),
+                note,
+                .. (f.Servers ?? []).Select(s => FleetCard(s, act, Run)),
+                Ui.Small("Установка идёт на серверах в фоне 1–5 минут, итог по каждому придёт уведомлением и в Telegram. Сами серверы не перезагружаются.")]);
+        });
+    }
 
-    private static Border FleetCard(FleetServer s)
+    private static Border FleetCard(FleetServer s, bool act, Action<string, string, string> run)
     {
         // отложенные пакеты бот уже описал отдельными строками
         var named = (s.Packages ?? []).Where(p => s.HeldLines is not { Count: > 0 } || !p.Held || p.Security);
@@ -77,7 +150,9 @@ public static class Pages
                 s.Held > 0 && s.HeldLines is not { Count: > 0 } ? Ui.Small($"⏸ отложено Ubuntu или apt: {s.Held}") : null,
                 s.Reboot ? Ui.Text("♻️ Нужна перезагрузка") : null,
                 s.Note == null ? null : Ui.Error("Не удалось обновить списки пакетов: " + s.Note),
-                s.ListsAt == null ? null : Ui.Small("Списки пакетов обновлены: " + Fmt.Time(s.ListsAt))]),
+                s.ListsAt == null ? null : Ui.Small("Списки пакетов обновлены: " + Fmt.Time(s.ListsAt)),
+                act && (s.CanReboot || s.Install is { Count: > 0 }) ? Ui.Buttons([.. (s.Install ?? []).Select(i => Ui.Button(i.Label, () => run(s.Id, "apt", i.Mode))),
+                    .. s.CanReboot ? new[] { Ui.Button("🔄 Перезагрузить", () => run(s.Id, "reboot", "")) } : []]) : null]),
             s.Error == null && s.Security > 0 ? "SystemFillColorCautionBackgroundBrush" : "CardBackgroundFillColorDefaultBrush");
     }
 
@@ -119,7 +194,7 @@ public class ServersPage : UserControl, IPage
     public void Auto()
     {
         _list.Reload();
-        if (_view == "card") MainWindow.FindPage(_detail)?.Reload();
+        if (_view is "card" or "updates") MainWindow.FindPage(_detail)?.Reload();
     }
 
     private UIElement List(ServersResp r)
@@ -147,7 +222,7 @@ public class ServersPage : UserControl, IPage
     {
         var id = Selected!;
         _detail.Content = Pages.Choice([("card", "🖥 Карточка"), ("procs", "🔝 Процессы"), ("logs", "📜 Логи"), ("updates", "📦 Обновления"),
-            ("banned", "🚫 IP")], _view, v => View(id, _view = v));
+            ("banned", "🚫 IP"), ("actions", "🧰 Действия")], _view, v => View(id, _view = v));
     }
 
     private UIElement View(string id, string view) => view switch
@@ -155,18 +230,77 @@ public class ServersPage : UserControl, IPage
         "procs" => Pages.Choice([("cpu", "По CPU"), ("mem", "По памяти")], "cpu",
             by => new Loader<Procs>(_api, (a, ct) => a.Procs(id, by, ct), p => Ui.Card(Ui.BotText(p.Html, wide: true)))),
         "logs" => new LogsView(_api, id),
-        "updates" => new Loader<UpdatesResp>(_api, (a, ct) => a.Updates(id, ct), u => Ui.Card(Ui.BotText(u.Html))),
-        "banned" => new Loader<Banned>(_api, (a, ct) => a.Banned(id, ct), BannedList),
+        "updates" => Updates(id),
+        "banned" => Banned(id),
+        "actions" => Actions(id),
         _ => new CardView(_api, id),
     };
 
-    private static UIElement BannedList(Banned b)
+    private UIElement Updates(string id)
     {
-        var ips = b.Ips ?? [];
-        return Ui.Column(8, Ui.Title((b.Source == "fail2ban" ? "🚫 Заблокировано fail2ban сейчас: " : "🚫 Заблокировано ботом (ufw): ") + ips.Count),
-            b.Error == null ? null : Ui.Error(b.Error),
-            ips.Count == 0 ? b.Error == null ? Ui.Text("Список пуст.") : null
-                : Ui.Card(Ui.BotText("<code>" + string.Join("\n", ips.Select(System.Net.WebUtility.HtmlEncode)) + "</code>")));
+        Loader<Pages.Acting<UpdatesResp>>? page = null;
+        return page = new Loader<Pages.Acting<UpdatesResp>>(_api, (a, ct) => Pages.WithAccess(a, a.Updates(id, ct), ct), x =>
+        {
+            var note = new ContentControl { Focusable = false };
+            return Ui.Column(10, x.Why != null ? Pages.Hint(x.Why) : Ui.Buttons([
+                    .. (x.Data.Install ?? []).Select(i => Ui.Button(i.Label, () => { if (ActionDialog.Run(_api, id, "apt", i.Mode)) page!.Reload(); }, accent: true)),
+                    Pages.Work("🔍 Проверить заново", "Выполняю apt update, это до пары минут…", note, async () => { await _api.RefreshUpdates(id); page!.Reload(); })]),
+                note, Ui.Card(Ui.BotText(x.Data.Html)));
+        });
+    }
+
+    private UIElement Banned(string id)
+    {
+        Loader<Pages.Acting<Banned>>? page = null;
+        void Run(string kind, string ip) { if (ActionDialog.Run(_api, id, kind, ip)) page!.Reload(); }
+        return page = new Loader<Pages.Acting<Banned>>(_api, (a, ct) => Pages.WithAccess(a, a.Banned(id, ct), ct), x =>
+        {
+            var (b, act) = (x.Data, x.Why == null);
+            var ips = b.Ips ?? [];
+            var ip = new TextBox { Width = 260, ToolTip = "IPv4 или IPv6" };
+            System.Windows.Automation.AutomationProperties.SetName(ip, "IP-адрес");
+            var ban = Ui.Button("🚫 Заблокировать", () => { if (ip.Text.Trim() != "") Run("ban", ip.Text.Trim()); });
+            return Ui.Column(8, Ui.Title((b.Source == "fail2ban" ? "🚫 Заблокировано fail2ban сейчас: " : "🚫 Заблокировано ботом (ufw): ") + ips.Count),
+                b.Error == null ? null : Ui.Error(b.Error),
+                act ? Ui.Row(8, ip, ban) : Pages.Hint(x.Why!),
+                ips.Count == 0 ? b.Error == null ? Ui.Text("Список пуст.") : null
+                    : !act ? Ui.Card(Ui.BotText("<code>" + string.Join("\n", ips.Select(System.Net.WebUtility.HtmlEncode)) + "</code>"))
+                    : Ui.Card(Ui.Column(6, [.. ips.Select(i => Line(i, Ui.Button("Снять", () => Run("unban", i))))])),
+                b.Source == "fail2ban" ? Ui.Small("Баны fail2ban снимаются сами через время, заданное на сервере.") : null);
+        });
+    }
+
+    /// <summary>«🧰 Действия»: каждое — вопрос от бота, подтверждение, итог (он же придёт в Telegram).</summary>
+    private UIElement Actions(string id)
+    {
+        void Run(string kind, string arg = "") => ActionDialog.Run(_api, id, kind, arg);
+        return new Loader<ActionsInfo>(_api, (a, ct) => a.Actions(id, ct), x =>
+        {
+            if (x.Why != null) return Pages.Hint(x.Why);
+            var (ctrs, svcs) = (x.Containers ?? [], x.Services ?? []);
+            return Ui.Column(12,
+                ctrs.Count == 0 ? null : Ui.Card(Ui.Column(8, [Ui.Text("🐳 Контейнеры", 15, bold: true), .. ctrs.Select(c =>
+                    Line(c, Ui.Button("Обновить образ", () => Run("img", c)), Ui.Button("Перезапустить", () => Run("ctr", c))))])),
+                svcs.Count == 0 ? null : Ui.Card(Ui.Column(8, [Ui.Text("⚙️ Службы", 15, bold: true), .. svcs.Select(s =>
+                    Line(s, Ui.Button("Перезапустить", () => Run("svc", s))))])),
+                Ui.Card(Ui.Column(8, Ui.Text("🖥 Сервер", 15, bold: true),
+                    Ui.Buttons(Ui.Button("🧹 Очистить от мусора", () => Run("clean")), Ui.Button("🔄 Перезагрузить сервер", () => Run("reboot"))))),
+                Ui.Small("Перед каждым действием приложение спросит подтверждение. Итог придёт и в Telegram."));
+        });
+    }
+
+    /// <summary>Имя слева, кнопки справа.</summary>
+    private static DockPanel Line(string name, params Button[] buttons)
+    {
+        var d = new DockPanel();
+        var right = Ui.Row(8, buttons);
+        for (var i = 0; i < buttons.Length; i++) System.Windows.Automation.AutomationProperties.SetName(buttons[i], $"{((TextBlock)buttons[i].Content).Text}: {name}");
+        DockPanel.SetDock(right, Dock.Right);
+        d.Children.Add(right);
+        var t = Ui.Text(name, wrap: false);
+        t.VerticalAlignment = VerticalAlignment.Center;
+        d.Children.Add(t);
+        return d;
     }
 }
 

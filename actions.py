@@ -19,6 +19,9 @@ LOG_KEEP_LINES = 5000
 # Как в помощнике monitor-bot-action: такие процессы он не останавливает
 PROTECTED = {"init", "dockerd", "docker-proxy", "dbus-daemon", "dbus-broker", "polkitd", "rsyslogd", "agetty",
              "ufw", "iptables", "nft", "chronyd", "monitor-bot-act"}
+# Не предлагаем и не останавливаем, хотя помощник мог бы: связь с приложениями (сам после SIGTERM не поднимется)
+# и агент хостинга
+KEEP = {"tailscaled", "qemu-ga"}
 PROTECTED_PREFIXES = ("systemd", "containerd", "sshd", "apt", "dpkg", "unattended-upgr")
 HELPER_ERRORS = {
     "refused: this IP has an open SSH session": N_('с этого IP сейчас открыта SSH-сессия, не блокирую'),
@@ -99,6 +102,8 @@ class Actions:
     def kill(self, pid: int, name: str, created: float) -> tuple[bool, str]:
         try:
             p = psutil.Process(pid)
+            if is_protected(name):   # кнопка из старого сообщения
+                return False, _('Это системный процесс, его останавливать нельзя')
             if p.name() != name or abs(p.create_time() - created) > 1:
                 return False, _('процесс уже завершился (PID занят другим процессом)')
         except psutil.NoSuchProcess:
@@ -234,8 +239,8 @@ def describe(p: Pending) -> str:
 
 
 def is_protected(name: str) -> bool:
-    """Системный процесс: помощник и агент его всё равно не остановят."""
-    return name in PROTECTED or name.startswith(PROTECTED_PREFIXES)
+    """Системный процесс: не останавливаем ни здесь, ни на других серверах."""
+    return name in PROTECTED or name in KEEP or name.startswith(PROTECTED_PREFIXES)
 
 
 def top_for_kill(n: int = 8) -> list[tuple[int, str, float, float]]:

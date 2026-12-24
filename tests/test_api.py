@@ -686,6 +686,14 @@ class ApiActionsTest(unittest.TestCase):
         self.assertEqual(st, 409)
         self.assertIn("системный", json.loads(body)["error"])
 
+    def test_kill_keeps_tailscale(self):
+        for name in ("tailscaled", "qemu-ga"):
+            self.assertTrue(api.actions.is_protected(name))
+            self.assertIsNone(api._local_kill(4242, name))
+            with mock.patch.object(api.actions.psutil, "Process"), mock.patch.object(api.ACT, "_helper") as h:
+                self.assertFalse(api.ACT.kill(4242, name, 1.0)[0])   # кнопка из старого сообщения в Telegram
+            h.assert_not_called()
+
     def test_kill_remote(self):
         api.PROCS.clear()
         rows = [{"pid": 100, "name": "node", "cpu": 40.0, "rss": 1 << 20, "start": 6},

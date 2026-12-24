@@ -33,7 +33,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
       - name: Тесты, lint (API новее minSdk), debug-APK и проверка релизной сборки (R8, без подписи)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: |
@@ -100,7 +100,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
         if: steps.ver.outputs.skip != 'true'
       - name: Ключ подписи из секретов
         if: steps.ver.outputs.skip != 'true'

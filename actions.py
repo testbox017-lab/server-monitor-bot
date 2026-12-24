@@ -233,6 +233,11 @@ def describe(p: Pending) -> str:
     }.get(p.kind, p.kind)
 
 
+def is_protected(name: str) -> bool:
+    """Системный процесс: помощник и агент его всё равно не остановят."""
+    return name in PROTECTED or name.startswith(PROTECTED_PREFIXES)
+
+
 def top_for_kill(n: int = 8) -> list[tuple[int, str, float, float]]:
     """[(pid, name, cpu%, create_time)] — кандидаты на остановку, без ядра и системных процессов."""
     procs = []
@@ -249,8 +254,8 @@ def top_for_kill(n: int = 8) -> list[tuple[int, str, float, float]]:
     for p in procs:
         try:
             name = p.info["name"] or "?"
-            if name in PROTECTED or name.startswith(PROTECTED_PREFIXES):
-                continue  # их помощник всё равно не остановит
+            if is_protected(name):
+                continue
             rows.append((p.info["pid"], name, p.cpu_percent(None), p.info["create_time"]))
         except psutil.Error:
             continue

@@ -246,7 +246,8 @@ def sort_ports(ports) -> list[str]:
     return sorted(ports, key=key)
 
 
-def top_processes(n: int = 10, by: str = "cpu") -> str:
+def top_rows(n: int = 10, by: str = "cpu") -> list[tuple[float, float, int, str]]:
+    """[(CPU %, RAM %, PID, имя)] — самые нагружающие процессы. Замер — секунда."""
     procs = list(psutil.process_iter(["pid", "name", "memory_percent"]))
     for p in procs:  # первый вызов cpu_percent всегда 0, поэтому замеряем за интервал
         try:
@@ -257,15 +258,20 @@ def top_processes(n: int = 10, by: str = "cpu") -> str:
     rows = []
     for p in procs:
         try:
-            rows.append((p.cpu_percent(None), p.info["memory_percent"] or 0, p.info["pid"], p.info["name"]))
+            rows.append((p.cpu_percent(None), p.info["memory_percent"] or 0, p.info["pid"], p.info["name"] or "?"))
         except psutil.Error:
             continue
     key = 0 if by == "cpu" else 1
     rows.sort(key=lambda r: r[key], reverse=True)
+    return rows[:n]
+
+
+def top_processes(n: int = 10, by: str = "cpu", rows: list | None = None) -> str:
+    rows = top_rows(n, by) if rows is None else rows
     title = "CPU" if by == "cpu" else "RAM"
     out = [_('🔝 <b>Топ-{n} процессов по {title}</b>', n=n, title=title), _('<pre>  CPU%  RAM%    PID  Имя')]
     for cpu, mem, pid, name in rows[:n]:
-        out.append(f"{cpu:6.1f} {mem:5.1f} {pid:6d}  {html.escape((name or '?')[:28])}")
+        out.append(f"{cpu:6.1f} {mem:5.1f} {pid:6d}  {html.escape(name[:28])}")
     out.append("</pre>")
     return "\n".join(out)
 

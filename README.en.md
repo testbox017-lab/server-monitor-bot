@@ -264,7 +264,7 @@ active alerts, incident log, report. The API is not exposed to the internet: it 
 
 Requests: `GET /api/v1/ping`, `/servers`, `/servers/ID` (`local` or another server's name), `/servers/ID/chart?period=24h`,
 `/alerts`, `/incidents?n=30`, `/report?period=d|w|m|pm` with the header `Authorization: Bearer TOKEN`.
-Actions (restart a container or service, update an image, cleanup, ban/unban an IP, reboot) are available only to a
+Actions (restart a container or service, update an image, cleanup, stop a process, ban/unban an IP, reboot) are available only to a
 device connected with `/app full Phone`. Each takes two steps, like the bot's buttons (`POST /api/v1/actions/prepare` →
 confirmation text, `POST /api/v1/actions/confirm`; reboot needs two confirmations), runs in the background
 (`GET /api/v1/actions/job`), and its start and result are also posted to Telegram. The action log marks them `app:Name`.

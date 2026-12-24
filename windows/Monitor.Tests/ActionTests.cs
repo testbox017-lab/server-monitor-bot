@@ -89,6 +89,19 @@ public class ActionTests
     }
 
     [Fact]
+    public async Task ProcessesAndKill()
+    {
+        using var bot = new FakeBot { Answer = p => p.StartsWith("GET") ? (200, """{"html":"x","items":[{"pid":7,"name":"node","cpu":1.5,"mem":2,"kill":"7-90"},{"pid":1,"name":"systemd","kill":null}]}""") : (200, """{"token":"t"}""") };
+        var items = (await bot.Api().Procs("s2", "cpu")).Items!;
+        Assert.Equal(new ProcItem(7, "node", 1.5, 2, "7-90"), items[0]);
+        Assert.Null(items[1].Kill);
+        await bot.Api().Prepare("s2", "kill", items[0].Kill!);
+        Assert.Equal("POST /actions/prepare?server=s2&kind=kill&arg=7-90", bot.Requests[1]);
+        bot.Answer = _ => (200, """{"html":"x"}""");   // бот старой версии
+        Assert.Null((await bot.Api().Procs("s2", "cpu")).Items);
+    }
+
+    [Fact]
     public async Task ActionsNeverRunFromSavedData()
     {
         using var dir = new TempDir();

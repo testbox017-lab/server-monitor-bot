@@ -154,9 +154,10 @@ class ApiTest(unittest.TestCase):
 
     def test_procs_and_logs(self):
         self.assertEqual(call("/api/v1/servers/local/procs?by=io", self.token)[0], 400)
-        with mock.patch.object(api.checks, "top_processes", return_value="<b>top</b>") as top:
+        with mock.patch.object(api.checks, "top_rows", return_value=[(1.0, 2.0, 1, "systemd")]) as top:
             st, _c, body = call("/api/v1/servers/local/procs?by=mem", self.token)
-        self.assertEqual((st, json.loads(body)["html"]), (200, "<b>top</b>"))
+        self.assertEqual(st, 200)
+        self.assertIn("systemd", json.loads(body)["html"])
         top.assert_called_once_with(api.PROCS_N, "mem")
         with mock.patch.object(api, "log_names", return_value=["web", "cron"]), \
                 mock.patch.object(api, "is_service_log", side_effect=lambda n: n == "cron"):
@@ -656,6 +657,65 @@ class ApiActionsTest(unittest.TestCase):
             prep = json.loads(self.post("/api/v1/actions/prepare?server=ovh&kind=reboot")[2])
             p = api.ACT.take(prep["token"], "app:Телефон")
             self.assertEqual((p.kind, p.arg), ("rreboot", "ovh|-"))
+
+    def test_kill_local(self):
+        import os
+        import psutil
+        me = psutil.Process()
+        rows = [(5.0, 1.0, me.pid, "python"), (0.0, 0.1, 1, "systemd"), (0.0, 0.1, me.pid, "dockerd")]
+        with mock.patch.object(api.checks, "top_rows", return_value=rows):
+            data = json.loads(call("/api/v1/servers/local/procs", self.read)[2])
+        target = f"{os.getpid()}-{int(me.create_time())}"
+        self.assertEqual([i["kill"] for i in data["items"]], [target, None, None])
+        self.assertIn("dockerd", data["html"])
+        url = "/api/v1/actions/prepare?server=local&kind=kill&arg="
+        self.assertEqual(self.post(url + target, self.read)[0], 403)
+        with mock.patch.object(api.actions, "is_protected", return_value=False):
+            prep = json.loads(self.post(url + target)[2])
+        self.assertIn(f"PID {me.pid}", prep["html"])
+        self.assertFalse(prep["two_step"])
+        p = api.ACT.take(prep["token"], "app:Телефон")
+        self.assertEqual((p.kind, p.arg, p.extra), ("kill", str(me.pid), {"name": me.name(), "created": me.create_time()}))
+        with mock.patch.object(api.ACT, "_helper", return_value=(True, "SIGTERM")) as h, mock.patch.object(api.ACT, "log"):
+            self.assertTrue(api.ACT.execute(p)[0])
+        h.assert_called_once_with("kill", str(me.pid), timeout=15)
+        self.assertEqual(self.post(url + f"{me.pid}-5")[0], 409)   # PID достался другому процессу
+        self.assertEqual(self.post(url + str(me.pid))[0], 409)
+        with mock.patch.object(api.actions, "is_protected", return_value=True):
+            st, _c, body = self.post(url + target)
+        self.assertEqual(st, 409)
+        self.assertIn("системный", json.loads(body)["error"])
+
+    def test_kill_remote(self):
+        api.PROCS.clear()
+        rows = [{"pid": 100, "name": "node", "cpu": 40.0, "rss": 1 << 20, "start": 6},
+                {"pid": 50, "name": "kworker/0:1", "cpu": 1.0, "rss": 0, "start": 7},
+                {"pid": 60, "name": "fail2ban-server", "cpu": 1.0, "rss": 9, "start": 8},
+                {"pid": 70, "name": "sshd", "cpu": 1.0, "rss": 9, "start": 9},
+                {"pid": 80, "name": "old-agent", "cpu": 1.0, "rss": 9}]
+        url = "/api/v1/actions/prepare?server=ovh&kind=kill&arg="
+        with mock.patch.object(api.remote, "servers", return_value=[{"name": "ovh", "host": "x"}]), \
+                mock.patch.object(api.remote, "server", return_value={"name": "ovh", "host": "x"}), \
+                mock.patch.object(api.remote, "last_data", return_value={"ram": {"total": 1 << 21}}), \
+                mock.patch.object(api.remote, "run_agent", return_value=(True, json.dumps(rows))) as ra:
+            self.assertEqual(self.post(url + "100-6")[0], 409)   # в списке его ещё не показывали
+            items = json.loads(call("/api/v1/servers/ovh/procs", self.read)[2])["items"]
+            self.assertEqual([i["kill"] for i in items], ["100-6", None, None, None, None])
+            self.assertEqual(items[0]["mem"], 50.0)
+            self.assertEqual(self.post(url + "70-9")[0], 409)
+            prep = json.loads(self.post(url + "100-6")[2])
+            self.assertIn("node", prep["html"])
+            p = api.ACT.take(prep["token"], "app:Телефон")
+            self.assertEqual((p.kind, p.arg), ("rkill", "ovh|100-6"))
+            self.assertIn("node", api.actions.describe(p))
+            ra.return_value = (True, "SIGTERM sent")
+            with mock.patch.object(api.ACT, "log"):
+                self.assertTrue(api.ACT.execute(p)[0])
+            self.assertEqual(ra.call_args.args[1], ["kill", "100", "6"])
+            ra.return_value = (False, "timeout")
+            data = json.loads(call("/api/v1/servers/ovh/procs", self.read)[2])
+            self.assertEqual(data["items"], [])
+            self.assertIn("timeout", data["html"])
 
     def test_app_full_command(self):
         upd = mock.MagicMock()

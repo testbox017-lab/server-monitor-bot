@@ -248,7 +248,7 @@ public class ServersPage : UserControl, IPage
     private UIElement View(string id, string view) => view switch
     {
         "procs" => Pages.Choice([("cpu", "По CPU"), ("mem", "По памяти")], "cpu",
-            by => new Loader<Procs>(_api, (a, ct) => a.Procs(id, by, ct), p => Ui.Card(Ui.BotText(p.Html, wide: true)))),
+            by => Processes(id, by)),
         "logs" => new LogsView(_api, id),
         "updates" => Updates(id),
         "banned" => Banned(id),
@@ -256,6 +256,46 @@ public class ServersPage : UserControl, IPage
         "actions" => Actions(id),
         _ => new CardView(_api, id),
     };
+
+    /// <summary>«🔝 Процессы»: таблица с кнопкой у тех, которые можно остановить.</summary>
+    private UIElement Processes(string id, string by)
+    {
+        Loader<Pages.Acting<Procs>>? page = null;
+        return page = new Loader<Pages.Acting<Procs>>(_api, (a, ct) => Pages.WithAccess(a, a.Procs(id, by, ct), ct), x =>
+        {
+            var (items, act) = (x.Data.Items ?? [], x.Why == null);
+            if (items.Count == 0)
+                return Ui.Column(10, Ui.Card(Ui.BotText(x.Data.Html, wide: true)), act && x.Data.Items == null
+                    ? Ui.Small("Чтобы останавливать процессы отсюда, обновите бота: в Telegram «Настройки → ⬆️ Обновление бота».") : null);
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (var i = 0; i < 4; i++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            void Cell(FrameworkElement e, int col)
+            {
+                e.VerticalAlignment = VerticalAlignment.Center;
+                if (col > 0) e.HorizontalAlignment = HorizontalAlignment.Right;
+                e.Margin = new Thickness(col == 0 ? 0 : 20, 3, 0, 3);
+                Grid.SetRow(e, g.RowDefinitions.Count - 1);
+                Grid.SetColumn(e, col);
+                g.Children.Add(e);
+            }
+            g.RowDefinitions.Add(new RowDefinition());
+            foreach (var (name, col) in new[] { ("Процесс", 0), ("CPU", 1), ("RAM", 2), ("PID", 3) }) Cell(Ui.Small(name), col);
+            foreach (var p in items)
+            {
+                g.RowDefinitions.Add(new RowDefinition { MinHeight = 38 });
+                Cell(Ui.Text(p.Name, wrap: false), 0);
+                Cell(Ui.Text($"{p.Cpu:0.0}%", bold: by == "cpu"), 1);
+                Cell(Ui.Text($"{p.Mem:0.0}%", bold: by == "mem"), 2);
+                Cell(Ui.Text(p.Pid.ToString()), 3);
+                if (!act || p.Kill == null) continue;
+                var stop = Ui.Button("Остановить", () => { if (ActionDialog.Run(_api, id, "kill", p.Kill)) page!.Reload(); });
+                System.Windows.Automation.AutomationProperties.SetName(stop, $"Остановить: {p.Name}, PID {p.Pid}");
+                Cell(stop, 4);
+            }
+            return Ui.Column(10, Ui.Card(g), act ? Ui.Small("Без кнопки — системные процессы: их бот не останавливает.") : Pages.Hint(x.Why!));
+        });
+    }
 
     private UIElement Updates(string id)
     {

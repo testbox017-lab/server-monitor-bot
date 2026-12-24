@@ -127,7 +127,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
 | `android/` | Приложение (Kotlin, Compose): вкладки, push (`Push.kt`), виды уведомлений и история (`Notes.kt`); две сборки — `tailnet` («Монитор») и `funnel` («Монитор · Funnel», `src/funnel/res`) |
-| `windows/` | Приложение для Windows (C#, WPF, .NET 10, Velopack): `Monitor.Core` — логика, `Monitor` — окно и трей, `Monitor.Tests`, `Monitor.Shots` — снимки экранов в CI; устройство — `windows/README.md`; CI и выпуски — `windows.yml` |
+| `windows/` | Приложение для Windows (C#, WPF, .NET 10 общий на ПК, Velopack): `Monitor.Core` — логика, `Monitor` — окно и трей, `Monitor.Tests`, `Monitor.Shots` — снимки экранов в CI; устройство — `windows/README.md`; CI и выпуски — `windows.yml` |
 | `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py`, `tests/test_fleet.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |

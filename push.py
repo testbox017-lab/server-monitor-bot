@@ -243,7 +243,7 @@ def access_token(sa: dict, now: float) -> str:
     return _TOKEN["value"]
 
 
-def plain(text: str) -> tuple[str, str]:
+def plain(text: str, limit: int = BODY_MAX) -> tuple[str, str]:
     """HTML-сообщение бота → заголовок (первая строка) и текст уведомления."""
     t = re.sub(r"<br\s*/?>", "\n", text or "")
     t = html.unescape(re.sub(r"<[^>]+>", "", t))
@@ -252,8 +252,8 @@ def plain(text: str) -> tuple[str, str]:
         return "", ""
     title = lines[0][:TITLE_MAX]
     body = "\n".join(lines[1:])
-    if len(body) > BODY_MAX:
-        body = body[:BODY_MAX - 1] + "…"
+    if len(body) > limit:
+        body = body[:limit - 1] + "…"
     return title, body
 
 

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- версия Windows в TargetFramework открывает WinRT: уведомления -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Monitor.Win</RootNamespace>
+    <AssemblyName>Monitor</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>   <!-- только ради значка в трее (NotifyIcon) -->
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>   <!-- сборка и на Linux -->
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <StartupObject>Monitor.Win.Program</StartupObject>
+    <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
+    <Version>0.0.1</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Монитор</Product>
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>   <!-- ThemeMode помечен как пробный; DPI задан в манифесте -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- свой Main: Velopack должен отработать до запуска WPF -->
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
+    <Content Include="icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Resource Include="icon.ico" />
+    <!-- одинаковые имена у WPF и WinForms: WinForms — только полным именем -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <ProjectReference Include="../Monitor.Core/Monitor.Core.csproj" />
+  </ItemGroup>
+</Project>

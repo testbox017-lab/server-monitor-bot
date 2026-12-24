@@ -1,0 +1,70 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Monitor.Core;
+
+namespace Monitor.Win;
+
+/// <summary>Настройки на этом ПК. Токен зашифрован ключом пользователя Windows (DPAPI): на другом ПК и под другим
+/// пользователем файл бесполезен.</summary>
+public class Settings
+{
+    public string? Url { get; set; }
+    public string? TokenEnc { get; set; }
+    public long? LastEvent { get; set; }
+    public HashSet<string> CatsOff { get; set; } = [];   // меняется целиком: читает и другой поток
+    public DateTimeOffset? PauseUntil { get; set; }
+    public bool TrayHintShown { get; set; }
+    public double[]? Bounds { get; set; }
+    public bool Maximized { get; set; }
+
+    private readonly Lock _gate = new();   // пишут и окно, и опрос бота
+    private string _path = "";
+
+    public static Settings Load(string dir)
+    {
+        var path = Path.Combine(dir, "settings.json");
+        Settings s;
+        try { s = Json.Read<Settings>(File.ReadAllBytes(path)) ?? new(); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
+        s._path = path;
+        return s;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            lock (_gate)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                Files.WriteAtomic(_path, Json.Write(this));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write("Настройки не сохранены: " + e.Message); }
+    }
+
+    public Connection? Connection()
+    {
+        if (Url == null || TokenEnc == null) return null;
+        try { return new(Url, Unprotect(TokenEnc)); }
+        catch (Exception e) when (e is CryptographicException or FormatException) { return null; }
+    }
+
+    public void SetConnection(Connection? c)
+    {
+        Url = c?.Url;
+        TokenEnc = c == null ? null : Protect(c.Token);
+        LastEvent = null;
+        Save();
+    }
+
+    public bool Paused => PauseUntil > DateTimeOffset.Now;
+
+    public static string Protect(string text) =>
+        Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(text), null, DataProtectionScope.CurrentUser));
+
+    public static string Unprotect(string data) =>
+        Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(data), null, DataProtectionScope.CurrentUser));
+}

@@ -1,0 +1,361 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Monitor.Core;
+
+namespace Monitor.Win;
+
+public static class Pages
+{
+    /// <summary>Экран с выбором сверху (период, вид) и данными под ним.</summary>
+    public static UIElement Choice<T>(IEnumerable<(T, string)> items, T first, Func<T, UIElement> view) where T : notnull
+    {
+        var body = new ContentControl { Content = view(first), Focusable = false };
+        var chips = Ui.Chips(items, first, v => body.Content = view(v));
+        var d = new DockPanel();
+        DockPanel.SetDock(chips, Dock.Top);
+        d.Children.Add(chips);
+        d.Children.Add(body);
+        return d;
+    }
+
+    public static UIElement Alerts(BotApi api) => new Loader<AlertsResp>(api, (a, ct) => a.Alerts(ct), r =>
+    {
+        var list = r.Alerts ?? [];
+        var items = new List<UIElement?>
+        {
+            r.MutedUntil == null ? null : Ui.Text($"🔕 Уведомления бота выключены до {Fmt.Time(r.MutedUntil)}"),
+            r.MaintUntil == null ? null : Ui.Text($"🔧 Обслуживание до {Fmt.Time(r.MaintUntil)}"),
+            r.QuietHours ? Ui.Text("🌙 Тихие часы: приходят только критичные алерты") : null,
+        };
+        if (list.Count == 0) items.Add(Ui.Title("✅ Активных алертов нет"));
+        foreach (var a in list)
+        {
+            var marks = new[]
+            {
+                a.Since == null ? null : "уже " + Fmt.Ago(a.Since.Value, DateTimeOffset.Now),
+                a.Acked ? "✔ принято" : null, a.SnoozedUntil == null ? null : "💤 до " + Fmt.Time(a.SnoozedUntil),
+            }.Where(x => x != null);
+            items.Add(Ui.Card(Ui.Column(4, Ui.BotText(a.Text), Ui.Small(string.Join(" · ", marks))), "SystemFillColorCriticalBackgroundBrush"));
+        }
+        return Ui.Column(10, [.. items]);
+    });
+
+    public static UIElement Incidents(BotApi api) => new Loader<IncidentsResp>(api, (a, ct) => a.Incidents(ct: ct), r =>
+    {
+        var list = r.Incidents ?? [];
+        if (list.Count == 0) return Ui.Text("Журнал пуст");
+        return Ui.Column(8, [.. list.Select(i => Ui.Card(Ui.Column(4, Ui.BotText(i.Text),
+            Ui.Small($"{Fmt.Time(i.Start)} · " + (i.End == null ? "🔴 идёт" : i.End == i.Start ? "" : "✅ до " + Fmt.Time(i.End))))))]);
+    });
+
+    public static UIElement Report(BotApi api) => Choice([("d", "Сутки"), ("w", "Неделя"), ("m", "Месяц"), ("pm", "Прошлый месяц")], "d",
+        p => new Loader<ReportResp>(api, (a, ct) => a.Report(p, ct),
+            r => Ui.Column(12, [.. (r.Html ?? []).Select(h => Ui.Card(Ui.BotText(h)))])));
+
+    public static UIElement Hosting(BotApi api, string what) => new Loader<Hosting>(api, (a, ct) => a.Hosting(what, ct), h =>
+        Ui.Column(12, [.. (h.Links ?? []).Select(l => Ui.Button(l.Text, () => Ui.OpenUrl(l.Url), accent: true)),
+            Ui.Card(Ui.BotText(h.Html)),
+            what == "stock" ? Ui.Small("Список наблюдения меняется в Telegram: «📦 Тарифы».") : null]));
+
+    public static UIElement Fleet(BotApi api) => new Loader<Fleet>(api, (a, ct) => a.Fleet(ct), f =>
+        Ui.Column(12, [Ui.Title(f.Summary), .. (f.Servers ?? []).Select(FleetCard),
+            Ui.Small("Установка обновлений — пока в Telegram («⬆️ Обновления») или в приложении на телефоне.")]));
+
+    private static Border FleetCard(FleetServer s)
+    {
+        // отложенные пакеты бот уже описал отдельными строками
+        var named = (s.Packages ?? []).Where(p => s.HeldLines is not { Count: > 0 } || !p.Held || p.Security);
+        var pkgs = named.Select(p => $"{(p.Security ? "🛡" : p.Held ? "⏸" : "•")} {p.Name}" +
+            (p.New == "" ? "" : p.Old == "" ? $" {p.New}" : $" {p.Old} → {p.New}")).ToList();
+        return Ui.Card(Ui.Column(6, [Ui.Text("🖥 " + s.Title, 15, bold: true), Ui.Text(s.State),
+                pkgs.Count == 0 ? null : Expander($"Пакеты: {pkgs.Count}", string.Join("\n", pkgs)),
+                .. (s.HeldLines ?? []).Select(l => Ui.Text(TgHtml.Plain(l))),
+                s.Held > 0 && s.HeldLines is not { Count: > 0 } ? Ui.Small($"⏸ отложено Ubuntu или apt: {s.Held}") : null,
+                s.Reboot ? Ui.Text("♻️ Нужна перезагрузка") : null,
+                s.Note == null ? null : Ui.Error("Не удалось обновить списки пакетов: " + s.Note),
+                s.ListsAt == null ? null : Ui.Small("Списки пакетов обновлены: " + Fmt.Time(s.ListsAt))]),
+            s.Error == null && s.Security > 0 ? "SystemFillColorCautionBackgroundBrush" : "CardBackgroundFillColorDefaultBrush");
+    }
+
+    private static Expander Expander(string title, string text) => new() { Header = Ui.Text(title), Content = Ui.Text(text, 13), Padding = new Thickness(8) };
+}
+
+/// <summary>«Серверы»: слева список, справа — выбранный сервер.</summary>
+public class ServersPage : UserControl, IPage
+{
+    private readonly BotApi _api;
+    private readonly Loader<ServersResp> _list;
+    private readonly ContentControl _detail = new() { Focusable = false };
+    private string _view = "card";
+
+    public string? Selected { get; private set; }
+
+    public ServersPage(BotApi api, string? server = null, string? view = null)
+    {
+        (_api, _view, Selected) = (api, view ?? "card", server);
+        Focusable = false;
+        _list = new Loader<ServersResp>(api, (a, ct) => a.Servers(ct), List);
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_detail, 1);
+        _detail.Margin = new Thickness(6, 0, 0, 0);
+        g.Children.Add(_list);
+        g.Children.Add(_detail);
+        Content = g;
+        if (server != null) Detail();
+    }
+
+    public void Reload()
+    {
+        _list.Reload();
+        MainWindow.FindPage(_detail)?.Reload();
+    }
+
+    public void Auto()
+    {
+        _list.Reload();
+        if (_view == "card") MainWindow.FindPage(_detail)?.Reload();
+    }
+
+    private UIElement List(ServersResp r)
+    {
+        var list = r.Servers ?? [];
+        if (Selected == null && list.Count > 0)
+        {
+            Selected = list[0].Id;
+            Detail();
+        }
+        return Ui.Column(8, [.. list.Select(s => Ui.CardButton(Row(s), s.Title, () => { Selected = s.Id; Detail(); }))]);
+    }
+
+    private static StackPanel Row(ServerItem s)
+    {
+        string Pct(string name, double? v) => v == null ? "" : $"{name} {v:0}%";
+        var nums = string.Join(" · ", new[] { Pct("CPU", s.Cpu), Pct("RAM", s.Ram), Pct("диск", s.Disk) }.Where(x => x != ""));
+        return Ui.Column(3, Ui.Text($"{(s.NoLink ? "📡" : s.Alerts > 0 ? "🔴" : "🟢")} {s.Title}", 15, bold: true),
+            nums == "" ? null : Ui.Text(nums, 13),
+            s.NoLink ? Ui.Text("⚠️ нет связи" + (s.Error == null ? "" : ": " + s.Error), 13) : s.Alerts > 0 ? Ui.Text($"алертов: {s.Alerts}", 13) : null,
+            s.Traffic is not { } t ? null : Ui.Small($"сутки ↓ {Fmt.Bytes(t.DayRx)} ↑ {Fmt.Bytes(t.DayTx)}\nмесяц ↓ {Fmt.Bytes(t.MonthRx)} ↑ {Fmt.Bytes(t.MonthTx)}"));
+    }
+
+    private void Detail()
+    {
+        var id = Selected!;
+        _detail.Content = Pages.Choice([("card", "🖥 Карточка"), ("procs", "🔝 Процессы"), ("logs", "📜 Логи"), ("updates", "📦 Обновления"),
+            ("banned", "🚫 IP")], _view, v => View(id, _view = v));
+    }
+
+    private UIElement View(string id, string view) => view switch
+    {
+        "procs" => Pages.Choice([("cpu", "По CPU"), ("mem", "По памяти")], "cpu",
+            by => new Loader<Procs>(_api, (a, ct) => a.Procs(id, by, ct), p => Ui.Card(Ui.BotText(p.Html, wide: true)))),
+        "logs" => new LogsView(_api, id),
+        "updates" => new Loader<UpdatesResp>(_api, (a, ct) => a.Updates(id, ct), u => Ui.Card(Ui.BotText(u.Html))),
+        "banned" => new Loader<Banned>(_api, (a, ct) => a.Banned(id, ct), BannedList),
+        _ => new CardView(_api, id),
+    };
+
+    private static UIElement BannedList(Banned b)
+    {
+        var ips = b.Ips ?? [];
+        return Ui.Column(8, Ui.Title((b.Source == "fail2ban" ? "🚫 Заблокировано fail2ban сейчас: " : "🚫 Заблокировано ботом (ufw): ") + ips.Count),
+            b.Error == null ? null : Ui.Error(b.Error),
+            ips.Count == 0 ? b.Error == null ? Ui.Text("Список пуст.") : null
+                : Ui.Card(Ui.BotText("<code>" + string.Join("\n", ips.Select(System.Net.WebUtility.HtmlEncode)) + "</code>")));
+    }
+}
+
+/// <summary>Карточка сервера и график над ней.</summary>
+public class CardView : UserControl, IPage
+{
+    private readonly Loader<Card> _card;
+    private readonly ChartView _chart;
+
+    public CardView(BotApi api, string id)
+    {
+        Focusable = false;
+        _chart = new ChartView(api, id);
+        _card = new Loader<Card>(api, (a, ct) => a.Card(id, ct), c =>
+        {
+            (_chart.Parent as Panel)?.Children.Remove(_chart);   // график — тот же, меняется только текст
+            return Ui.Column(12, _chart, Ui.Card(Ui.BotText(c.Html)));
+        });
+        Content = _card;
+    }
+
+    public void Reload()
+    {
+        _card.Reload();
+        _chart.Reload();
+    }
+}
+
+public class ChartView : UserControl
+{
+    private readonly BotApi _api;
+    private readonly string _id;
+    private readonly ContentControl _body = new() { Focusable = false, MinHeight = 120 };
+    private string _period = "24h";
+    private CancellationTokenSource? _cts;
+
+    public ChartView(BotApi api, string id)
+    {
+        (_api, _id) = (api, id);
+        Focusable = false;
+        Content = Ui.Column(4, Ui.Chips([("1h", "1 час"), ("24h", "24 часа"), ("7d", "7 дней")], _period,
+            p => { _period = p; _body.Content = null; Reload(); }), _body);
+        Loaded += (_, _) => { if (_cts == null) Reload(); };
+    }
+
+    public async void Reload()
+    {
+        _cts?.Cancel();
+        var ct = (_cts = new CancellationTokenSource()).Token;
+        if (_body.Content == null)
+        {
+            try { Show(await _api.Saved().Chart(_id, _period, ct)); }
+            catch (Exception e) when (e is NotSaved or ApiError) { _body.Content = Ui.Small("Загружаю график…"); }
+        }
+        try
+        {
+            var png = await _api.Chart(_id, _period, ct);
+            if (!ct.IsCancellationRequested) Show(png);
+        }
+        catch (ApiError e) { if (!ct.IsCancellationRequested && _body.Content is not Border) _body.Content = Ui.Small(e.Message); }
+        catch (OperationCanceledException) { }
+    }
+
+    private void Show(byte[] png)
+    {
+        var img = new BitmapImage();
+        img.BeginInit();
+        img.CacheOption = BitmapCacheOption.OnLoad;
+        img.StreamSource = new MemoryStream(png);
+        img.EndInit();
+        img.Freeze();
+        var pic = new Image { Source = img, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
+        RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality);
+        _body.Content = new Border { Child = pic, CornerRadius = new CornerRadius(8) };
+    }
+}
+
+/// <summary>Логи: список контейнеров и служб, затем строки выбранного. Ctrl+F — поиск, Enter — дальше.</summary>
+public class LogsView : UserControl, IPage
+{
+    private readonly BotApi _api;
+    private readonly string _id;
+
+    public LogsView(BotApi api, string id)
+    {
+        (_api, _id) = (api, id);
+        Focusable = false;
+        Targets();
+    }
+
+    public void Reload() => MainWindow.FindPage(Content as DependencyObject)?.Reload();
+
+    /// <summary>Esc: из лога — к списку. false — возвращаться некуда.</summary>
+    public bool Back()
+    {
+        if (Content is IPage) return false;
+        Targets();
+        return true;
+    }
+
+    private void Targets() => Content = new Loader<Logs>(_api, (a, ct) => a.LogTargets(_id, ct), r => (r.Targets ?? []).Count == 0
+        ? Ui.Text("Логов для просмотра нет: бот не следит ни за одним контейнером или службой.")
+        : Ui.Column(8, [.. r.Targets!.Select(t => Ui.Button((t.Kind == "svc" ? "⚙️ " : "🐳 ") + t.Name, () => Open(t.Name)))]));
+
+    public void Open(string name)
+    {
+        var find = new TextBox { Width = 220, VerticalAlignment = VerticalAlignment.Top, ToolTip = "Ctrl+F, Enter — следующее" };
+        System.Windows.Automation.AutomationProperties.SetName(find, "Поиск в логе");
+        var note = Ui.Small("");
+        note.VerticalAlignment = VerticalAlignment.Center;
+        TextBox? text = null;
+        find.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || text == null || find.Text == "") return;
+            var from = text.SelectionLength > 0 ? text.SelectionStart + 1 : 0;
+            var i = text.Text.IndexOf(find.Text, Math.Min(from, text.Text.Length), StringComparison.CurrentCultureIgnoreCase);
+            if (i < 0) i = text.Text.IndexOf(find.Text, StringComparison.CurrentCultureIgnoreCase);   // по кругу
+            note.Text = i < 0 ? "не найдено" : "";
+            if (i < 0) return;
+            text.Select(i, find.Text.Length);
+            text.ScrollToLine(text.GetLineIndexFromCharacterIndex(i));
+        };
+        var view = Pages.Choice([(50, "50 строк"), (200, "200 строк")], 50, tail => new Loader<Logs>(_api, (a, ct) => a.Logs(_id, name, tail, ct), r =>
+        {
+            text = new TextBox
+            {
+                Text = r.Text == "" ? "(пусто)" : r.Text, IsReadOnly = true, FontFamily = Ui.Mono, FontSize = 12.5, TextWrapping = TextWrapping.NoWrap,
+                AcceptsReturn = true, IsInactiveSelectionHighlightEnabled = true, VerticalContentAlignment = VerticalAlignment.Top,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            };
+            var t = text;
+            t.Loaded += (_, _) => t.ScrollToEnd();   // свежие строки — внизу
+            return t;
+        }, fill: true));
+        var head = Ui.Row(12, Ui.Button("← Все логи", Targets), Ui.Text("📜 " + name, 15, bold: true), Ui.Text("🔎"), find, note);
+        foreach (var i in new[] { 1, 2 }) ((FrameworkElement)head.Children[i]).VerticalAlignment = VerticalAlignment.Center;
+        head.Margin = new Thickness(0, 0, 0, 10);
+        var d = new DockPanel();
+        DockPanel.SetDock(head, Dock.Top);
+        d.Children.Add(head);
+        d.Children.Add(view);
+        d.CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => { find.Focus(); find.SelectAll(); }));
+        Content = d;
+        Dispatcher.BeginInvoke(() => find.Focus());
+    }
+}
+
+/// <summary>«Уведомления»: всё, что пришло на этот ПК, с фильтром по видам.</summary>
+public class NotesPage : UserControl, IPage
+{
+    private readonly NoteStore _store;
+    private readonly Action<Note> _open;
+    private string _cat = "";
+
+    public NotesPage(NoteStore store, Action<Note> open)
+    {
+        (_store, _open) = (store, open);
+        Focusable = false;
+        Reload();
+    }
+
+    public void Reload()
+    {
+        var all = _store.All;
+        var cats = Cat.All.Select(c => (c.Id, $"{c.Icon} {c.Label} {all.Count(n => n.Cat == c.Id)}")).Where(c => all.Any(n => n.Cat == c.Id));
+        var shown = all.Where(n => _cat == "" || n.Cat == _cat).ToList();
+        var items = new List<UIElement?>();
+        if (all.Count > 0) items.Add(Ui.Chips([("", $"Все {all.Count}"), .. cats], _cat, c => { _cat = c; Reload(); }));
+        if (shown.Count == 0) items.Add(Ui.Text(all.Count == 0 ? "Пока ничего не пришло. Здесь будут сообщения бота, по видам." : "Таких уведомлений нет."));
+        foreach (var day in shown.GroupBy(n => Fmt.At(n.Ts).Date))
+        {
+            items.Add(Ui.Text(day.Key.ToString("d MMMM, dddd", new System.Globalization.CultureInfo("ru")), bold: true));
+            items.AddRange(day.Select(n => Ui.CardButton(NoteText(n, 3), n.Head, () => _open(n))));
+        }
+        if (all.Count > 0) items.Add(Ui.Button("🗑 Очистить историю", () => { _store.Clear(); Reload(); }));
+        var body = Ui.Column(8, [.. items]);
+        body.Margin = new Thickness(0, 0, 18, 20);
+        Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+    }
+
+    public static StackPanel NoteText(Note n, int lines)
+    {
+        var text = n.Text == "" ? null : Ui.Text(n.Text, 13);
+        if (text != null)
+        {
+            text.MaxHeight = lines * 18;
+            text.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        return Ui.Column(2, Ui.Small(string.Join(" · ", new[] { n.Category.Icon + " " + n.Category.Label, Fmt.Time(n.Ts), n.Server }.Where(x => x != ""))),
+            Ui.Text(n.Head, bold: true), text);
+    }
+}

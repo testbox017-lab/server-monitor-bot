@@ -110,6 +110,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `cleanup.py` | «🧹 Очистка» (`cl:СЕРВЕР:…`, `/clean`): разбор `clean-scan`, выбор категорий (`SEL`), подтверждение, итог; экраны — в `remote_menu.py` (`send_clean`, `handle_clean`) |
 | `api.py` | API для приложения на телефоне (только чтение, JSON по HTTP на адресе Tailscale из `api:` в config.yaml, через Tailscale Funnel — если задан `funnel_url`; HTTP разбирается вручную на asyncio): токены устройств (`/app add|revoke`, QR-код, в `settings.json` → `api_devices` только SHA-256), бан IP после 10 неверных токенов, сообщение о новом IP устройства |
 | `push.py` | Push в приложение через FCM HTTP v1: секция `push:` (ключ сервисного аккаунта, `google-services.json`), JWT для OAuth2 (`cryptography`), копия каждого `broadcast` (хук `tgcore.PUSH`), токены устройств в `api_devices[].fcm` |
+| `events.py` | Лента сообщений для приложения на ПК: `GET /api/v1/events?after=ID`, хук `tgcore.EVENTS` (каждый `broadcast`, поля как в push), `events.db` в папке данных, последние 300, номера только растут; без секции `api:` не пишется |
 | `probes.py` | Внешние проверки HTTP/SSL/TCP/ping/DNS |
 | `images.py` | Новые версии образов Docker: образы контейнеров всех серверов (помощник `docker-images`, агент `images`) против реестра (анонимный HEAD манифеста), раз в день 10:30; кнопка «⬆️ Обновить» (`iu:СЕРВЕР:КОНТЕЙНЕР`), текст подтверждения и итога `image-update` |
 | `statusfeed.py` | Новости со страниц статуса хостингов (RSS/Atom, `status_feeds`) |
@@ -126,6 +127,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/fail2ban-remote.local` | fail2ban для второго сервера |
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
 | `android/` | Приложение (Kotlin, Compose): вкладки, push (`Push.kt`), виды уведомлений и история (`Notes.kt`); две сборки — `tailnet` («Монитор») и `funnel` («Монитор · Funnel», `src/funnel/res`) |
+| `windows/` | Приложение для Windows (C#, WPF, .NET 10, Velopack): `Monitor.Core` — логика, `Monitor` — окно и трей, `Monitor.Tests`, `Monitor.Shots` — снимки экранов в CI; устройство — `windows/README.md`; CI и выпуски — `windows.yml` |
 | `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py`, `tests/test_fleet.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
@@ -639,6 +641,12 @@ python -m unittest discover tests      # сейчас 627 тестов, ~2 ми�
   алерты в своих колонках (`widget_server_row.xml`), хранит последние данные, а не готовый текст. Уведомления: время последнего
   показанного по ключу (`Push.inOrder`) проверяется до выбора видов; скрытое «✅» убирает из шторки свою тревогу; группа — на вид
   (`cat:ВИД`). «Ещё» обновляется жестом вниз. Бот, помощник и агент не менялись.
+
+- 2026-12-24 — приложение для Windows на C# (выбор пользователя), этап 1: просмотр, трей, уведомления, автозапуск, обновление.
+  Связь — Funnel или Tailscale (галочка при подключении). FCM на Windows не работает: приложение раз в 30 с спрашивает
+  `GET /api/v1/events` (новый `events.py`), старый бот (404) — сравнивает `/alerts`. Выпуски `win-vX.Y.Z` и `win-latest` — prerelease,
+  номер — `win-version.sh` и `windows/version.txt`. Токен действий приложение пока не использует: действия — следующий этап.
+  Помощник и агент не менялись.
 
 ## Что осталось
 

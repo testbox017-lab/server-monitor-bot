@@ -30,6 +30,8 @@ QR_LINK_TTL секунд; через Tailscale он работает как ра
   GET /api/v1/servers/ID/procs?by=cpu    топ процессов (cpu или mem), HTML как в Telegram
   GET /api/v1/servers/ID/logs           чьи логи можно смотреть; ?name=…&tail=50 — сами строки (текст)
   GET /api/v1/alerts                    активные алерты, /mute, обслуживание, тихие часы
+  GET /api/v1/events[?after=ID]         лента сообщений бота для приложения на ПК (events.py): новее номера ID;
+                                        без after — только текущий номер
   GET /api/v1/incidents?n=30            журнал инцидентов
   GET /api/v1/report?period=d           отчёт (d, w, m, pm) — список HTML-сообщений
   GET /api/v1/servers/ID/actions        что можно сделать на сервере (контейнеры, службы)
@@ -73,6 +75,7 @@ from telegram.ext import ContextTypes
 import actions
 import checks
 import cleanup
+import events
 import history
 import fleet
 import images
@@ -811,6 +814,12 @@ async def route(method: str, target: str, headers: dict[str, str], ip: str,
             if no:
                 return no
             return _json(*alert_op(path[1], query, now))
+        if path == ["events"]:
+            try:
+                after = max(0, int(query["after"])) if "after" in query else None
+            except ValueError:
+                return _err(400, "after: number")
+            return _json(200, await asyncio.to_thread(events.since, after))
         if path == ["incidents"]:
             try:
                 n = max(1, min(int(query.get("n", "30")), 200))

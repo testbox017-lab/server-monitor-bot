@@ -1,0 +1,185 @@
+name: windows
+
+# Приложение для ПК (папка windows/): C#, WPF, установщик Velopack.
+# На PR — тесты, снимки экранов, сборка установщика, установка, самопроверка установленного и обновление поверх.
+# После мержа в main (если менялась windows/) — то же и выпуск: win-vX.Y.Z (номер — .github/scripts/win-version.sh) и
+# постоянный win-latest, откуда приложение берёт обновления. Оба — prerelease: по «Latest» обновляется Android.
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", ".github/workflows/windows.yml", ".github/scripts/win-version.sh"]
+  pull_request:
+    paths: ["windows/**", ".github/workflows/windows.yml", ".github/scripts/win-version.sh"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      done: ${{ steps.ver.outputs.done }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # теги win-v* — для номера версии и «Что нового»
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Тесты логики
+        run: dotnet test windows/Monitor.Tests -c Release
+      - name: Снимки экранов с поддельным ботом
+        timeout-minutes: 6
+        run: |
+          dotnet build windows/Monitor.Shots -c Release -o "$env:RUNNER_TEMP\shots-bin"
+          if ($LASTEXITCODE) { exit 1 }
+          & "$env:RUNNER_TEMP\shots-bin\Monitor.Shots.exe" "$env:RUNNER_TEMP\shots"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monitor-windows-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 14
+      - name: Снимки в журнале (артефакты из облачной сессии Claude не скачать)
+        if: always() && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          for f in *.png; do echo "PNG-BEGIN $f"; base64 -w 4000 "$f"; echo "PNG-END"; done
+      # Дальше — и при ошибке в снимках: за один прогон видно всё сразу. Выпуска без зелёного build не будет.
+      - name: Номер версии
+        id: ver
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash .github/scripts/win-version.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Установщик
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          last=$(git tag -l 'win-v[0-9]*' --sort=-v:refname | grep -vxF "win-v$VERSION" | head -1 || true)
+          if [ -n "$last" ]; then git log --no-merges -n 12 --format='• %s' "$last..HEAD" -- windows > notes.md
+          else echo "• Первый выпуск" > notes.md; fi
+          dotnet tool install -g vpk --version 1.2.161
+          pack() {   # $1 — номер, $2 — куда
+            dotnet publish windows/Monitor -c Release -r win-x64 --self-contained -o "publish-$1" -p:Version="$1"
+            vpk pack --packId Lab.Monitor --packVersion "$1" --packDir "publish-$1" --mainExe Monitor.exe \
+              --packTitle "Монитор" --packAuthors "testbox017-lab" --icon windows/Monitor/icon.ico \
+              --releaseNotes notes.md --noPortable --outputDir "$2"
+          }
+          pack 0.0.1 old      # прежняя версия — для проверки обновления
+          pack "$VERSION" out
+          ls -l old out; du -sh "publish-$VERSION"
+      - name: Установка прежней версии и самопроверка
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: |
+          $setup = (Get-ChildItem old\*Setup.exe).FullName
+          Start-Process $setup -ArgumentList '--silent' -Wait
+          $dir = "$env:LOCALAPPDATA\Lab.Monitor"
+          Get-ChildItem $dir, $dir\current -Filter *.exe | Select-Object FullName, Length | Format-Table -AutoSize | Out-String -Width 200
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:USERPROFILE\Desktop" -Recurse -Filter *.lnk | Select-Object FullName | Out-String -Width 200
+          Get-Process Monitor -ErrorAction SilentlyContinue | Stop-Process -Force   # после установки открывается сам
+          Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest1.txt" -Wait
+          Get-Content "$env:RUNNER_TEMP\selftest1.txt" -Encoding utf8
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest1.txt" -Pattern 'ИТОГ: OK' -Encoding utf8)) { exit 1 }
+      - name: Обновление поверх открытого приложения и самопроверка
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $dir = "$env:LOCALAPPDATA\Lab.Monitor"
+          Start-Process "$dir\current\Monitor.exe" -ArgumentList '--tray'
+          Start-Sleep 5
+          $p = Get-Process Monitor
+          "Память: {0:N0} МБ" -f ($p.WorkingSet64 / 1MB)
+          # второй запуск не открывает вторую копию
+          Start-Process "$dir\current\Monitor.exe"; Start-Sleep 4
+          if (@(Get-Process Monitor).Count -ne 1) { Write-Error 'Запустились две копии'; exit 1 }
+          $pkg = (Get-ChildItem out\*-full.nupkg).FullName
+          # Не -Wait: он ждал бы и само приложение, которое Update.exe снова открывает
+          $u = Start-Process "$dir\Update.exe" -ArgumentList 'apply', '--silent', '--package', "`"$pkg`"" -PassThru
+          if (-not $u.WaitForExit(90000)) { Get-Content "$dir\velopack.log" -Tail 40; Write-Error 'Обновление не закончилось'; exit 1 }
+          Start-Sleep 5
+          Get-Content "$dir\velopack.log" -Tail 25 -ErrorAction SilentlyContinue
+          if (-not (Get-Process Monitor -ErrorAction SilentlyContinue)) { Write-Error 'После обновления приложение не открылось'; exit 1 }
+          Get-Process Monitor -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest2.txt" -Wait
+          Get-Content "$env:RUNNER_TEMP\selftest2.txt" -Encoding utf8
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest2.txt" -Pattern 'ИТОГ: OK' -Encoding utf8)) { exit 1 }
+          if (-not (Select-String -Path "$env:RUNNER_TEMP\selftest2.txt" -Pattern "версия: $env:VERSION," -SimpleMatch -Encoding utf8)) { Write-Error 'Версия не сменилась'; exit 1 }
+      - name: Удаление
+        timeout-minutes: 3
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Lab.Monitor\Update.exe" -ArgumentList 'uninstall', '--silent' -Wait
+          Start-Sleep 3
+          if (Test-Path "$env:LOCALAPPDATA\Lab.Monitor\current\Monitor.exe") { Write-Error 'Приложение не удалилось'; exit 1 }
+          if (Test-Path 'HKCU:\Software\Classes\monitorpc') { Write-Error 'Протокол остался в реестре'; exit 1 }
+      - name: Журнал приложения
+        if: always()
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          Get-Content "$env:APPDATA\LabMonitor\log.txt" -Encoding utf8 -ErrorAction SilentlyContinue
+          exit 0
+      - name: Файлы выпуска
+        shell: bash
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir dist
+          cp out/*Setup.exe "dist/Monitor-Setup-$VERSION.exe"
+          cp out/*-full.nupkg out/releases.win.json dist/
+          cp notes.md "dist/Monitor-Setup-$VERSION.txt"
+          cd dist && sha256sum "Monitor-Setup-$VERSION.exe" > "Monitor-Setup-$VERSION.exe.sha256" && cat ./*.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monitor-windows
+          path: dist
+          retention-days: 14
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && needs.build.outputs.done != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: monitor-windows
+          path: dist
+      - name: Выпуск на GitHub
+        run: |
+          cd dist
+          SETUP="Monitor-Setup-$VERSION.exe"
+          gh release create "win-v$VERSION" "$SETUP" "$SETUP.sha256" "Monitor-Setup-$VERSION.txt" --target "$GITHUB_SHA" --prerelease \
+            --title "Монитор для Windows $VERSION" \
+            --notes "Установщик для Windows 10 и 11 (x64). Права администратора не нужны, приложение обновляется само."
+          if ! gh release view win-latest >/dev/null 2>&1; then
+            gh release create win-latest --target "$GITHUB_SHA" --prerelease --title "Монитор для Windows — последняя версия" \
+              --notes "Отсюда приложение берёт обновления. Установщик по постоянной ссылке: Monitor-Setup.exe."
+          fi
+          cp "$SETUP" Monitor-Setup.exe
+          # Сначала пакет, последним — список версий: иначе номер появится раньше файла
+          gh release upload win-latest ./*-full.nupkg Monitor-Setup.exe --clobber
+          gh release upload win-latest releases.win.json --clobber
+          # Старые пакеты не нужны: в списке версий только последняя. Прежний оставляем тем, кто качает его прямо сейчас
+          gh release view win-latest --json assets --jq '[.assets[] | select(.name | endswith(".nupkg"))] | sort_by(.createdAt) | reverse | .[2:] | .[].name' \
+            | while read -r f; do gh release delete-asset win-latest "$f" --yes; done

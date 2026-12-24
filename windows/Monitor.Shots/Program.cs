@@ -58,6 +58,7 @@ internal static class Shots
             Shot(w, dir, "server-log");
             shell.OpenNote(shell.Notes.Find(3)!);
             Shot(w, dir, "note");
+            w.CloseBanner();
         }
         if (shell.Feed!.State != FeedState.Ok) Failed.Add("Опрос бота: " + shell.Feed.State + " " + shell.Feed.Error);
         shell.Quit();

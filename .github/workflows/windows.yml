@@ -110,8 +110,12 @@ jobs:
           Start-Process "$dir\current\Monitor.exe"; Start-Sleep 4
           if (@(Get-Process Monitor).Count -ne 1) { Write-Error 'Запустились две копии'; exit 1 }
           $pkg = (Get-ChildItem out\*-full.nupkg).FullName
-          Start-Process "$dir\Update.exe" -ArgumentList 'apply', '--silent', '--package', "`"$pkg`"" -Wait
+          # Не -Wait: он ждал бы и само приложение, которое Update.exe снова открывает
+          $u = Start-Process "$dir\Update.exe" -ArgumentList 'apply', '--silent', '--package', "`"$pkg`"" -PassThru
+          if (-not $u.WaitForExit(90000)) { Get-Content "$dir\velopack.log" -Tail 40; Write-Error 'Обновление не закончилось'; exit 1 }
           Start-Sleep 5
+          Get-Content "$dir\velopack.log" -Tail 25 -ErrorAction SilentlyContinue
+          if (-not (Get-Process Monitor -ErrorAction SilentlyContinue)) { Write-Error 'После обновления приложение не открылось'; exit 1 }
           Get-Process Monitor -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Process "$dir\current\Monitor.exe" -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest2.txt" -Wait
           Get-Content "$env:RUNNER_TEMP\selftest2.txt" -Encoding utf8
@@ -126,7 +130,10 @@ jobs:
           if (Test-Path 'HKCU:\Software\Classes\monitorpc') { Write-Error 'Протокол остался в реестре'; exit 1 }
       - name: Журнал приложения
         if: always()
-        run: Get-Content "$env:APPDATA\LabMonitor\log.txt" -Encoding utf8 -ErrorAction SilentlyContinue; exit 0
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          Get-Content "$env:APPDATA\LabMonitor\log.txt" -Encoding utf8 -ErrorAction SilentlyContinue
+          exit 0
       - name: Файлы выпуска
         shell: bash
         env:

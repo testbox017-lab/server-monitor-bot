@@ -38,6 +38,7 @@ public class Loader<T> : UserControl, IPage where T : class
         DockPanel.SetDock(_status, Dock.Top);
         dock.Children.Add(_status);
         dock.Children.Add(_body);
+        if (!fill) _body.VerticalAlignment = VerticalAlignment.Top;   // карточка — по тексту, а не до низа окна
         Content = fill ? dock : new ScrollViewer { Content = dock, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         Loaded += (_, _) => { if (_cts == null) Reload(); };
         Unloaded += (_, _) => { _cts?.Cancel(); _cts = null; };

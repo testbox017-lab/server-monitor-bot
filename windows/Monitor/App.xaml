@@ -3,7 +3,7 @@
   <Application.Resources>
     <!-- Текст бота: выделяется и копируется, но выглядит как обычный текст -->
     <ControlTemplate x:Key="PlainText" TargetType="TextBoxBase">
-      <ScrollViewer x:Name="PART_ContentHost" Focusable="False" />
+      <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Padding="0" Margin="0" />
     </ControlTemplate>
   </Application.Resources>
 </Application>

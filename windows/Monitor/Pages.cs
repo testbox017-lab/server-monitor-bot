@@ -100,7 +100,7 @@ public class ServersPage : UserControl, IPage
         Focusable = false;
         _list = new Loader<ServersResp>(api, (a, ct) => a.Servers(ct), List);
         var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_detail, 1);
         _detail.Margin = new Thickness(6, 0, 0, 0);
@@ -301,8 +301,8 @@ public class LogsView : UserControl, IPage
             t.Loaded += (_, _) => t.ScrollToEnd();   // свежие строки — внизу
             return t;
         }, fill: true));
-        var head = Ui.Row(12, Ui.Button("← Все логи", Targets), Ui.Text("📜 " + name, 15, bold: true), find, note);
-        ((FrameworkElement)head.Children[1]).VerticalAlignment = VerticalAlignment.Center;
+        var head = Ui.Row(12, Ui.Button("← Все логи", Targets), Ui.Text("📜 " + name, 15, bold: true), Ui.Text("🔎"), find, note);
+        foreach (var i in new[] { 1, 2 }) ((FrameworkElement)head.Children[i]).VerticalAlignment = VerticalAlignment.Center;
         head.Margin = new Thickness(0, 0, 0, 10);
         var d = new DockPanel();
         DockPanel.SetDock(head, Dock.Top);

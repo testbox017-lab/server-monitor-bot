@@ -27,14 +27,23 @@ public static class Ui
         ["⛔"] = ("⛔", "SystemFillColorCriticalBrush"), ["🚫"] = ("🚫", "SystemFillColorCriticalBrush"),
     };
 
-    private static IEnumerable<Inline> Runs(string text)
+    // В обычном шрифте это тонкая стрелка, почти не видная рядом с другими значками
+    private static readonly FontFamily Emoji = new("Segoe UI Emoji");
+
+    private static IEnumerable<Inline> Runs(string text, bool tint = true)
     {
         text = text.Replace("\uFE0F", "");   // «цветной вид» значка: WPF его не умеет и рисует пустой квадрат
         var plain = 0;
         for (var i = 0; i < text.Length;)
         {
             var len = char.IsSurrogatePair(text, i) ? 2 : 1;
-            if (Marks.TryGetValue(text.Substring(i, len), out var m))
+            if (text[i] == '⬆')
+            {
+                if (i > plain) yield return new Run(text[plain..i]);
+                yield return new Run("⬆") { FontFamily = Emoji };
+                plain = i + len;
+            }
+            else if (tint && Marks.TryGetValue(text.Substring(i, len), out var m))
             {
                 if (i > plain) yield return new Run(text[plain..i]);
                 var r = new Run(m.Show);
@@ -47,13 +56,13 @@ public static class Ui
         if (plain < text.Length) yield return new Run(text[plain..]);
     }
 
-    public static TextBlock Text(string text, double size = 14, bool bold = false, string? brush = null, bool wrap = true)
+    public static TextBlock Text(string text, double size = 14, bool bold = false, string? brush = null, bool wrap = true, bool tint = true)
     {
         var t = new TextBlock { FontSize = size, TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap };
         if (!wrap) t.TextTrimming = TextTrimming.CharacterEllipsis;
         if (bold) t.FontWeight = FontWeights.SemiBold;
         if (brush != null) t.SetResourceReference(TextBlock.ForegroundProperty, brush);
-        t.Inlines.AddRange(Runs(text));
+        t.Inlines.AddRange(Runs(text, tint));
         return t;
     }
 
@@ -81,7 +90,7 @@ public static class Ui
             if (s.Style.HasFlag(TextStyle.Code)) { box.FontFamily = Mono; box.FontSize = 13; }
             p.Inlines.Add(box);
         }
-        var doc = new FlowDocument(p) { PagePadding = new Thickness(0), FontSize = 14, TextAlignment = TextAlignment.Left };
+        var doc = new FlowDocument(p) { PagePadding = new Thickness(0), FontFamily = SystemFonts.MessageFontFamily, FontSize = 14, TextAlignment = TextAlignment.Left };
         doc.SetResourceReference(FlowDocument.ForegroundProperty, "TextFillColorPrimaryBrush");
         if (wide)
         {
@@ -90,7 +99,7 @@ public static class Ui
         }
         var box2 = new RichTextBox(doc)
         {
-            IsReadOnly = true, IsDocumentEnabled = true, FontFamily = SystemFonts.MessageFontFamily,
+            IsReadOnly = true, IsDocumentEnabled = true, Padding = new Thickness(0), MinHeight = 0,
             HorizontalScrollBarVisibility = wide ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = true,
         };
@@ -170,7 +179,7 @@ public static class Ui
         var group = Guid.NewGuid().ToString();
         foreach (var (value, text) in items)
         {
-            var r = new RadioButton { Content = Text(text, 13, wrap: false), GroupName = group, IsChecked = value.Equals(selected), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 5, 12, 5) };
+            var r = new RadioButton { Content = Text(text, 13, wrap: false, tint: false), GroupName = group, IsChecked = value.Equals(selected), Margin = new Thickness(0, 0, 6, 8), Padding = new Thickness(10, 5, 10, 5) };
             r.SetResourceReference(FrameworkElement.StyleProperty, typeof(ToggleButton));
             // у нажатой кнопки фон — цвет Windows, и подпись должна поменяться вместе с ним
             void Paint() => ((TextBlock)r.Content).SetResourceReference(TextBlock.ForegroundProperty,

@@ -49,7 +49,7 @@ public class MainWindow : Window
             System.Windows.Automation.AutomationProperties.SetName(item, title);
             _nav.Items.Add(item);
         }
-        _nav.SelectionChanged += (_, _) => { if (!_picking && _nav.SelectedItem is ListBoxItem { Tag: string id }) Go(id); };
+        _nav.SelectionChanged += (_, _) => { if (!_picking && _nav.SelectedItem is ListBoxItem { Tag: string id }) { CloseBanner(); Go(id); } };
 
         var refresh = Ui.Button("🔄 Обновить", Reload);
         refresh.ToolTip = "F5";
@@ -172,7 +172,7 @@ public class MainWindow : Window
         _banner.Content = card;
     }
 
-    private bool CloseBanner()
+    public bool CloseBanner()
     {
         var was = _banner.Content != null;
         _banner.Content = null;

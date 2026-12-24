@@ -29,6 +29,16 @@ public class MainWindow : Window
     private readonly DispatcherTimer _timer;
     private DateTime _readAt;
     private bool _picking;
+    private readonly Grid _main = new();
+    private readonly ContentControl _lock = new() { Focusable = false, Visibility = Visibility.Collapsed };
+    private readonly DispatcherTimer _away = new();
+    private long? _leftAt;
+    private bool _asking;
+
+    /// <summary>Сколько окно может пробыть в трее или свёрнутым, прежде чем снова спросит Windows Hello.</summary>
+    public static TimeSpan LockAfter { get; set; } = TimeSpan.FromMinutes(1);
+
+    public bool Locked { get; private set; }
 
     public string Section { get; private set; } = "servers";
     public object? Page => _page.Content;
@@ -73,13 +83,13 @@ public class MainWindow : Window
         left.Children.Add(_state);
         left.Children.Add(_nav);
 
-        var g = new Grid();
+        var g = _main;
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(right, 1);
         g.Children.Add(left);
         g.Children.Add(right);
-        Content = g;
+        Content = new Grid { Children = { _main, _lock } };
 
         InputBindings.Add(new KeyBinding(NavigationCommands.Refresh, Key.F5, ModifierKeys.None));
         CommandBindings.Add(new CommandBinding(NavigationCommands.Refresh, (_, _) => Reload()));
@@ -97,8 +107,75 @@ public class MainWindow : Window
             Hide();
             _shell.HiddenToTray();
         };
+        _away.Tick += (_, _) => Lock();   // закрыть заранее: при показе окна данные не должны мелькнуть
+        IsVisibleChanged += (_, _) => Seen();
+        StateChanged += (_, _) => Seen();
+        Lock();
         ShowState();
         Go("servers");
+    }
+
+    // ---------- вход по Windows Hello ----------
+
+    /// <summary>Окно показали или убрали (трей, свёрнуто).</summary>
+    private void Seen()
+    {
+        _away.Stop();
+        if (!IsVisible || WindowState == WindowState.Minimized)
+        {
+            _leftAt ??= Environment.TickCount64;
+            _away.Interval = LockAfter;
+            _away.Start();
+            return;
+        }
+        if (Environment.TickCount64 - _leftAt >= LockAfter.TotalMilliseconds) Lock();   // ПК спал — таймер мог не успеть
+        _leftAt = null;
+        Dispatcher.BeginInvoke(Unlock, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>Спрятать экраны, не закрывая их: место в них не теряется. Уведомления приходят и без входа.</summary>
+    private void Lock()
+    {
+        _away.Stop();
+        if (Locked || !_shell.Settings.AppLock) return;
+        Locked = true;
+        foreach (var d in OwnedWindows.Cast<Window>().ToList()) d.Close();   // вопрос о действии — тоже за замком
+        _main.Visibility = Visibility.Collapsed;
+        _lock.Visibility = Visibility.Visible;
+        ShowLock(null);
+    }
+
+    private void ShowLock(string? error)
+    {
+        var open = Ui.Button("Открыть", Unlock, accent: true);
+        open.IsEnabled = !_asking;
+        open.HorizontalAlignment = HorizontalAlignment.Center;
+        var c = Ui.Column(14, Ui.Title("🔒 «Монитор» закрыт"), Ui.Text("Подтвердите, что это вы: отпечаток, лицо или PIN Windows."), open,
+            error == null ? null : Ui.Error(error));
+        c.MaxWidth = 420;
+        c.HorizontalAlignment = HorizontalAlignment.Center;
+        c.VerticalAlignment = VerticalAlignment.Center;
+        _lock.Content = c;
+    }
+
+    private async void Unlock()
+    {
+        if (!Locked || _asking || !IsVisible || WindowState == WindowState.Minimized) return;
+        _asking = true;
+        ShowLock(null);
+        var (no, temporary) = await Hello.State();
+        // Hello убрали из Windows: спросить нечем, а настройки — за этим же замком
+        var error = no == null ? await Hello.Ask(this, "Открыть «Монитор»") : temporary ? no + ". Попробуйте ещё раз." : null;
+        _asking = false;
+        if (error != null)
+        {
+            ShowLock(error);
+            return;
+        }
+        Locked = false;
+        _lock.Visibility = Visibility.Collapsed;
+        _lock.Content = null;
+        _main.Visibility = Visibility.Visible;
     }
 
     // ---------- экраны ----------

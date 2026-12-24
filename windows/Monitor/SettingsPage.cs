@@ -70,23 +70,29 @@ public class SettingsPage : UserControl, IPage
     {
         var s = _shell.Settings;
         var no = await Hello.Unavailable();
-        CheckBox? box = null;
-        box = Ui.Check("Спрашивать Windows Hello перед действиями на серверах", s.Hello ?? no == null, async on =>
+        // включить и выключить может только хозяин, иначе проверка ничего не стоит
+        CheckBox Switch(string text, bool now, string ask, Action<bool> set)
         {
-            // выключить может только хозяин, иначе проверка ничего не стоит
-            if (!on && no == null && await Hello.Ask(Window.GetWindow(this)!, "Выключить проверку перед действиями") != null)
+            CheckBox? box = null;
+            box = Ui.Check(text, now, async on =>
             {
-                box!.IsChecked = true;
-                return;
-            }
-            s.Hello = on;
-            s.Save();
-        });
-        box.IsEnabled = no == null || s.Hello == true;
-        _guard.Content = Ui.Column(6, Ui.Title("🔒 Защита"), box, Ui.Small(no != null
-            ? no + ". Настроить: Параметры Windows → Учётные записи → Варианты входа."
-            : "Лицо, отпечаток или PIN: перезапуск, очистка, обновления, блокировка IP, перезагрузка. После проверки не спрашивает 5 минут. " +
-              "«Принял» и «На час» у алертов — без проверки."));
+                if (no == null && await Hello.Ask(Window.GetWindow(this)!, ask) != null)
+                {
+                    box!.IsChecked = !on;
+                    return;
+                }
+                set(on);
+                s.Save();
+            });
+            box.IsEnabled = no == null || now;   // без Hello можно только выключить
+            return box;
+        }
+        _guard.Content = Ui.Column(6, Ui.Title("🔒 Защита"),
+            no == null ? Ui.Small("Лицо, отпечаток или PIN Windows Hello.") : Ui.Small(no + ". Настроить: Параметры Windows → Учётные записи → Варианты входа."),
+            Switch("Спрашивать при открытии приложения", s.AppLock, "Вход в «Монитор»", on => s.AppLock = on),
+            Ui.Small("При запуске и если окно было в трее или свёрнуто дольше минуты. Уведомления и кнопки в них работают без проверки."),
+            Switch("Спрашивать перед действиями на серверах", s.Hello ?? no == null, "Проверка перед действиями", on => s.Hello = on),
+            Ui.Small("Перезапуск, очистка, обновления, блокировка IP, перезагрузка. После любой проверки 5 минут не спрашивает."));
     }
 
     /// <summary>Вид: показывать ли и с каким звуком. Новый звук сразу слышно.</summary>

@@ -5,30 +5,37 @@ using Windows.Security.Credentials.UI;
 
 namespace Monitor.Win;
 
-/// <summary>Windows Hello (лицо, отпечаток, PIN) перед действиями на сервере: за разблокированный ПК мог сесть кто угодно.
-/// Удачная проверка действует пять минут.</summary>
+/// <summary>Windows Hello (лицо, отпечаток, PIN) при открытии окна и перед действиями на сервере: за разблокированный ПК мог
+/// сесть кто угодно. Удачная проверка избавляет действия от вопроса на пять минут.</summary>
 public static class Hello
 {
     private const long KeepMs = 5 * 60_000;
     private static long? _okAt;
 
-    /// <summary>Почему Hello нельзя спросить, или null — можно.</summary>
-    public static async Task<string?> Unavailable()
+    /// <summary>Почему Hello нельзя спросить (null — можно) и временно ли это. Подменяется в Monitor.Shots.</summary>
+    public static Func<Task<(string? No, bool Temporary)>> State { get; set; } = ReadState;
+
+    /// <summary>Само окно Windows: null — это хозяин, иначе — почему нет. Подменяется в Monitor.Shots.</summary>
+    public static Func<Window, string, Task<string?>> Request { get; set; } = RequestWindows;
+
+    public static async Task<string?> Unavailable() => (await State()).No;
+
+    private static async Task<(string?, bool)> ReadState()
     {
         try
         {
             return await UserConsentVerifier.CheckAvailabilityAsync() switch
             {
-                UserConsentVerifierAvailability.Available => null,
-                UserConsentVerifierAvailability.DisabledByPolicy => "Windows Hello запрещён настройками этого ПК",
-                UserConsentVerifierAvailability.DeviceBusy => "Windows Hello сейчас занят",
-                _ => "Windows Hello на этом ПК не настроен",
+                UserConsentVerifierAvailability.Available => (null, false),
+                UserConsentVerifierAvailability.DisabledByPolicy => ("Windows Hello запрещён настройками этого ПК", false),
+                UserConsentVerifierAvailability.DeviceBusy => ("Windows Hello сейчас занят", true),
+                _ => ("Windows Hello на этом ПК не настроен", false),
             };
         }
         catch (Exception e)
         {
             Log.Write("Windows Hello: " + e.Message);
-            return "Windows Hello не отвечает";
+            return ("Windows Hello не отвечает", true);
         }
     }
 
@@ -42,12 +49,17 @@ public static class Hello
 
     public static async Task<string?> Ask(Window owner, string message)
     {
+        var no = await Request(owner, message);
+        if (no == null) _okAt = Environment.TickCount64;
+        return no;
+    }
+
+    private static async Task<string?> RequestWindows(Window owner, string message)
+    {
         try
         {
             var r = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(new WindowInteropHelper(owner).Handle, message);
-            if (r != UserConsentVerificationResult.Verified) return "Windows Hello не подтвердил, что это вы.";
-            _okAt = Environment.TickCount64;
-            return null;
+            return r == UserConsentVerificationResult.Verified ? null : "Windows Hello не подтвердил, что это вы.";
         }
         catch (Exception e)
         {

@@ -67,6 +67,7 @@ internal static class Shots
             shell.OpenNote(shell.Notes.Find(3)!);
             Shot(w, dir, "note");
             w.CloseBanner();
+            Locks(shell, w, dir);
         }
         app.ThemeMode = ThemeMode.Light;
         _allowed = false;
@@ -136,6 +137,63 @@ internal static class Shots
         shell.Open([ToastXml.ActUri("ack", 1, shell.Settings.ActSecret)]);
         Wait(w);
         if (Asked() != 1) Failed.Add("«Принял» из уведомления не дошло до бота");
+    }
+
+    /// <summary>Вход по Windows Hello: закрывается после трея, отказ не открывает, место на экране не теряется.</summary>
+    private static void Locks(Shell shell, MainWindow w, string dir)
+    {
+        var (state, request, after) = (Hello.State, Hello.Request, MainWindow.LockAfter);
+        string? answer = "Windows Hello не подтвердил, что это вы.";
+        var asked = 0;
+        Hello.State = () => Task.FromResult<(string?, bool)>((null, false));
+        Hello.Request = (_, _) => { asked++; return Task.FromResult<string?>(answer); };
+        var main = (UIElement)((Panel)w.Content).Children[0];
+        void Expect(bool locked, int times, string when)
+        {
+            if (w.Locked != locked || main.IsVisible == locked || asked != times) Failed.Add($"Замок, {when}: закрыт {w.Locked}, экран виден {main.IsVisible}, вопросов {asked}");
+        }
+        shell.Settings.AppLock = true;
+        w.Go("settings");
+        Wait(w);
+        Find<ScrollViewer>((DependencyObject)w.Page!)!.ScrollToEnd();
+        Shot(w, dir, "settings-guard");
+        w.Hide();
+        Wait(w);
+        shell.ShowWindow();
+        Wait(w);
+        Expect(false, 0, "вернулись сразу");
+        MainWindow.LockAfter = TimeSpan.FromMilliseconds(300);
+        w.Hide();
+        Wait(w);
+        if (!w.Locked) Failed.Add("Замок: окно в трее не закрылось");
+        shell.ShowWindow();
+        Shot(w, dir, "locked");
+        Expect(true, 1, "отказ");
+        shell.OpenNote(shell.Notes.Find(2)!);
+        Wait(w);
+        Expect(true, 1, "уведомление при закрытом окне");
+        w.Go("settings");
+        var page = w.Page;
+        answer = null;
+        Click(w, "Открыть");
+        Wait(w);
+        Expect(false, 2, "подтвердили");
+        if (w.Page != page) Failed.Add("Замок: экран открыт заново");
+        w.CloseBanner();
+        w.WindowState = WindowState.Minimized;
+        Wait(w);
+        var d = w.Locked;
+        Hello.State = () => Task.FromResult<(string?, bool)>(("занят", true));
+        w.WindowState = WindowState.Normal;
+        Wait(w);
+        if (!d) Failed.Add("Замок: свёрнутое окно не закрылось");
+        Expect(true, 2, "Hello занят");
+        Hello.State = () => Task.FromResult<(string?, bool)>(("не настроен", false));
+        Click(w, "Открыть");
+        Wait(w);
+        Expect(false, 2, "Hello убрали из Windows");
+        shell.Settings.AppLock = false;
+        (Hello.State, Hello.Request, MainWindow.LockAfter) = (state, request, after);
     }
 
     /// <summary>Новое уведомление не сбрасывает прокрутку истории.</summary>

@@ -355,6 +355,13 @@ Messaging (сообщения без звука в Telegram — в тихий к
    на уведомления), выключить — «Ещё → 🔔 Push-уведомления». Токен устройства хранится в `settings.json` у его записи,
    устаревший бот забывает сам. Нужна библиотека `cryptography` (есть в `requirements.txt`).
 
+## Приложение для Windows
+
+«Монитор» для ПК: те же экраны, что на телефоне (пока только просмотр), значок в трее и уведомления Windows. Установщик —
+[Monitor-Setup.exe](https://github.com/testbox017-lab/server-monitor-bot/releases/download/win-latest/Monitor-Setup.exe), подключение —
+`/app add ПК` и «📋 Вставить ссылку»; Tailscale на ПК не нужен, если у бота включён Funnel. Приложение раз в 30 с спрашивает бота
+о новых сообщениях (`GET /api/v1/events`, последние 300 хранятся в `events.db`). Подробности — [windows/README.md](windows/README.md).
+
 ## Установка
 1. Создайте бота у @BotFather и получите токен.
 2. На сервере:

@@ -31,7 +31,6 @@
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <PackageReference Include="Velopack" Version="1.2.161" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <ProjectReference Include="../Monitor.Core/Monitor.Core.csproj" />
   </ItemGroup>
 </Project>

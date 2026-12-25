@@ -173,31 +173,38 @@ def add_device(name: str, now: float | None = None, scope: str = "read") -> str:
     scope: read — только смотреть, actions — ещё и действия с подтверждением."""
     token = "mb_" + secrets.token_urlsafe(32)
     now = now or time.time()
-    old = find_device(name) or {}
-    rest = [d for d in devices() if d["name"].lower() != name.lower()]
     # Режим push («только тревоги») остаётся. FCM-токен — нет: имя мог получить другой телефон, а прежний
     # (потерянный) не должен получать уведомления; приложение после подключения пришлёт свой токен само.
-    keep = {"push_mode": old["push_mode"]} if old.get("push_mode") else {}
     # Токен из QR-кода: qr_until — до какого времени его можно обменять через Funnel (POST /link)
-    S.set("api_devices", rest + [{"name": name, "hash": token_hash(token), "scope": scope,
-                                  "created": int(now), "qr_until": int(now + QR_LINK_TTL), **keep}])
+    def put(cur):
+        cur = push.devices(cur or [])
+        old = next((d for d in cur if d["name"].lower() == name.lower()), {})
+        keep = {"push_mode": old["push_mode"]} if old.get("push_mode") else {}
+        return [d for d in cur if d["name"].lower() != name.lower()] + [
+            {"name": name, "hash": token_hash(token), "scope": scope, "created": int(now),
+             "qr_until": int(now + QR_LINK_TTL), **keep}]
+    S.update("api_devices", put)
     return token
 
 
 def set_qr_msg(name: str, chat_id: int, msg_id: int) -> None:
     """Запомнить сообщение с QR-кодом: после обмена токена (POST /link) бот сразу его удалит."""
-    S.set("api_devices", [dict(d, qr_msg=[int(chat_id), int(msg_id)]) if d["name"] == name else d for d in devices()])
+    push.change_devices(lambda d: dict(d, qr_msg=[int(chat_id), int(msg_id)]) if d["name"] == name else d)
 
 
 def link_device(dev: dict, now: float | None = None) -> tuple[str, list | None]:
     """Обмен токена из QR-кода на постоянный: запись переносится под хеш нового токена, поля qr_* убираются.
     Возвращает (новый токен, [chat_id, msg_id] сообщения с QR или None)."""
     token = "mb_" + secrets.token_urlsafe(32)
-    dev = find_device(dev["name"]) or dev   # свежая запись: _seen только что дописал в неё IP
+    dev = find_device(dev["name"]) or dev
     msg = dev.get("qr_msg")
-    new = {k: v for k, v in dev.items() if not k.startswith("qr_")}
-    new.update(hash=token_hash(token), linked=int(now or time.time()))
-    S.set("api_devices", [new if d["name"] == dev["name"] else d for d in devices()])
+
+    def one(d: dict) -> dict:   # от свежей записи: _seen только что дописал в неё IP
+        if d["name"] != dev["name"]:
+            return d
+        return {k: v for k, v in d.items() if not k.startswith("qr_")} | {
+            "hash": token_hash(token), "linked": int(now or time.time())}
+    push.change_devices(one)
     return token, (list(msg) if isinstance(msg, list) and len(msg) == 2 else None)
 
 
@@ -217,14 +224,13 @@ def note_way(dev: dict, web: bool) -> None:
     if dev.get("way"):
         return
     way = "web" if web else "net"
-    S.set("api_devices", [dict(d, way=way) if d["name"] == dev["name"] else d for d in devices()])
+    push.change_devices(lambda d: dict(d, way=way) if d["name"] == dev["name"] else d)
 
 
 def revoke_device(name: str) -> bool:
-    rest = [d for d in devices() if d["name"].lower() != name.strip().lower()]
-    if len(rest) == len(devices()):
+    if find_device(name) is None:
         return False
-    S.set("api_devices", rest)
+    push.change_devices(lambda d: None if d["name"].lower() == name.strip().lower() else d)
     SEEN.pop(name, None)
     return True
 
@@ -610,7 +616,9 @@ def prepare(sid: str, kind: str, arg: str, dev: dict) -> tuple[int, dict]:
         return 400, {"error": _('Контейнера {name} нет среди отслеживаемых', name=arg)}
     if kind == "svc" and arg not in svcs:
         return 400, {"error": _('Службу {name} перезапускать нельзя: её нет в списке разрешённых', name=arg)}
-    if kind in ("ban", "unban") and not security.public_ip(arg):
+    # разблокировать на своём сервере можно и подсеть: автобан закрывает /24 целиком
+    if kind in ("ban", "unban") and not (security.public_ip(arg) or
+                                         (kind == "unban" and sid == LOCAL and security.public_net(arg))):
         return 400, {"error": _('Это не публичный IP-адрес: {ip}', ip=arg)}
     if kind == "apt":
         if arg not in pkgupdates.MODES:
@@ -953,7 +961,7 @@ def _seen(name: str, ip: str, funnel: bool = False) -> None:
     before = ips.get(way)
     if last != ip or before != ip:
         ips[way] = ip
-        S.set("api_devices", [dict(d, ip=ip, ips=ips) if d["name"] == name else d for d in devices()])
+        push.change_devices(lambda d: dict(d, ip=ip, ips=ips) if d["name"] == name else d)
     if before == ip or (funnel and before):
         return
     log.info("API: устройство %s с %s", name, ip)

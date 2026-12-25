@@ -27,6 +27,10 @@ EDITABLE = ("thresholds", "check_interval_sec", "services", "containers", "proce
             "stock_watch", "stock_ovh_subsidiary", "stock_loud_night", "billing_currency",
             "api_devices")
 
+# Что «Сбросить к config.yaml» не трогает: это не настройки, а данные, которые иначе вводить заново
+KEEP_ON_RESET = ("api_devices", "stock_watch", "stock_ovh_subsidiary", "server_name", "server_titles",
+                 "autoban_whitelist")
+
 DEFAULTS = {
     "check_interval_sec": 60,
     "notify_on_start": True,
@@ -226,9 +230,16 @@ class Settings:
                 self._save()
             self._merge()
 
-    def reset(self) -> None:
+    def update(self, key: str, fn) -> None:
+        """Прочитать, изменить (fn от копии нынешнего значения) и сохранить под одной блокировкой: параллельные
+        изменения списка (подключение телефона, push-токен, отзыв) не затирают друг друга."""
         with self._lock:
-            self.overrides = {}
+            self.set(key, fn(copy.deepcopy(self.cfg.get(key))))
+
+    def reset(self, keep: tuple = ()) -> None:
+        """Снова значения из config.yaml. keep — какие изменения из Telegram оставить (KEEP_ON_RESET)."""
+        with self._lock:
+            self.overrides = {k: v for k, v in self.overrides.items() if k in keep}
             self._save()
             self._merge()
 

@@ -51,6 +51,7 @@ class Actions:
         self.log_path = log_path
         self.helper = helper or HELPER  # при вызове, а не при импорте: тесты подменяют HELPER
         self.pending: dict[str, Pending] = {}
+        self.after = None  # что сделать после удачного действия (ставит tgcore)
 
     # ---------- подтверждения ----------
 
@@ -165,6 +166,8 @@ class Actions:
         else:
             res = (False, _('неизвестное действие'))
         self.log(p, *res)
+        if res[0] and self.after is not None:
+            self.after(p)
         return res
 
     # ---------- журнал ----------

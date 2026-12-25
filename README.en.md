@@ -17,7 +17,7 @@ The **Settings** menu (saved to `settings.json`, previous version in `settings.j
 - quiet hours: at night only critical alerts (a service, container or process went down);
 - reminders about an unresolved problem (30 / 60 / 180 min);
 - daily summary at 09:00 or 20:00;
-- reset to the values from `config.yaml`.
+- reset to the values from `config.yaml` (asks first; connected phones and PCs, “📦 Plans”, server names and the autoban whitelist are kept).
 
 **🌐 Sites and ports** in settings and `/probe`: external checks. `/probe https://example.com` adds a website, `/probe https://example.com/health | OK` also looks for text on the page, `/probe tcp://host:5432` checks a port, `ping://host` and `dns://name` do ping and DNS. Results show up under "Services".
 
@@ -210,7 +210,7 @@ Note: Docker bypasses ufw for published container ports (`-p 8080:80`). Close th
 ## Backups
 
 `/backup` or **Settings → 💾 Backups**.
-- **Bot backup** daily at 03:45: `config.yaml`, `settings.json`, `state.json`, `actions.log` and a live copy of `metrics.db`, kept 14 copies in `/var/lib/monitor_bot/backups`.
+- **Bot backup** daily at 03:45: `config.yaml`, `settings.json`, `state.json`, `actions.log`, a live copy of `metrics.db` and the history of other servers (`metrics-NAME.db`), kept 14 copies in `/var/lib/monitor_bot/backups`.
 - **Other backups**: folders listed in `/etc/monitor-bot/backup-watch` with a maximum age. The bot warns if the newest backup is too old, missing, or much smaller than the previous one.
 - **📤 Send**: the bot backup or the newest backup from any watched folder arrives as a Telegram file (up to 45 MB), optionally daily.
 - **Copies on a PC**: a Windows PC pulls the latest backups once a day over SSH with a key restricted to a single command (`pull-stream`), checks SHA256 sums and keeps 30 copies. Setup scripts are in `deploy/pc/`. The bot warns if the PC hasn't pulled for more than 3 days.

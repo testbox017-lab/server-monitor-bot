@@ -1002,7 +1002,7 @@ class SecurityTest(unittest.TestCase):
     def test_muted_and_quiet(self):
         self.ssh = SSH_LOG
         self.ev(T0)
-        self.assertEqual(self.ev(T0 + 60, muted=True), [])
+        self.assertEqual({a.send for a in self.ev(T0 + 60, muted=True)}, {"journal"})   # только в журнал
         self.assertEqual(self.st.ssh_checked, T0 + 60)     # отметка сдвинулась, старое после тишины не прилетит
         self.st.ssh_checked = T0 + 100
         a = self.ev(T0 + 200, quiet=True)
@@ -1427,7 +1427,7 @@ class BotButtonsTest(unittest.TestCase):
              mock.patch.object(pkgupdates, "upgradable", return_value=[]):
             while todo:
                 d = todo.pop()
-                if d in seen or d == "set:reset":
+                if d in seen or d == "set:reset:yes":
                     continue
                 seen.add(d)
                 q, upd = self.press(d)
@@ -1456,8 +1456,14 @@ class BotButtonsTest(unittest.TestCase):
         self.assertEqual(b.CFG["check_interval_sec"], 300)
         saved = json.loads((TMP / "settings.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["remind_min"] if "remind_min" in saved else 60, 60)
-        self.press("set:reset")
+        b.S.set("server_titles", {"ovh": "Лондон"})
+        q, _upd = self.press("set:reset")   # сначала вопрос: одно нажатие ничего не стирает
+        self.assertEqual(b.CFG["thresholds"]["cpu"], 85)
+        self.assertIn("set:reset:yes", self.all_callbacks(q.edit_message_text.await_args.kwargs["reply_markup"]))
+        self.press("set:reset:yes")
         self.assertEqual(b.CFG["thresholds"]["cpu"], 90)
+        self.assertEqual(b.CFG["server_titles"], {"ovh": "Лондон"})   # данные остаются
+        b.S.reset()
 
     def test_alert_kb_logs_button(self):
         b = self.bot
@@ -1693,7 +1699,7 @@ class BotButtonsTest(unittest.TestCase):
         alerts = [checks.Alert(f"🚨 проблема {i} <x>", f"svc:s{i}", "alert") for i in range(5)]
         sent = []
 
-        async def fake_broadcast(bot, text, markup=None, silent=False, kind="alert", key=None):
+        async def fake_broadcast(bot, text, markup=None, silent=False, kind="alert", key=None, apps=True):
             sent.append((text, markup))
         with mock.patch.object(checks, "step", return_value=alerts), \
              mock.patch.object(updater, "last_result", return_value=None), \
@@ -2554,7 +2560,8 @@ class ReviewFixesTest(unittest.TestCase):
         text = ("Failed password for root from 1.1.1.1 port 1 ssh2\n"
                 "Accepted publickey for root from 203.0.113.5 port 2 ssh2: ED25519 SHA256:x\n")
         out = security.events(cfg, st, T0 + 60, True, False, ssh_text_fn=lambda since: text)
-        self.assertEqual(out, [])                         # молчим
+        self.assertEqual([a.send for a in out], ["journal"])   # молчим, но в журнал запишем
+        self.assertEqual(len(st.late), 1)                       # и скажем, когда тишина закончится
         self.assertEqual(st.ssh_failed[0][1:], ["1.1.1.1", 1])  # но попытки посчитаны (автобан работает)
         self.assertIn("203.0.113.5", st.known_ips)
 

@@ -515,7 +515,7 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
     """События по свежим ответам агентов: входы по SSH, подбор пароля, новые открытые порты.
     Как у своего сервера (security.events), только с именем другого сервера в заголовке."""
     import security
-    from checks import Alert
+    from checks import Alert, late_event
     out: list = []
     for srv in servers(cfg):
         name = srv["name"]
@@ -537,12 +537,12 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> list:
                     continue
                 new = ip not in known and ip not in state.known_ips  # с этого IP уже входили на главный сервер
                 known[ip] = now
-                if muted or not (new or cfg.get("ssh_alert_all_logins")):
+                if not (new or cfg.get("ssh_alert_all_logins")):
                     continue
                 tag = _('с нового IP') if new else ""
-                out.append(Alert(_('🔐 Вход по SSH: {user} {tag} {ip} ({method})',
-                                   user=user, tag=tag, ip=ip, method=method).replace("  ", " "),
-                                 None, "event", server=name))
+                a = Alert(_('🔐 Вход по SSH: {user} {tag} {ip} ({method})',
+                            user=user, tag=tag, ip=ip, method=method).replace("  ", " "), None, "event", server=name)
+                out.append(late_event(cfg, state, a, now) if muted else a)
                 state.log.append([now, f"{name}{SEP}ssh:{ip}"])
             fl = state.remote_ssh_failed.setdefault(name, [])
             fl += [[now, ip, n] for ip, n in failed.items()]
@@ -613,11 +613,9 @@ def container_events(cfg: dict, state, now: float, srv: dict, data: dict, muted:
                              f"{name}{SEP}deploy:{c}", "event", "journal", server=name))
             state.log.append([now, f"{name}{SEP}deploy:{c}"])
             continue
-        if muted:
-            continue
         extra = _(' (автоперезапуск Docker, всего {restarts})', restarts=i["restarts"]) if i.get("restarts") else ""
         out.append(Alert(_('🔁 Контейнер {name} перезапустился{extra}', name=c, extra=extra),
-                         f"{name}{SEP}log:{c}", "event", server=name))
+                         f"{name}{SEP}log:{c}", "event", "journal" if muted else "loud", server=name))
         state.log.append([now, f"{name}{SEP}restart:{c}"])
 
     out += _log_alerts(cfg, state, now, name, watched, data.get("ctr_logs"), "log", muted, quiet)
@@ -685,10 +683,9 @@ def service_events(cfg: dict, state, now: float, srv: dict, data: dict, muted: b
             state.log.append([now, f"{name}{SEP}boot:{svc}"])
             continue
         if prev_restarts is not None and restarts > prev_restarts:
-            if not muted:
-                out.append(Alert(_('🔁 Служба {name} упала, systemd перезапустил её (всего {n})',
-                                   name=svc, n=restarts), f"{name}{SEP}slog:{svc}", "event", server=name))
-                state.log.append([now, f"{name}{SEP}restart:{svc}"])
+            out.append(Alert(_('🔁 Служба {name} упала, systemd перезапустил её (всего {n})', name=svc, n=restarts),
+                             f"{name}{SEP}slog:{svc}", "event", "journal" if muted else "loud", server=name))
+            state.log.append([now, f"{name}{SEP}restart:{svc}"])
             continue
         out.append(Alert(_('🚀 Служба {name} перезапущена вручную или обновлена', name=svc),
                          f"{name}{SEP}deploy:{svc}", "event", "journal", server=name))
@@ -708,6 +705,8 @@ def servers_text(cfg: dict, state=None) -> str:
 
 UPDATES: dict[str, dict] = {}   # имя → {"ts": когда проверяли, "pkgs": [{name, security}]}
 UPDATES_EVERY = 6 * 3600
+UPDATES_TRIED: dict[str, float] = {}   # имя → когда список получить не удалось
+UPDATES_RETRY = 1800   # и через сколько спросить снова: иначе опрос шёл бы на каждой проверке, раз в минуту
 
 
 def last_data(name: str) -> dict:
@@ -874,15 +873,20 @@ def update_events(cfg: dict, state, now: float, muted: bool, quiet: bool) -> lis
     for srv in servers(cfg):
         name = srv["name"]
         cached = UPDATES.get(name)
-        if name not in LAST or name in ERRORS:
+        if name not in LAST or name in ERRORS or 0 <= now - UPDATES_TRIED.get(name, 0) < UPDATES_RETRY:
             continue
         if cached and cached.get("stale"):
             if updates_settled(name):
-                check_updates(name, force=True)  # установка закончилась — обновляем карточку, без напоминаний
+                # установка закончилась — обновляем карточку, без напоминаний
+                if check_updates(name, force=True) is None:
+                    UPDATES_TRIED[name] = now
             continue
         if cached and now - cached["ts"] < UPDATES_EVERY:
             continue
-        pkgs = check_updates(name, force=True) or []
+        pkgs = check_updates(name, force=True)
+        if pkgs is None:
+            UPDATES_TRIED[name] = now
+            continue
         sec = [p["name"] for p in pkgs if p.get("security")]
         if sec and not muted and not quiet and now - state.remote_upd_alert_at.get(name, 0) >= 86400:
             state.remote_upd_alert_at[name] = now

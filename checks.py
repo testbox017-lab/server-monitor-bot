@@ -806,7 +806,7 @@ def local_key(key: str) -> str:
 def is_critical(key: str) -> bool:
     """Критичные алерты приходят и в тихие часы. Недоступность другого сервера и его агента («имя|down», «имя|agent») тоже."""
     k = local_key(key)
-    return k.startswith(CRITICAL_PREFIXES) or (k in ("down", "agent") and k != key)
+    return k.startswith(CRITICAL_PREFIXES) or k == "docker" or (k in ("down", "agent") and k != key)
 
 
 @dataclass
@@ -891,6 +891,8 @@ class AlertState:
     status_files_last: list = field(default_factory=list)      # последний ответ status-files (для отчёта)
     err_digest: dict = field(default_factory=dict)             # сводка ошибок за сутки (errdigest.py)
     remote_apt: dict = field(default_factory=dict)             # другой сервер → идущая установка пакетов (fleet.py)
+    unsure: dict[str, int] = field(default_factory=dict)       # «docker», «svc:…» → проверок подряд без ответа
+    late: list = field(default_factory=list)                   # события во время тишины, о которых напишем после неё
     qr_pending: list = field(default_factory=list)             # сообщения с QR-кодом /app: [[chat_id, msg_id, удалить в]]
 
     path: Path | None = field(default=None, repr=False, compare=False)
@@ -962,9 +964,32 @@ def key_label(key: str) -> str:
         return _('копии на ПК')
     if key in ("time", "clock"):
         return _('часы сервера')
+    if key == "docker":
+        return "Docker"
     if key == "disk_forecast":
         return _('прогноз диска')
     return key.split(":", 1)[-1]
+
+
+UNSURE_AFTER = 2   # столько проверок подряд Docker или systemd не отвечает — тогда это проблема, а не заминка
+
+
+def _unsure(state: "AlertState", key: str) -> int:
+    """Состояние узнать не удалось: сколько проверок подряд."""
+    state.unsure[key] = state.unsure.get(key, 0) + 1
+    return state.unsure[key]
+
+
+def _held(state: "AlertState", key: str, problem: str) -> str | None:
+    """Пока узнать не удалось, остаётся прежний результат: ни новой тревоги, ни ложного «✅ Восстановлено»."""
+    return state.problems.get(key) or problem if key in state.since or key in state.active else None
+
+
+def _keep_active(state: "AlertState", res: dict, match) -> None:
+    """Группа проверок сломалась целиком: её активные алерты остаются как есть, а не забываются молча."""
+    for key in state.active:
+        if match(key) and state.problems.get(key):
+            res.setdefault(key, state.problems[key])
 
 
 def evaluate(cfg: dict, state: "AlertState | None" = None) -> dict[str, str | None]:
@@ -997,12 +1022,33 @@ def evaluate(cfg: dict, state: "AlertState | None" = None) -> dict[str, str | No
                                    if t >= th["temp"] else None)
     for svc in cfg.get("services", []) or []:
         st = service_state(svc, settle=True)
-        res[f"svc:{svc}"] = None if st == "running" else _('❌ Служба {svc} не работает ({st})', svc=svc, st=st)
+        key = f"svc:{svc}"
+        res[key] = None if st == "running" else _('❌ Служба {svc} не работает ({st})', svc=svc, st=st)
+        if state is not None:
+            if st != "unknown":
+                state.unsure.pop(key, None)
+            elif _unsure(state, key) < UNSURE_AFTER:  # systemctl не ответил за 15 с — ещё не падение службы
+                res[key] = _held(state, key, res[key])
     for proc in cfg.get("processes", []) or []:
         res[f"proc:{proc}"] = None if process_running(proc) else _('❌ Процесс {proc} не найден', proc=proc)
     containers = watched_containers(cfg, state)
+    states = container_states() if containers else {}
+    if state is not None and containers:
+        if states is not None:
+            state.unsure.pop("docker", None)
+            res["docker"] = None
+        else:
+            # Молчит сам Docker: одна тревога о нём, а не по одной на каждый контейнер
+            n = _unsure(state, "docker")
+            for c in containers:
+                res[f"ctr:{c}"] = _held(state, f"ctr:{c}", _('❌ Контейнер {c} не работает ({st})', c=c,
+                                                             st=container_state(c, None)))
+            # остановлена сама служба docker — об этом уже есть алерт «❌ Служба docker не работает»
+            told = res.get("svc:docker") and "docker" not in state.active
+            res["docker"] = (_('❌ Docker не отвечает: состояние контейнеров неизвестно')
+                             if n >= UNSURE_AFTER and not told else None)
+            containers = []
     if containers:
-        states = container_states()
         info = container_info(containers)
         for c in containers:
             st = container_state(c, states)
@@ -1029,6 +1075,7 @@ def evaluate(cfg: dict, state: "AlertState | None" = None) -> dict[str, str | No
         except Exception:
             import logging
             logging.getLogger("monitor_bot").exception('Ошибка проверки бэкапов')
+            _keep_active(state, res, lambda k: k.startswith("bak:"))
     if state is not None and cfg.get("probes"):
         import probes
         try:
@@ -1036,13 +1083,14 @@ def evaluate(cfg: dict, state: "AlertState | None" = None) -> dict[str, str | No
         except Exception:  # внешние проверки не должны ломать основную
             import logging
             logging.getLogger("monitor_bot").exception('Ошибка внешних проверок')
+            _keep_active(state, res, lambda k: k.startswith("web:"))
     return res
 
 
 def instant_keys(key: str) -> bool:
     """Падение службы/процесса/контейнера сообщаем сразу, ресурсы только после duration."""
     k = local_key(key)
-    return (k.startswith(CRITICAL_PREFIXES) or k.startswith("failed:") or k == "reboot_required"
+    return (k.startswith(CRITICAL_PREFIXES) or k.startswith("failed:") or k in ("reboot_required", "docker")
             or (k in ("down", "agent") and k != key))
 
 
@@ -1069,6 +1117,11 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
          results: dict[str, str | None] | None = None, hist=None, inc=None) -> list[Alert]:
     """Одна итерация проверки. Возвращает сообщения для отправки и сохраняет состояние."""
     now = now or time.time()
+    began = time.monotonic()
+
+    def clock() -> float:
+        """Который час сейчас: опрос других серверов занимает до полуминуты, а now — начало проверки."""
+        return now + time.monotonic() - began
     th = cfg.get("thresholds", {})
     duration = th.get("duration_sec", 300)
     remind = (cfg.get("remind_min") or 0) * 60
@@ -1093,12 +1146,14 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
         except Exception:  # другой сервер не должен ломать проверку своего
             import logging
             logging.getLogger("monitor_bot").exception('Ошибка опроса других серверов')
+            _keep_active(state, results, lambda k: "|" in k)
     if real and hist is not None:
         try:
             results.update(smart.anomaly_results(cfg, LAST_SAMPLE, hist, now, tz(cfg)))
         except Exception:
             import logging
             logging.getLogger("monitor_bot").exception('Ошибка расчёта нормы')
+            _keep_active(state, results, lambda k: k.startswith("anom:"))
     smart.clean(state, now)
     recovered: set[str] = set()
 
@@ -1135,8 +1190,9 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
                 recovered.add(key)
                 if key in state.acked:
                     state.acked.remove(key)
-                if not muted:
-                    out.append(Alert(_('✅ Восстановлено: {key_label}', key_label=key_label(key)), key, "recovered"))
+                if not muted:  # ночью об обычном (не критичном) — без звука
+                    out.append(Alert(_('✅ Восстановлено: {key_label}', key_label=key_label(key)), key, "recovered",
+                                     "quiet" if quiet and not is_critical(key) else "loud"))
 
     # Ключи, которых больше нет в проверке (убрали из настроек) — забываем молча
     if inc is not None:
@@ -1160,17 +1216,20 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
     # OOM killer — событие, не состояние
     n = oom_kills()
     if n is not None:
-        if state.oom_kills is not None and n > state.oom_kills and not muted:
+        if state.oom_kills is not None and n > state.oom_kills:
             out.append(Alert(_('💥 OOM killer убил процесс(ы): {v}. Не хватило памяти (swap на сервере нет).',
-                               v=n - state.oom_kills), None, "event"))
+                               v=n - state.oom_kills), None, "event", "journal" if muted else "loud"))
             state.log.append([now, "oom"])
         state.oom_kills = n
 
     if real:
+        if state.late and not muted:  # тишина закончилась: важное, что случилось, пока она шла
+            out += [Alert(x["text"], x.get("key"), "late", server=x.get("server")) for x in state.late]
+            state.late = []
         # Сначала SSH: вход ключом деплоя должен быть известен до того, как увидим перезапуск контейнера
         import security
         try:
-            out += security.events(cfg, state, now, muted, quiet)
+            out += security.events(cfg, state, now, muted, quiet, clock=clock)
         except Exception:  # безопасность не должна ломать основную проверку
             import logging
             logging.getLogger("monitor_bot").exception('Ошибка проверки безопасности')
@@ -1182,8 +1241,8 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
             except Exception:
                 import logging
                 logging.getLogger("monitor_bot").exception('Ошибка проверки безопасности других серверов')
-        out += docker_events(cfg, state, now, recovered, muted, quiet)
-        out += service_events(cfg, state, now, recovered, muted, quiet)
+        out += docker_events(cfg, state, now, recovered, muted, quiet, clock=clock)
+        out += service_events(cfg, state, now, recovered, muted, quiet, clock=clock)
         import access
         try:
             out += access.events(cfg, state, now, muted, quiet)
@@ -1205,7 +1264,7 @@ def step(cfg: dict, state: AlertState, now: float | None = None,
                              None, "event", "journal"))
         if state.bak_events and not muted:
             out += [Alert(t, None, "event") for t in state.bak_events]
-        state.bak_events = []
+            state.bak_events = []  # при /mute копятся: о маленькой копии напишем, когда тишина закончится
         if hist is not None:
             try:
                 out += smart.ram_trend_events(cfg, state, hist, now, muted, quiet)
@@ -1236,6 +1295,19 @@ def event_key(a: Alert) -> str | None:
     """Ключ события в журнале. У события другого сервера без ключа (вход по SSH) — «имя|event»,
     чтобы отчёт знал, чьё оно."""
     return a.key or (f"{a.server}|event" if a.server else None)
+
+
+LATE_MAX = 20
+
+
+def late_event(cfg: dict, state: AlertState, a: Alert, now: float) -> Alert:
+    """Важное событие во время /mute или обслуживания: сейчас — только в журнал, а когда тишина закончится,
+    придёт сообщением с временем."""
+    a.send = "journal"
+    state.late = (list(state.late) + [{
+        "text": a.text + _(' (в {t}, пока уведомления были выключены)', t=fmt_local(cfg, now)),
+        "key": a.key, "server": a.server}])[-LATE_MAX:]
+    return a
 
 
 def _journal(inc, op: str, *args) -> None:
@@ -1281,7 +1353,7 @@ DEFAULT_LOG_PATTERNS = ["Traceback", "ERROR", "CRITICAL", "Exception", "FATAL"]
 
 def docker_events(cfg: dict, state: AlertState, now: float, recovered: set[str],
                   muted: bool, quiet: bool, info: dict | None = None,
-                  logs_fn=None) -> list[Alert]:
+                  logs_fn=None, clock=None) -> list[Alert]:
     """Перезапуски контейнеров и ошибки в их логах."""
     out: list[Alert] = []
     names = watched_containers(cfg, state)
@@ -1313,24 +1385,24 @@ def docker_events(cfg: dict, state: AlertState, now: float, recovered: set[str],
                 state.log.append([now, f"deploy:{name}"])
                 continue
         # перезапуск, о котором уже сообщили как «упал → восстановлено», второй раз не дублируем
-        if restarted and f"ctr:{name}" not in recovered and not muted:
+        if restarted and f"ctr:{name}" not in recovered:
             extra = ""
             if prev_restarts is not None and i["restarts"] > prev_restarts:
                 extra = _(' (автоперезапуск Docker, всего {restarts})', restarts=i['restarts'])
             out.append(Alert(_('🔁 Контейнер {name} перезапустился{extra}',
-                               name=name, extra=extra), f"log:{name}", "event"))
+                               name=name, extra=extra), f"log:{name}", "event", "journal" if muted else "loud"))
             state.log.append([now, f"restart:{name}"])
 
     if not cfg.get("log_alerts", True):
         return out
     for name in names:
         if name in info:
-            out += _scan_logs(cfg, state, now, name, name, f"log:{name}", logs_fn, muted, quiet)
+            out += _scan_logs(cfg, state, now, name, name, f"log:{name}", logs_fn, muted, quiet, clock)
     return out
 
 
 def _scan_logs(cfg: dict, state: AlertState, now: float, name: str, skey: str, akey: str,
-               logs_fn, muted: bool, quiet: bool) -> list[Alert]:
+               logs_fn, muted: bool, quiet: bool, clock=None) -> list[Alert]:
     """Ошибки в логах контейнера или службы с прошлого просмотра. skey — ключ в state, akey — ключ алерта."""
     patterns = list(cfg.get("log_patterns") or DEFAULT_LOG_PATTERNS)  # с учётом регистра: ERROR, не «error»
     every = (cfg.get("log_alert_min") or 15) * 60
@@ -1338,7 +1410,7 @@ def _scan_logs(cfg: dict, state: AlertState, now: float, name: str, skey: str, a
     since = state.log_checked.get(skey)
     if since is not None and now - since < check_every - 5:
         return []  # ещё рано: в следующий раз прочитаем всё с момента since, ничего не потеряется
-    state.log_checked[skey] = int(now)
+    state.log_checked[skey] = int(clock() if clock else now)  # с момента чтения, а не начала проверки
     if since is None:
         return []  # первый запуск: старые ошибки не присылаем
     logs = logs_fn(name, since)  # читаем и ночью, и при /mute: строки нужны сводке ошибок за сутки
@@ -1371,7 +1443,7 @@ def _scan_logs(cfg: dict, state: AlertState, now: float, name: str, skey: str, a
 
 def service_events(cfg: dict, state: AlertState, now: float, recovered: set[str],
                    muted: bool, quiet: bool, info: dict | None = None,
-                   logs_fn=None) -> list[Alert]:
+                   logs_fn=None, clock=None) -> list[Alert]:
     """Службы systemd из log_services: падения, ручные перезапуски (деплой) и ошибки в журнале.
     Падение и ручной перезапуск различаем по NRestarts: systemd увеличивает его только при автоперезапуске
     после сбоя, а systemctl start/restart сбрасывает в 0."""
@@ -1395,9 +1467,10 @@ def service_events(cfg: dict, state: AlertState, now: float, recovered: set[str]
             state.log.append([now, f"boot:{name}"])  # поднялась вместе с сервером
             continue
         if prev_restarts is not None and i["restarts"] > prev_restarts:
-            if f"svc:{name}" not in recovered and not muted:
+            if f"svc:{name}" not in recovered:
                 out.append(Alert(_('🔁 Служба {name} упала, systemd перезапустил её (всего {n})',
-                                   name=name, n=i["restarts"]), f"slog:{name}", "event"))
+                                   name=name, n=i["restarts"]), f"slog:{name}", "event",
+                                 "journal" if muted else "loud"))
                 state.log.append([now, f"restart:{name}"])
             continue
         # перезапуск через systemctl (выкладка новой версии, кнопка «Перезапустить») — не сбой
@@ -1409,7 +1482,7 @@ def service_events(cfg: dict, state: AlertState, now: float, recovered: set[str]
         return out
     for name in names:
         if name in info:
-            out += _scan_logs(cfg, state, now, name, f"svc:{name}", f"slog:{name}", logs_fn, muted, quiet)
+            out += _scan_logs(cfg, state, now, name, f"svc:{name}", f"slog:{name}", logs_fn, muted, quiet, clock)
     return out
 
 

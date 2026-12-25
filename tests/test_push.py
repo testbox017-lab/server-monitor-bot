@@ -199,7 +199,7 @@ class PushTest(unittest.TestCase):
             self.assertEqual(self.call("/api/v1/push/test?id=p2", "POST")[0], 429)
             sent.return_value = 0
             self.assertEqual(ask("?id=p3"), 502)
-            sent.side_effect = lambda *a, **k: push.set_token_many(["Телефон"], "") or 0
+            sent.side_effect = lambda *a, **k: push.forget_tokens({"Телефон": FCM}) or 0
             self.assertEqual(ask("?id=p4"), 409)   # Google забыл телефон — приложение пришлёт новый токен
 
     def test_probe_later(self):

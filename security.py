@@ -36,10 +36,10 @@ def run(cmd: list[str], timeout: int = 30) -> str | None:
 
 # ---------- SSH ----------
 
-def ssh_log(since: int) -> str | None:
-    """Строки sshd из журнала с момента since. Пользователю бота нужна группа systemd-journal."""
+def ssh_log(since: int, until: int | None = None) -> str | None:
+    """Строки sshd из журнала с момента since до until. Пользователю бота нужна группа systemd-journal."""
     return run(["journalctl", "-u", "ssh.service", "-u", "sshd.service", "--since", f"@{since}",
-                "-o", "cat", "--no-pager"])
+                *(["--until", f"@{until}"] if until else []), "-o", "cat", "--no-pager"])
 
 
 def parse_ssh(text: str) -> tuple[list[tuple[str, str, str, str]], dict[str, int]]:
@@ -90,6 +90,15 @@ def public_ip(ip: str) -> bool:
         return False
     return not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified
                 or a.is_reserved)
+
+
+def public_net(net: str) -> bool:
+    """Подсеть IPv4 не шире /24 — такие ставит автобан, и помощник принимает только их."""
+    try:
+        n = ipaddress.ip_network(net, strict=True) if "/" in net else None
+    except ValueError:
+        return False
+    return n is not None and n.version == 4 and n.prefixlen >= 24 and public_ip(str(n.network_address))
 
 
 FAIL_KEEP = 3600          # сколько помним отдельные попытки (окна 10 мин и 1 ч)
@@ -192,6 +201,27 @@ def remember_ban(state, target: str, now: float) -> None:
     n = (state.ban_history.get(target) or [0, 0])[0]
     state.ban_history[target] = [n + 1, now]
     state.ban_history = {t: v for t, v in state.ban_history.items() if now - v[1] < REPEAT_DAYS * 86400}
+
+
+def forgive(state, target: str, now: float) -> None:
+    """Пользователь сам снял блокировку: прежние попытки с этого адреса (или из этой подсети) забываем, иначе бот
+    вернул бы бан на следующей проверке. Новый подбор блокируется как обычно, но не раньше чем через час."""
+    try:
+        net = ipaddress.ip_network(target, strict=False)
+    except ValueError:
+        return
+
+    def inside(ip: str) -> bool:
+        try:
+            other = ipaddress.ip_network(ip, strict=False)
+            return other.version == net.version and other.subnet_of(net)
+        except ValueError:
+            return False
+    state.autobans.pop(target, None)
+    state.autoban_skip[target] = now
+    state.ssh_failed = [x for x in state.ssh_failed if not inside(x[1])]
+    state.fail_ips = {ip: v for ip, v in state.fail_ips.items() if not inside(ip)}
+    state.ban_history = {t: v for t, v in state.ban_history.items() if not inside(t)}
 
 
 def is_deploy(cfg: dict, ip: str, fingerprint: str) -> bool:
@@ -364,20 +394,24 @@ def ssh_week_lines(state, now: float) -> list[str]:
 # ---------- Итерация ----------
 
 def events(cfg: dict, state, now: float, muted: bool, quiet: bool,
-           ssh_text_fn=ssh_log, ports_fn=listening_ports, updates_fn=pkgupdates.upgradable) -> list:
-    from checks import Alert  # избегаем циклического импорта
+           ssh_text_fn=None, ports_fn=listening_ports, updates_fn=pkgupdates.upgradable, clock=None) -> list:
+    """clock — который час прямо сейчас: now — начало проверки, а до чтения журнала может пройти полминуты."""
+    from checks import Alert, late_event  # избегаем циклического импорта
 
     out: list = []
     # SSH читаем всегда, даже когда уведомления выключены: иначе в это время не работал бы автобан
     # и не запоминались бы свои IP. При выключенных уведомлениях только не шлём сообщения.
     if cfg.get("ssh_alerts", True):
         since = state.ssh_checked
+        # читаем ровно до этого момента и с него же продолжим: одна попытка не посчитается дважды
+        at = int(clock() if clock else now)
+        ssh_text_fn = ssh_text_fn or (lambda s: ssh_log(s, at))
         text = None
         if since:
             # не дальше часа назад: после долгой паузы старые попытки для автобана уже не важны
             text = ssh_text_fn(max(int(since), int(now) - FAIL_KEEP))
         if not since or text is not None:
-            state.ssh_checked = int(now)  # журнал не прочитался — окно не теряем, прочитаем в следующий раз
+            state.ssh_checked = at  # журнал не прочитался — окно не теряем, прочитаем в следующий раз
         if since:
             if text:
                 accepted, failed = parse_ssh(text)
@@ -392,13 +426,11 @@ def events(cfg: dict, state, now: float, muted: bool, quiet: bool,
                     if new:
                         state.known_ips.append(ip)
                     state.known_ip_at[ip] = now
-                    if muted:
-                        continue
                     if new or cfg.get("ssh_alert_all_logins"):
                         tag = _('с нового IP') if new else ""
-                        out.append(Alert(_('🔐 Вход по SSH: {user} {tag} {ip} ({method})',
-                                           user=user, tag=tag, ip=ip, method=method).replace("  ", " "),
-                                         None, "event"))
+                        a = Alert(_('🔐 Вход по SSH: {user} {tag} {ip} ({method})',
+                                    user=user, tag=tag, ip=ip, method=method).replace("  ", " "), None, "event")
+                        out.append(late_event(cfg, state, a, now) if muted else a)
                         state.log.append([now, f"ssh:{ip}"])
                 for ip, n in failed.items():
                     state.ssh_failed.append([now, ip, n])

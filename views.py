@@ -227,6 +227,12 @@ def alert_kb(key: str | None = None, ackable: bool = False) -> InlineKeyboardMar
               [fix] if fix else None)
 
 
+def alert_text(a) -> str:
+    title = remote.label(a.server) if a.server else host()
+    body = a.text.replace(f"[{title}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
+    return f"<b>{html.escape(title)}</b>\n{html.escape(body)}"
+
+
 def group_text(alerts: list) -> str:
     lines = [f"<b>{html.escape(host())}</b>", _('Сразу {len} событий:', len=len(alerts))]
     for a in alerts:
@@ -235,8 +241,7 @@ def group_text(alerts: list) -> str:
         srv = remote.label(srv) if srv else srv
         prefix = f"[{srv}] " if srv and not a.text.startswith(f"[{srv}] ") else ""
         lines.append("• " + html.escape((prefix + a.text)[:300]))
-    text = "\n".join(lines)
-    return text if len(text) < 3900 else text[:3900] + "\n…"
+    return "\n".join(lines)   # длинный текст на части делит deliver
 
 
 def group_kb() -> InlineKeyboardMarkup:

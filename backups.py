@@ -44,26 +44,30 @@ def make_backup(config_path: Path, data_dir: Path, keep: int = 14, now: float | 
     name = time.strftime("monitor-bot-%Y-%m-%d_%H%M%S.tar.gz", time.localtime(now))
     dest = d / name
     part = d / (name + ".part")
-    with tempfile.TemporaryDirectory(dir=d) as tmp:
-        db = Path(data_dir) / "metrics.db"
-        if db.exists():
-            src = sqlite3.connect(db, timeout=30)
-            dst = sqlite3.connect(Path(tmp) / "metrics.db")
-            try:
-                src.backup(dst)  # согласованная копия без остановки бота
-            finally:
-                src.close()
-                dst.close()
-        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
-            if Path(config_path).is_file():
-                tar.add(config_path, arcname="config.yaml")
-            for n in OWN_FILES:
-                p = Path(data_dir) / n
-                if p.is_file():
-                    tar.add(p, arcname=f"data/{n}")
-            if (Path(tmp) / "metrics.db").exists():
-                tar.add(Path(tmp) / "metrics.db", arcname="data/metrics.db")
+    try:
+        with tempfile.TemporaryDirectory(dir=d) as tmp:
+            dbs = sorted(Path(data_dir).glob("metrics*.db"))  # своя история и других серверов (metrics-ИМЯ.db)
+            for db in dbs:
+                src = sqlite3.connect(db, timeout=30)
+                dst = sqlite3.connect(Path(tmp) / db.name)
+                try:
+                    src.backup(dst)  # согласованная копия без остановки бота
+                finally:
+                    src.close()
+                    dst.close()
+            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f, tarfile.open(fileobj=f, mode="w:gz") as tar:
+                if Path(config_path).is_file():
+                    tar.add(config_path, arcname="config.yaml")
+                for n in OWN_FILES:
+                    p = Path(data_dir) / n
+                    if p.is_file():
+                        tar.add(p, arcname=f"data/{n}")
+                for db in dbs:
+                    tar.add(Path(tmp) / db.name, arcname=f"data/{db.name}")
+    except BaseException:
+        part.unlink(missing_ok=True)  # недописанная копия (кончилось место) не остаётся
+        raise
     os.replace(part, dest)
     removed = 0
     for f in own_files(data_dir)[keep:]:

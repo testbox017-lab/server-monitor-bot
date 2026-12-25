@@ -61,9 +61,9 @@ def add(state, server: str, target: str, lines: list[str], now: float) -> None:
     state.err_digest = dig
 
 
-def text(state, labels: dict[str, str], now: float, fmt=None) -> str | None:
+def text(dig, labels: dict[str, str], now: float, fmt=None) -> str | None:
     """Сводка (HTML) или None, если ошибок не было. labels: имя сервера → подпись («» — свой)."""
-    dig = state.err_digest if isinstance(state.err_digest, dict) else {}
+    dig = dig if isinstance(dig, dict) else {}
     items = dig.get("items") or {}
     if not items:
         return None
@@ -86,5 +86,8 @@ def text(state, labels: dict[str, str], now: float, fmt=None) -> str | None:
     return _('🧾 <b>Ошибки ботов за {h} ч</b>', h=hours) + "\n\n" + "\n\n".join(blocks)
 
 
-def reset(state, now: float) -> None:
-    state.err_digest = {"since": now, "items": {}}
+def take(state, now: float) -> dict:
+    """Забрать накопленное и начать новые сутки. Строки, которые проверка найдёт, пока сводка составляется и
+    отправляется, попадут уже в следующую."""
+    dig, state.err_digest = state.err_digest, {"since": now, "items": {}}
+    return dig

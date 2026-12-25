@@ -15,6 +15,9 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import psutil
+
 from i18n import _
 
 HELPER = "/usr/local/sbin/monitor-bot-action"
@@ -171,7 +174,15 @@ def lists_age() -> float | None:
 
 
 def running(lock: Path | None = None) -> bool:
-    return (lock or LOCK_FILE).exists()
+    """Идёт ли установка: в замке помощника — PID, и этот процесс жив. Замок убитого процесса снимет помощник при
+    следующей установке; пустой или непонятный замок (старый помощник) считаем занятым."""
+    try:
+        pid = int((lock or LOCK_FILE).read_text(encoding="ascii").strip() or "0")
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return pid <= 0 or psutil.pid_exists(pid)
 
 
 def reboot_info() -> list[str] | None:

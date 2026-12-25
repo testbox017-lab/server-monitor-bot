@@ -128,7 +128,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 | `deploy/pc/*.ps1` | Выгрузка копий на ПК: `pull-backups.ps1`, `install-task.ps1`, `set-backup-path.ps1`, `pull-common.ps1` |
 | `android/` | Приложение (Kotlin, Compose): вкладки, push (`Push.kt`), виды уведомлений и история (`Notes.kt`); две сборки — `tailnet` («Монитор») и `funnel` («Монитор · Funnel», `src/funnel/res`) |
 | `windows/` | Приложение для Windows (C#, WPF, .NET 10 общий на ПК, Velopack): `Monitor.Core` — логика, `Monitor` — окно и трей, `Monitor.Tests`, `Monitor.Shots` — снимки экранов в CI; устройство — `windows/README.md`; CI и выпуски — `windows.yml` |
-| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py`, `tests/test_fleet.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
+| `tests/test_bot.py`, `tests/test_i18n.py`, `tests/test_billing.py`, `tests/test_liveness.py`, `tests/test_statusfiles.py`, `tests/test_pull_copies.py`, `tests/test_cleanup.py`, `tests/test_image_update.py`, `tests/test_api.py`, `tests/test_push.py`, `tests/test_fleet.py`, `tests/test_review_fixes.py` | unittest; `test_i18n` падает на строке без `_()` или без перевода |
 | `.github/workflows/tests.yml` | CI: тесты на Python 3.12 и 3.14 для каждого PR и push в `main` |
 | `.github/dependabot.yml` | Dependabot: PR с обновлениями pip (раз в неделю) и GitHub Actions (раз в месяц) |
 
@@ -138,7 +138,7 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
 python -m venv venv && venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml     # вписать token и allowed_chats (chat_id бот покажет на /start)
 python bot.py config.yaml
-python -m unittest discover tests      # сейчас 627 тестов, ~2 мин на Windows
+python -m unittest discover tests      # сейчас 680 тестов, ~2 мин на Windows
 ```
 
 Правила для тестов (выучены на ошибках):
@@ -679,6 +679,20 @@ python -m unittest discover tests      # сейчас 627 тестов, ~2 ми�
   над списком, «🗑 Очистить историю» — в начале истории. Хранилища и API по-прежнему отдают новые первыми, порядок меняет только экран.
   Windows: `Ui.EndScroll`/`Ui.Redraw` (запись узнаётся по `Tag`), `Loader(end: true)`; Android: `reverseLayout`, `Loader(end = true)`.
   Бот, помощник и агент не менялись.
+
+- 2026-12-25 — ревью кода (`/mnt/project-files/reviews/code-review-2026-12-25.md`), исправления в коде бота. **Отправка**:
+  `tgcore.deliver` (один чат) делит длинный текст по строкам (`split_html`), при сбое связи и `RetryAfter` ставит остаток
+  в `STATE.outbox`; через неё идут `broadcast`, отчёты (сутки/неделя/месяц, без push) и сообщение о запуске (push — только
+  при перезагрузке или повреждённых файлах). Новые сообщения слать через `broadcast`/`deliver`, а не `bot.send_message`.
+  `flush_outbox` убирает из очереди по одному. **Тишина**: при /mute и обслуживании перезапуски и OOM пишутся в журнал, вход
+  по SSH и маленькая копия приходят, когда тишина закончится (`STATE.late`, `checks.late_event`); «✅» о некритичном ночью —
+  без звука, группа из одних «✅» — вид `ok`. **Docker не отвечает** — один алерт `docker` после 2 проверок подряд, контейнеры
+  держат прежний результат; так же служба, о которой systemctl не ответил (`STATE.unsure`). Сбой группы проверок (бэкапы,
+  внешние, другие серверы) не закрывает её алерты. Журнал sshd читается ровно до отметки (`--until`), попытки не двоятся.
+  Ручной разбан забывает прежние попытки (`security.forgive`), ручной бан не снимается по сроку автобана; из приложения
+  можно снять и подсеть /24. «↩️ Сбросить» — с подтверждением и без `KEEP_ON_RESET`. Список устройств менять только через
+  `push.change_devices` / `S.update` (под блокировкой). Кнопка дольше 5 с отпускается сама (`ANSWER_AFTER`). Замок apt мёртвого
+  процесса не считается установкой. В копии бота — и `metrics-ИМЯ.db`. Тесты — `tests/test_review_fixes.py`.
 
 ## Что осталось
 

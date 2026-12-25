@@ -89,11 +89,9 @@ async def on_startup(app: Application) -> None:
                        'Заблокированные IP видны в «Безопасность → Заблокированные IP».',
                        load_error=STATE.load_error))
     if parts:
-        for chat_id in CFG["allowed_chats"]:
-            try:
-                await app.bot.send_message(chat_id, "\n".join(parts), reply_markup=main_kb())
-            except Exception:
-                log.exception("Не удалось отправить сообщение о запуске")
+        # Перезагрузка сервера и повреждённые файлы — тревога и в приложении, обычный запуск — только в чат
+        important = bool(reboot_msg or S.load_error or STATE.load_error)
+        await tgcore.broadcast(app.bot, "\n".join(parts), main_kb(), apps=important)
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:

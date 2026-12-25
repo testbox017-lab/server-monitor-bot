@@ -8,7 +8,6 @@ import html
 import time
 
 from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup)
-from telegram.constants import ParseMode
 from telegram.ext import (Application, ContextTypes)
 
 import actions
@@ -31,9 +30,9 @@ import statusfiles
 import stock
 import watchdog
 from i18n import _
-from tgcore import (ACT, BILL, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, flush_outbox, host, kb,
-                    local_dt, log)
-from views import act_btn, actions_on, alert_kb, banned_ips, group_kb, group_text, status_kb
+from tgcore import (ACT, BILL, CFG, CONFIG_PATH, HIST, INC, S, STATE, STOCK, broadcast, deliver, flush_outbox, host,
+                    kb, local_dt, log, to_apps)
+from views import act_btn, actions_on, alert_kb, alert_text, banned_ips, group_kb, group_text, status_kb
 from settings_menu import report_apt, report_update, send_backups, verify_line
 from report_menu import billing_remind_job, monthly_report_job, report_daily_job, report_job
 from stock_menu import stock_apply, stock_notify
@@ -99,17 +98,44 @@ async def _monitor(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.exception("Не удалось сообщить результат установки пакетов на другом сервере")
     alerts = [a for a in alerts if a.send != "journal"]  # деплой и т.п.: только в журнале инцидентов
     if CFG.get("group_alerts", True) and len(alerts) > 3:
-        await broadcast(ctx.bot, group_text(alerts), group_kb())
+        await send_group(ctx.bot, alerts)
         return
     for a in alerts:
+        if a.key and a.kind in ("alert", "remind"):
+            APP_KEYS.add(a.key)
+        elif a.kind == "recovered":
+            APP_KEYS.discard(a.key)
         markup = alert_kb(a.key, a.kind in ("alert", "remind")) if a.kind in ("alert", "remind") or checks.local_key(a.key or "").startswith(("log:", "slog:", "brute:", "apt:updates")) else None
         if a.key == "apt:updates":
             markup = kb([Btn(_('📦 Показать и установить'), callback_data="pkg:view:new")],
                         [Btn(_('⬆️ Все серверы'), callback_data="fu:view:new")] if remote.servers(CFG) else [])
-        title = remote.label(a.server) if a.server else host()
-        body = a.text.replace(f"[{title}] ", "", 1) if a.server else a.text  # имя сервера и так в заголовке
-        text = f"<b>{html.escape(title)}</b>\n{html.escape(body)}"
-        await broadcast(ctx.bot, text, markup, silent=a.send == "quiet", kind=push_kind(a), key=a.key)
+        await broadcast(ctx.bot, alert_text(a), markup, silent=a.send == "quiet", kind=push_kind(a), key=a.key)
+
+
+APP_KEYS: set[str] = set()   # ключи тревог, о которых в приложении висит отдельное уведомление
+
+
+async def send_group(bot, alerts: list) -> None:
+    """Больше трёх событий разом — одним сообщением. Тихое, если тихие все; «✅» — если всё восстановилось.
+    В приложении восстановление, у которого там висит своя тревога, приходит отдельно, чтобы её заменить."""
+    solo = [a for a in alerts if a.kind == "recovered" and a.key in APP_KEYS]
+    for a in solo:
+        APP_KEYS.discard(a.key)
+        to_apps(alert_text(a), None, a.send == "quiet", "ok", a.key)
+    rest = [a for a in alerts if a not in solo]
+    if len(rest) <= 3:   # осталось немного — обычными уведомлениями
+        for a in rest:
+            if a.key and a.kind in ("alert", "remind"):
+                APP_KEYS.add(a.key)
+            to_apps(alert_text(a), None, a.send == "quiet", push_kind(a), a.key)
+    else:
+        to_apps(group_text(rest), group_kb(), all(a.send == "quiet" for a in rest), group_kind(rest))
+    await broadcast(bot, group_text(alerts), group_kb(), silent=all(a.send == "quiet" for a in alerts),
+                    kind=group_kind(alerts), apps=False)
+
+
+def group_kind(alerts: list) -> str:
+    return "ok" if all(a.kind == "recovered" for a in alerts) else "alert"
 
 
 def push_kind(a) -> str:
@@ -278,8 +304,7 @@ async def send_weekly(bot, chat_ids: list[int]) -> None:
     text = f"<b>{html.escape(host())}</b>\n{text}"
     for c in chat_ids:
         try:
-            await bot.send_message(c, text, parse_mode=ParseMode.HTML)
-            if png:
+            if await deliver(bot, c, text) and png:
                 await bot.send_photo(c, photo=png, caption=_('📈 За 7 дней'))
         except Exception:
             log.exception("Не удалось отправить недельный отчёт в %s", c)
@@ -491,8 +516,8 @@ async def error_digest_job(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     """Раз в сутки: самые частые ошибки в логах ботов (контейнеры и службы всех серверов) за прошедшие сутки."""
     now = time.time()
     labels = {"": host()} | {s["name"]: remote.label(s["name"]) for s in remote.servers(CFG)}
-    text = errdigest.text(STATE, labels, now, lambda ts: checks.fmt_local(CFG, ts))
-    errdigest.reset(STATE, now)
+    dig = errdigest.take(STATE, now)
+    text = errdigest.text(dig, labels, now, lambda ts: checks.fmt_local(CFG, ts))
     await asyncio.to_thread(STATE.save)
     if text:
         await broadcast(ctx.bot, text, silent=checks.in_quiet_hours(CFG, now), kind="report")

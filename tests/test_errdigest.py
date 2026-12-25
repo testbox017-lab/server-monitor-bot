@@ -37,7 +37,7 @@ class DigestTest(unittest.TestCase):
         lines = ["ERROR db timeout 1"] * 7 + ["ERROR db timeout 2"] * 3 + [f"ERROR kind{c} x" for c in "abcdefg"]
         errdigest.add(self.st, "", "bankinfo_bot-bot-1", lines, NOW - 3600 * 20)
         errdigest.add(self.st, "ovh", "weather-bot", ["Traceback (most recent call last):"], NOW)
-        text = errdigest.text(self.st, {"": "cx33", "ovh": "OVH VPS"}, NOW, lambda ts: "09:00")
+        text = errdigest.text(self.st.err_digest, {"": "cx33", "ovh": "OVH VPS"}, NOW, lambda ts: "09:00")
         self.assertIn("🧾 <b>Ошибки ботов за 20 ч</b>", text)
         self.assertIn("<b>bankinfo_bot-bot-1</b> — 17 строк с ошибками", text)
         self.assertIn("10× <code>ERROR db timeout 1</code> (последний раз 09:00)", text)
@@ -46,10 +46,10 @@ class DigestTest(unittest.TestCase):
         self.assertLess(text.index("bankinfo"), text.index("weather-bot"))  # больше ошибок — выше
 
     def test_empty_and_reset(self):
-        self.assertIsNone(errdigest.text(self.st, {}, NOW))
+        self.assertIsNone(errdigest.text(self.st.err_digest, {}, NOW))
         errdigest.add(self.st, "", "x", ["ERROR a"], NOW)
-        errdigest.reset(self.st, NOW)
-        self.assertIsNone(errdigest.text(self.st, {}, NOW))
+        errdigest.take(self.st, NOW)
+        self.assertIsNone(errdigest.text(self.st.err_digest, {}, NOW))
 
     def test_template_cap(self):
         errdigest.add(self.st, "", "x", [f"ERROR word{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(200)], NOW)
@@ -59,7 +59,7 @@ class DigestTest(unittest.TestCase):
 
     def test_html_escaped(self):
         errdigest.add(self.st, "", "a<b", ["ERROR <script>"], NOW)
-        text = errdigest.text(self.st, {}, NOW)
+        text = errdigest.text(self.st.err_digest, {}, NOW)
         self.assertIn("a&lt;b", text)
         self.assertIn("&lt;script&gt;", text)
 

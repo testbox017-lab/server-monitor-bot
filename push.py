@@ -323,8 +323,15 @@ def dead(status: int, data: dict) -> bool:
                                                             str(err.get("message", "")).lower())
 
 
-def devices() -> list[dict]:
-    return [d for d in (CFG.get("api_devices") or []) if isinstance(d, dict) and d.get("hash") and d.get("name")]
+def devices(value=None) -> list[dict]:
+    value = CFG.get("api_devices") if value is None else value
+    return [d for d in (value or []) if isinstance(d, dict) and d.get("hash") and d.get("name")]
+
+
+def change_devices(fn) -> None:
+    """Изменить записи устройств: fn(запись) → новая запись или None (убрать). Под блокировкой настроек: новый
+    токен Firebase, отметка пути и отзыв устройства приходят из разных потоков и не должны затирать друг друга."""
+    S.update("api_devices", lambda cur: [x for x in (fn(d) for d in devices(cur or [])) if x])
 
 
 def targets() -> list[dict]:
@@ -340,7 +347,7 @@ def mode(d: dict) -> str:
 def set_mode(name: str, m: str) -> bool:
     if m not in MODES:
         return False
-    S.set("api_devices", [({**d, "push_mode": m} if d["name"] == name else d) for d in devices()])
+    change_devices(lambda d: {**d, "push_mode": m} if d["name"] == name else d)
     return True
 
 
@@ -373,7 +380,7 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
             return 0
         log.error("Push не отправлен: %s", e)
         return 0
-    sent, gone = 0, []
+    sent, gone = 0, {}
     for d in devs:
         try:
             status, data = http("POST", FCM_URL.format(project=project),
@@ -386,7 +393,7 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
         if status == 200:
             sent += 1
         elif dead(status, data):
-            gone.append(d["name"])
+            gone[d["name"]] = d["fcm"]
         else:
             if status == 401:
                 _TOKEN.clear()
@@ -395,19 +402,14 @@ def send_all(text: str, silent: bool, now: float | None = None, kind: str = "ale
             log.warning("Push на «%s»: HTTP %s %s", d["name"], status, (data.get("error") or {}).get("message", ""))
     if gone:
         log.info("Push: токены устройств %s больше не действуют — забыты", ", ".join(gone))
-        set_token_many(gone, "")
+        forget_tokens(gone)
     return sent
 
 
-def set_token_many(names: list[str], fcm: str) -> None:
-    out = []
-    for d in devices():
-        if d["name"] in names:
-            d = {k: v for k, v in d.items() if k != "fcm"}
-            if fcm:
-                d["fcm"] = fcm
-        out.append(d)
-    S.set("api_devices", out)
+def forget_tokens(dead_tokens: dict[str, str]) -> None:
+    """{устройство: мёртвый токен}. Если телефон, пока шла отправка, прислал новый токен, его не трогаем."""
+    change_devices(lambda d: {k: v for k, v in d.items() if k != "fcm"}
+                   if d.get("fcm") and dead_tokens.get(d["name"]) == d["fcm"] else d)
 
 
 def register(name: str, fcm: str) -> bool:
@@ -415,14 +417,14 @@ def register(name: str, fcm: str) -> bool:
     fcm = fcm.strip()
     if fcm and not TOKEN_RE.match(fcm):
         return False
-    out = []
-    for d in devices():
+
+    def one(d: dict) -> dict:
         if d["name"] == name or (fcm and d.get("fcm") == fcm):
             d = {k: v for k, v in d.items() if k != "fcm"}
             if fcm and d["name"] == name:
                 d["fcm"] = fcm
-        out.append(d)
-    S.set("api_devices", out)
+        return d
+    change_devices(one)
     return True
 
 

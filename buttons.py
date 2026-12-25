@@ -24,7 +24,8 @@ import remote
 import updater
 import i18n
 from i18n import N_, _
-from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, allowed, edit, host, kb, local_dt, log, send
+from settings import KEEP_ON_RESET
+from tgcore import ACT, CFG, CONFIG_PATH, HIST, INC, S, STATE, allowed, answer, edit, host, kb, local_dt, log, send
 from views import (
     B_ALERTS, B_BILLING, B_NEWS, B_PROCS, B_REPORT, B_SERVERS, B_SERVICES, B_SETTINGS, B_STATUS, B_STOCK, B_UPDATES, act_btn,
     action_services, actions_entry, actions_log_text, actions_menu, actions_on, active_key, alert_kb, alerts_kb,
@@ -32,7 +33,7 @@ from views import (
     services_kb, settings_text, split_server, status_kb)
 from settings_menu import (
     LATEST, add_view, backup_view, check_updates, docker_view, interval_view, lang_view, name_view, pkg_view,
-    probe_id, probes_view, quiet_view, remind_view, run_probes_now, security_view, send_backups, send_file,
+    probe_id, probes_view, quiet_view, remind_view, reset_view, run_probes_now, security_view, send_backups, send_file,
     set_language, set_server_title, settings_kb, WAIT_NAME, ask_name, take_name_input, smart_view, summary_view, thresholds_view, update_view, watch_view)
 from remote_menu import handle_clean, handle_remote, rask, rback, send_clean, send_speed
 from report_menu import (
@@ -64,6 +65,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 # ---------- Inline-кнопки ----------
 
+ANSWER_AFTER = 5   # с: дольше Telegram ждать не любит — кнопку отпускаем, а действие идёт дальше
+
+
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
     if not allowed(update):
@@ -73,7 +77,14 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     parts = data.split(":")
     cmd = parts[0]
     note = None
-    answered = False
+    answered = releasing = failed = False
+
+    async def release() -> None:
+        nonlocal answered, releasing
+        await asyncio.sleep(ANSWER_AFTER)
+        answered = releasing = True
+        await answer(q)
+    slow = asyncio.create_task(release())
     try:
         if cmd == "noop":
             pass
@@ -91,7 +102,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 note = _('Сервера {name} нет в remote_servers', name=name)
             else:
                 if idx is not None:
-                    await q.answer(_('Меряю скорость…'))  # тест идёт ~30 с, кнопку отпускаем сразу
+                    await answer(q, _('Меряю скорость…'))  # тест идёт ~30 с, кнопку отпускаем сразу
                     answered = True
                 await send_speed(update, name, idx)
         elif cmd == "rs":
@@ -170,8 +181,10 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             await edit(update, alerts_text(), alerts_kb())
         elif cmd == "set":
             sub = parts[1] if len(parts) > 1 else ""
-            if sub == "reset":
-                S.reset()
+            if sub == "reset" and parts[2:] != ["yes"]:
+                await edit(update, *reset_view())
+            elif sub == "reset":
+                S.reset(KEEP_ON_RESET)
                 reschedule(ctx.application)
                 note = _('Настройки сброшены к config.yaml')
                 await edit(update, settings_text(), settings_kb())
@@ -447,7 +460,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
                 note = res or None
         elif cmd == "wk":
             if parts[1] == "now":
-                await q.answer(_('Собираю отчёт…'))
+                await answer(q, _('Собираю отчёт…'))
                 answered = True
                 await send_weekly(ctx.bot, [update.effective_chat.id])
             else:
@@ -466,10 +479,14 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     except Exception:
         log.exception("Ошибка кнопки %s", data)
         note = _('Ошибка, подробности в журнале бота')
-        if answered:
-            await send(update, "❌ " + note)
+        failed = True
+    finally:
+        if not releasing:   # иначе ответ как раз уходит — не обрываем
+            slow.cancel()
     if not answered:
-        await q.answer(note or None)
+        await answer(q, note or None)
+    elif failed or (note and releasing and note != _('Сохранено')):   # кнопку уже отпустили — подсказка сообщением
+        await send(update, ("❌ " if failed else "") + html.escape(note))
 
 
 # ---------- Действия ----------
@@ -677,7 +694,7 @@ async def handle_confirm(update: Update, cmd: str, token: str, step: str = "") -
         return None
     if cmd == "no":
         ACT.drop(token)
-        await edit(update, _('✖️ Отменено: {describe}', describe=actions.describe(p)))
+        await edit(update, _('✖️ Отменено: {describe}', describe=html.escape(actions.describe(p))))
         return _('Отменено')
     if p.kind in ("reboot", "rreboot"):
         if p.stage == 1:
@@ -692,7 +709,7 @@ async def handle_confirm(update: Update, cmd: str, token: str, step: str = "") -
             # повторное (двойное) нажатие кнопки первого шага — не второе подтверждение
             return _('Подтвердите кнопкой «🔄 Перезагрузить сейчас»')
     ACT.drop(token)
-    await edit(update, _('⏳ Выполняю: {describe}…', describe=actions.describe(p)))
+    await edit(update, _('⏳ Выполняю: {describe}…', describe=html.escape(actions.describe(p))))
     ok, out = await asyncio.to_thread(ACT.execute, p)
     if p.kind == "rapt" and ok:
         srv, mode = p.arg.split(remote.SEP, 1)

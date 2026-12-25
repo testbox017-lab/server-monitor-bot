@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import i18n
 from i18n import N_, _
 
 HETZNER_API = "https://api.hetzner.cloud/v1"
@@ -673,12 +674,12 @@ class Billing:
     def __init__(self, hetzner=hetzner_fetch, ovh=None):
         self.hetzner = hetzner
         self.ovh = ovh or (lambda conf, now: ovh_fetch(Ovh(conf), now))
-        self.cache: tuple[float, str] | None = None
+        self.cache: tuple[float, str, str] | None = None   # когда, язык, текст
 
     def text(self, cfg: dict, today: dt.date, force: bool = False, now: float | None = None, tz=None) -> str:
         now = now or time.time()
-        if not force and self.cache and now - self.cache[0] < CACHE_SEC:
-            return self.cache[1]
+        if not force and self.cache and now - self.cache[0] < CACHE_SEC and self.cache[1] == i18n.lang():
+            return self.cache[2]
         c = configured(cfg)
         if not c["hetzner"] and not c["ovh"] and not c["manual"]:
             return setup_text(cfg)
@@ -721,7 +722,7 @@ class Billing:
             lines.insert(len(lines) - 1, _('{names}: цена и даты из config.yaml (API счетов у них нет)',
                                            names=", ".join(dict.fromkeys(x["provider"] for x in manual_items(c["manual"], today)))))
         text = "\n".join(lines).strip()
-        self.cache = (now, text)
+        self.cache = (now, i18n.lang(), text)
         return text
 
     def month_lines(self, cfg: dict, today: dt.date, now: float | None = None) -> list[str]:

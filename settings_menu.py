@@ -68,6 +68,14 @@ def settings_kb() -> InlineKeyboardMarkup:
               [Btn(_('↩️ Сбросить к config.yaml'), callback_data="set:reset")])
 
 
+def reset_view() -> tuple[str, InlineKeyboardMarkup]:
+    return (_('↩️ <b>Сбросить настройки к config.yaml?</b>\n'
+              'Пороги, тихие часы, список отслеживаемого, проверки, отчёты и остальное, что меняли кнопками, '
+              'вернётся к значениям из файла. Отменить это нельзя.\n'
+              'Останутся: подключённые телефоны и ПК, список «📦 Тарифов», имена серверов и белый список автобана.'),
+            kb([Btn(_('↩️ Да, сбросить'), callback_data="set:reset:yes")], [back()]))
+
+
 SERVER_NAME_MAX = 64
 
 

@@ -8,7 +8,6 @@ import re
 import time
 
 from telegram import (InlineKeyboardButton as Btn, InlineKeyboardMarkup, InputMediaPhoto, Update)
-from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 import billing
@@ -20,7 +19,7 @@ import report
 import statusfeed
 import i18n
 from i18n import N_, _
-from tgcore import BILL, CFG, HIST, INC, REP, S, STATE, allowed, broadcast, edit, host, kb, log, onoff, send
+from tgcore import BILL, CFG, HIST, INC, REP, S, STATE, allowed, answer, broadcast, deliver, edit, host, kb, log, onoff, send
 from views import actions_week_text, banned_ips, settings_text
 from settings_menu import WAIT_NAME, backup_view, report_sched_btn, settings_kb
 
@@ -121,11 +120,9 @@ async def send_monthly(bot, chat_ids: list[int], silent: bool = False) -> None:
         try:
             await send_report(bot, chat_id, "pm", silent=silent)
             if money_lines:
-                await bot.send_message(chat_id, "\n".join(money_lines), parse_mode=ParseMode.HTML,
-                                       disable_notification=silent, reply_markup=billing_kb())
+                await deliver(bot, chat_id, "\n".join(money_lines), billing_kb(), silent)
             if cap_lines:
-                await bot.send_message(chat_id, "\n".join(cap_lines), parse_mode=ParseMode.HTML,
-                                       disable_notification=silent)
+                await deliver(bot, chat_id, "\n".join(cap_lines), None, silent)
         except Exception:
             log.exception("Не удалось отправить отчёт за месяц в %s", chat_id)
 
@@ -210,10 +207,10 @@ def report_charts(kind: str, day: dt.date | None = None, now: float | None = Non
 
 async def send_report(bot, chat_id: int, kind: str, day: dt.date | None = None, silent: bool = False) -> None:
     texts = await asyncio.to_thread(report.build, CFG, STATE, INC, HIST, REP, kind, None, day, S.dir, report_live)
+    sent = True
     for i, t in enumerate(texts):
-        await bot.send_message(chat_id, t, parse_mode=ParseMode.HTML, disable_notification=silent,
-                               reply_markup=report_kb() if i == len(texts) - 1 else None)
-    if not CFG.get("report_charts", True):
+        sent = await deliver(bot, chat_id, t, report_kb() if i == len(texts) - 1 else None, silent) and sent
+    if not CFG.get("report_charts", True) or not sent:   # текст ждёт связи — графики без него не шлём
         return
     charts = await asyncio.to_thread(report_charts, kind, day)
     if len(charts) == 1:
@@ -297,7 +294,7 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
         await edit(update, *report_sched_view())
         return _('Сохранено')
     if sub == "pm":  # прошлый календарный месяц с оплатой — как 1-го числа
-        await q.answer(_('Собираю отчёт…'))
+        await answer(q, _('Собираю отчёт…'))
         await send_monthly(ctx.bot, [update.effective_chat.id])
         return None
     if sub in ("d", "w", "m", "yday", "day"):
@@ -309,7 +306,7 @@ async def handle_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE, parts: l
                 day = dt.datetime.strptime(parts[2], "%Y%m%d").date()
             except (IndexError, ValueError):
                 return _('Не понял дату')
-        await q.answer(_('Собираю отчёт…'))
+        await answer(q, _('Собираю отчёт…'))
         await send_report(ctx.bot, update.effective_chat.id, "date" if day else sub, day)
         return None
     return ""

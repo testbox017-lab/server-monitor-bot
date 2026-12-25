@@ -164,15 +164,15 @@ def svc_info(names: list[str]) -> dict:
     return out
 
 
-def svc_logs(since: int, names: list[str]) -> dict:
-    """{служба: [строки с ошибками]} из журнала systemd с момента since."""
+def svc_logs(since: int, names: list[str], until: int) -> dict:
+    """{служба: [строки с ошибками]} из журнала systemd с момента since до until."""
     out = {}
     for name in names:
         if not SVC_RE.match(name):
             continue
         try:
             r = subprocess.run(["journalctl", "-u", name, "-o", "cat", "--no-pager", "-q", "--since", f"@{int(since)}",
-                                "-n", "2000"], capture_output=True, text=True, timeout=20, errors="replace")
+                                "--until", f"@{until}", "-n", "2000"], capture_output=True, text=True, timeout=20, errors="replace")
         except (OSError, subprocess.TimeoutExpired):
             continue
         if r.returncode == 0:
@@ -312,8 +312,8 @@ def log_hits(text: str) -> list[str]:
     return [ln.strip()[:300] for ln in text.splitlines() if any(w in ln for w in LOG_WORDS)][-LOG_MAX_LINES:]
 
 
-def ctr_logs(since: int, ctrs: dict | None) -> dict | None:
-    """{контейнер: [строки с ошибками]} с момента since — по всем работающим контейнерам."""
+def ctr_logs(since: int, ctrs: dict | None, until: int) -> dict | None:
+    """{контейнер: [строки с ошибками]} с момента since до until — по всем работающим контейнерам."""
     if not ctrs:
         return None
     out = {}
@@ -321,8 +321,8 @@ def ctr_logs(since: int, ctrs: dict | None) -> dict | None:
         if info.get("state") != "running" or not CTR_RE.match(name):
             continue
         try:
-            r = subprocess.run(["docker", "logs", "--since", str(int(since)), name], capture_output=True, text=True,
-                               timeout=20, errors="replace")
+            r = subprocess.run(["docker", "logs", "--since", str(int(since)), "--until", str(until), name],
+                               capture_output=True, text=True, timeout=20, errors="replace")
         except (OSError, subprocess.TimeoutExpired):
             continue
         out[name] = log_hits(r.stdout + "\n" + r.stderr)
@@ -597,10 +597,10 @@ def ssh_lines(text: str, skip_fps: set[str]) -> list[str]:
     return out[-SSH_MAX_LINES:]
 
 
-def ssh_log(since: int) -> list[str] | None:
+def ssh_log(since: int, until: int) -> list[str] | None:
     try:
         r = subprocess.run(["journalctl", "-u", "ssh.service", "-u", "sshd.service", "--since", f"@{since}",
-                            "-o", "cat", "--no-pager"], capture_output=True, text=True, timeout=30,
+                            "--until", f"@{until}", "-o", "cat", "--no-pager"], capture_output=True, text=True, timeout=30,
                            errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -734,11 +734,15 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         net = None
     ctrs = containers()
     zones = ports()
+    # С этого времени бот продолжит в следующий раз, поэтому журналы читаются ровно до него: без верхней границы
+    # строки, записанные во время опроса, пришли бы дважды
+    now = time.time()
+    until = int(now)
     return {
-        "v": 19,
+        "v": 20,
         "host": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
-        "time": time.time(),
+        "time": now,
         "cpu": cpu_percent(),
         "cpu_count": os.cpu_count() or 1,
         "load": list(os.getloadavg()),
@@ -753,9 +757,9 @@ def status(services: list[str], since: int | None = None, logs: list[str] | None
         "access": access_audit(),
         "ntp_synced": ntp_synced(),
         "containers": ctrs,
-        "ctr_logs": ctr_logs(since, ctrs) if since else None,
-        "svc_logs": svc_logs(since, logs) if since and logs else None,
-        "ssh": ssh_log(since) if since else None,
+        "ctr_logs": ctr_logs(since, ctrs, until) if since else None,
+        "svc_logs": svc_logs(since, logs, until) if since and logs else None,
+        "ssh": ssh_log(since, until) if since else None,
         "ports": None if zones is None else sorted(zones),  # список — для бота старше port_zones
         "port_zones": zones,
         "fail2ban": fail2ban(),
@@ -775,7 +779,8 @@ CTR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 F2B_JAIL = "sshd"
 
 
-def _run(cmd: list[str], timeout: int) -> dict:
+def _run(cmd: list[str], timeout: int, limit: int = 6000) -> dict:
+    """limit — сколько последних символов вывода отдать (0 — все: список пакетов разбирает сам агент)."""
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace",
                            env={**os.environ, "LC_ALL": "C"})  # разбираем английский вывод apt
@@ -783,7 +788,7 @@ def _run(cmd: list[str], timeout: int) -> dict:
         return {"ok": False, "out": "timeout"}
     except OSError as e:
         return {"ok": False, "out": str(e)}
-    return {"ok": r.returncode == 0, "out": (r.stdout + r.stderr).strip()[-6000:]}
+    return {"ok": r.returncode == 0, "out": (r.stdout + r.stderr).strip()[-limit:]}
 
 
 def caller_ip() -> str:
@@ -872,12 +877,12 @@ def parse_held(text: str) -> dict[str, str]:
 def upgradable() -> dict:
     """[{name, security, held?}]. held — phased (Ubuntu выпускает поэтапно, до сервера очередь не дошла) или
     kept (apt держит: пришлось бы удалить другие пакеты): «Установить все» их не поставит, поэтому главный бот их не предлагает."""
-    r = _run(["apt", "list", "--upgradable"], 60)
+    r = _run(["apt", "list", "--upgradable"], 60, 0)
     if not r["ok"]:
         return r
     pkgs = parse_upgradable(r["out"])
     if pkgs:
-        sim = _run(["apt-get", "-s", "-q", "--with-new-pkgs", "upgrade"], 60)
+        sim = _run(["apt-get", "-s", "-q", "--with-new-pkgs", "upgrade"], 60, 0)
         held = parse_held(sim["out"]) if sim["ok"] else {}
         for p in pkgs:
             if held.get(p["name"]):

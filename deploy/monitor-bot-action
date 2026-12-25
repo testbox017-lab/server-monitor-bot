@@ -770,10 +770,13 @@ def watch_entries() -> list[tuple[str, float, bool]]:
                     continue
                 parts = ln.split()
                 path = parts[0]
-                hours = float(parts[1]) if len(parts) > 1 else 26.0
+                try:
+                    hours = float(parts[1]) if len(parts) > 1 else 26.0
+                except ValueError:  # опечатка («26h») в одной строке не отменяет слежку за папками ниже
+                    hours = 26.0
                 if os.path.isabs(path):
                     out.append((os.path.normpath(path), hours, "nopull" not in parts[2:]))
-    except (OSError, ValueError):
+    except (OSError, UnicodeDecodeError):
         pass
     return out
 

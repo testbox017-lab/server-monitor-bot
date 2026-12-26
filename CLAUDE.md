@@ -67,7 +67,8 @@ CPU/RAM/swap/диски/температура/inode, службы systemd, пр
   в `authorized_keys` ограничен `command="/usr/local/sbin/monitor-agent",restrict`. Агенту разрешено
   перезапускать только службы из `/etc/monitor-agent/allowed-services` (cron, docker, containerd).
 - **ПК пользователя (Windows)**: код в `D:\Program\prg_py\Monitor_bot`. Задача планировщика `monitor-bot-pull`
-  утром забирает копии с Hetzner в `D:\Program\Backups\server` и напрямую с OVH в `D:\Program\Backups\ovh`
+  с 07:00 каждый час, пока за сегодня не забрано (`-OnceAfter`), забирает копии
+  с Hetzner в `D:\Program\Backups\server` и напрямую с OVH в `D:\Program\Backups\ovh`
   (ключ `monitor_bot_pull`, на серверах ограничен командой `pull-stream`).
 - Внешний контроль «сервер жив» — `heartbeat_url` (healthchecks.io).
 
@@ -260,6 +261,7 @@ python -m unittest discover tests      # сейчас 680 тестов, ~2 ми�
   бот пишет об этом при запуске; один сбой `backup-status` не снимает алерты о бэкапах (прошлый ответ до 2 ч,
   повтор через 5 мин). Агент (ставится вручную): `pull-stream` отдаёт только обычные файлы (`open_regular`),
   apt ждёт занятый замок до 5 мин. `pull-backups.ps1` сам повторяет неудачную выгрузку (ещё 2 раза через 10 мин).
+  С 2026-12-26 перед выгрузкой ждёт сеть до 5 мин.
 - 2026-12-03 — выбор сервера: «🧰 Действия» и `/actions` при других серверах сначала показывают выбор сервера
   (`actions_entry`, `act:local` / `rs:ИМЯ:menu`), в заголовке меню Hetzner его имя и «⬅️ Назад» к выбору. Команды
   принимают имя сервера (`split_server`): `/status /procs /mem /services /logs /chart /net /updates /actions /ban IP`

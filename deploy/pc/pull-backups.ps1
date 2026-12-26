@@ -16,12 +16,14 @@
   Ручной запуск:  powershell -ExecutionPolicy Bypass -File pull-backups.ps1
                   (сервер берётся из pull-backups.json, его записывает install-task.ps1; можно -Server root@IP)
   По расписанию:  install-task.ps1
+  -OnceAfter 07:00 (так запускает задача): пропустить сервер, с которого сегодня после этого времени уже забрано.
 #>
 param(
     [string]$Server,   # например root@1.2.3.4
     [string]$Key,
     [string]$Dest,
-    [int]$Keep
+    [int]$Keep,
+    [string]$OnceAfter   # ЧЧ:ММ, см. выше
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +49,9 @@ function Invoke-Pull([string]$Server, [string]$Key, [string]$Dest, [int]$Keep) {
     $stamp = Get-Date -Format "yyyy-MM-dd_HHmm"
     $tmp = Join-Path $Dest ".incoming-$stamp.tar"
     $dir = Join-Path $Dest $stamp
+    # хвосты запусков, которые прервали посреди передачи
+    Get-ChildItem $Dest -File -Filter ".incoming-*.tar" | Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-2) } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
     try {
         if (-not (Test-Path $Key)) { throw "нет ключа $Key (см. README, «Копии на ПК»)" }
         # cmd /c: перенаправление в файл без перекодировки, PowerShell 5 портит двоичный поток
@@ -100,12 +105,42 @@ function Invoke-PullRetry([string]$Server, [string]$Key, [string]$Dest, [int]$Ke
     return $false
 }
 
-$ok = Invoke-PullRetry $Server $Key $Dest $Keep
+# Есть ли в pull.log успешная выгрузка с этого сервера за сегодня, не раньше $OnceAfter
+function Test-PulledToday([string]$Server, [string]$Dest) {
+    if (-not $OnceAfter) { return $false }
+    $logFile = Join-Path $Dest "pull.log"
+    if (-not (Test-Path $logFile)) { return $false }
+    $from = (Get-Date -Format "yyyy-MM-dd") + " " + ([datetime]$OnceAfter).ToString("HH:mm:ss")
+    foreach ($line in Get-Content $logFile -Tail 100 -Encoding UTF8) {
+        if ($line -match '^(\S+ \S+)  OK  (\S+) ' -and $Matches[2] -eq $Server -and $Matches[1] -ge $from) { return $true }
+    }
+    return $false
+}
+
+# После сна сеть появляется не сразу: ждём, пока ответит порт SSH, до 5 минут. Не дождались: всё равно пробуем.
+function Wait-Server([string]$Server) {
+    $hostName = ($Server -split "@")[-1]
+    $until = (Get-Date).AddMinutes(5)
+    while ($true) {
+        $tcp = New-Object Net.Sockets.TcpClient
+        try { if ($tcp.ConnectAsync($hostName, 22).Wait(5000)) { return } } catch { } finally { $tcp.Dispose() }
+        if ((Get-Date) -ge $until) { return }
+        Start-Sleep -Seconds 10
+    }
+}
+
+$targets = @([pscustomobject]@{ Server = $Server; Key = $Key; Dest = $Dest })
 foreach ($x in @($cfg.Extra)) {
     if (-not $x -or -not $x.Server) { continue }
     $name = Pick $x.Name $null "server2"
     $xDest = Pick $x.Dest $null (Join-Path (Split-Path $Dest -Parent) $name)
     $xKey = Pick $x.Key $null $Key
-    if (-not (Invoke-PullRetry $x.Server $xKey $xDest $Keep)) { $ok = $false }
+    $targets += [pscustomobject]@{ Server = $x.Server; Key = $xKey; Dest = $xDest }
+}
+$todo = @($targets | Where-Object { -not (Test-PulledToday $_.Server $_.Dest) })
+if ($todo) { Wait-Server $todo[0].Server }   # один раз: дальше хватает обычных повторов
+$ok = $true
+foreach ($t in $todo) {
+    if (-not (Invoke-PullRetry $t.Server $t.Key $t.Dest $Keep)) { $ok = $false }
 }
 if ($ok) { exit 0 } else { exit 1 }

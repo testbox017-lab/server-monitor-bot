@@ -17,6 +17,7 @@
                   (сервер берётся из pull-backups.json, его записывает install-task.ps1; можно -Server root@IP)
   По расписанию:  install-task.ps1
   -OnceAfter 07:00 (так запускает задача): пропустить сервер, с которого сегодня после этого времени уже забрано.
+  Когда забрано со всех, скрипт переносит следующий запуск задачи на завтра, и почасовые повторы на сегодня кончаются.
 #>
 param(
     [string]$Server,   # например root@1.2.3.4
@@ -27,6 +28,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$started = Get-Date
 . (Join-Path $PSScriptRoot "pull-common.ps1")
 $cfg = Read-PullConfig
 $Server = Pick $Server $cfg.Server $null
@@ -129,6 +131,27 @@ function Wait-Server([string]$Server) {
     }
 }
 
+# Ближайшее начало окна: сегодня в $OnceAfter, а если оно уже наступило, то завтра
+function Get-NextStart([datetime]$Now) {
+    $next = $Now.Date + ([datetime]$OnceAfter).TimeOfDay
+    if ($Now -ge $next) { $next = $next.AddDays(1) }
+    return $next
+}
+
+# Повторы и StartWhenAvailable не трогаем: завтра задача снова пойдёт каждый час, а если ПК в это время спал,
+# запустится, когда он проснётся. Не вышло перенести: ничего страшного, задача останется почасовой.
+function Move-TaskToNextDay {
+    try {
+        $task = Get-ScheduledTask -TaskName "monitor-bot-pull" -ErrorAction Stop
+        $task.Triggers[0].StartBoundary = (Get-NextStart $started).ToString("yyyy-MM-ddTHH:mm:ss")
+        Set-ScheduledTask -TaskName "monitor-bot-pull" -Trigger $task.Triggers -ErrorAction Stop | Out-Null
+    }
+    catch {
+        Add-Content -Path (Join-Path $Dest "pull.log") -Encoding UTF8 -Value (
+            "{0}  не удалось перенести запуск задачи на завтра: {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $_)
+    }
+}
+
 $targets = @([pscustomobject]@{ Server = $Server; Key = $Key; Dest = $Dest })
 foreach ($x in @($cfg.Extra)) {
     if (-not $x -or -not $x.Server) { continue }
@@ -143,4 +166,5 @@ $ok = $true
 foreach ($t in $todo) {
     if (-not (Invoke-PullRetry $t.Server $t.Key $t.Dest $Keep)) { $ok = $false }
 }
+if ($ok -and $OnceAfter) { Move-TaskToNextDay }
 if ($ok) { exit 0 } else { exit 1 }

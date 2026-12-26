@@ -525,7 +525,7 @@ sudo install -D -o root -g root -m 644 deploy/backup-watch /etc/monitor-bot/back
    ```
    command="/usr/local/sbin/monitor-bot-action pull-stream",restrict ssh-ed25519 AAAA… monitor-bot-pull
    ```
-3. На ПК поставить задачу на каждый день с 07:00 (повторяется каждый час, пока сегодняшние копии не забраны;
+3. На ПК поставить задачу на каждый день с 07:00 (повторяется каждый час, пока сегодняшние копии не забраны, потом до завтра не запускается;
    если ПК спал или не было сети, заберёт позже) и сразу проверить выгрузку:
    ```
    powershell -ExecutionPolicy Bypass -File deploy\pc\install-task.ps1 -Server root@IP
